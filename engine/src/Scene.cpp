@@ -408,6 +408,30 @@ bool Scene::AddComponent(EntityId id, ComponentType type) {
         }
         entity->collider = BoxColliderComponent{};
         return true;
+    case ComponentType::CircleCollider2D:
+        if (entity->circleCollider) {
+            return false;
+        }
+        entity->circleCollider = CircleCollider2DComponent{};
+        return true;
+    case ComponentType::CapsuleCollider2D:
+        if (entity->capsuleCollider) {
+            return false;
+        }
+        entity->capsuleCollider = CapsuleCollider2DComponent{};
+        return true;
+    case ComponentType::PolygonCollider2D:
+        if (entity->polygonCollider) {
+            return false;
+        }
+        entity->polygonCollider = PolygonCollider2DComponent{};
+        return true;
+    case ComponentType::Joint2D:
+        if (entity->joint2D) {
+            return false;
+        }
+        entity->joint2D = Joint2DComponent{};
+        return true;
     case ComponentType::Rigidbody:
         if (entity->rigidbody) {
             return false;
@@ -493,6 +517,30 @@ bool Scene::RemoveComponent(EntityId id, ComponentType type) {
             return false;
         }
         entity->collider.reset();
+        return true;
+    case ComponentType::CircleCollider2D:
+        if (!entity->circleCollider) {
+            return false;
+        }
+        entity->circleCollider.reset();
+        return true;
+    case ComponentType::CapsuleCollider2D:
+        if (!entity->capsuleCollider) {
+            return false;
+        }
+        entity->capsuleCollider.reset();
+        return true;
+    case ComponentType::PolygonCollider2D:
+        if (!entity->polygonCollider) {
+            return false;
+        }
+        entity->polygonCollider.reset();
+        return true;
+    case ComponentType::Joint2D:
+        if (!entity->joint2D) {
+            return false;
+        }
+        entity->joint2D.reset();
         return true;
     case ComponentType::Rigidbody:
         if (!entity->rigidbody) {
@@ -904,6 +952,10 @@ bool SameEntity(const Entity& a, const Entity& b) {
     if (!SameOptional(a.collider, b.collider)) {
         return false;
     }
+    if (a.circleCollider != b.circleCollider || a.capsuleCollider != b.capsuleCollider ||
+        a.polygonCollider != b.polygonCollider || a.joint2D != b.joint2D) {
+        return false;
+    }
     if (!SameOptional(a.rigidbody, b.rigidbody) || !SameOptional(a.animator, b.animator) || !SameOptional(a.ui, b.ui)) {
         return false;
     }
@@ -922,7 +974,8 @@ bool SameEntity(const Entity& a, const Entity& b) {
 }  // namespace
 
 bool Scene::operator==(const Scene& other) const {
-    if (m_NextId != other.m_NextId || m_Entities.size() != other.m_Entities.size() || m_Layers != other.m_Layers) {
+    if (m_NextId != other.m_NextId || m_Entities.size() != other.m_Entities.size() || m_Layers != other.m_Layers ||
+        m_Physics2D != other.m_Physics2D) {
         return false;
     }
     for (std::size_t index = 0; index < m_Entities.size(); ++index) {

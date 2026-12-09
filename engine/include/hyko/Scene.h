@@ -63,6 +63,10 @@ enum class ComponentType {
     Mesh,
     Material,
     AudioSource,
+    CircleCollider2D,
+    CapsuleCollider2D,
+    PolygonCollider2D,
+    Joint2D,
 };
 
 // Pointer state for the frame, filled by the editor while playing.
@@ -90,6 +94,10 @@ struct Entity {
     std::optional<ShapeComponent> shape;
     std::optional<TilemapComponent> tilemap;
     std::optional<BoxColliderComponent> collider;
+    std::optional<CircleCollider2DComponent> circleCollider;
+    std::optional<CapsuleCollider2DComponent> capsuleCollider;
+    std::optional<PolygonCollider2DComponent> polygonCollider;
+    std::optional<Joint2DComponent> joint2D;
     std::optional<RigidbodyComponent> rigidbody;
     std::optional<AnimatorComponent> animator;
     std::optional<UiComponent> ui;
@@ -176,6 +184,8 @@ public:
 
     const std::vector<SortingLayer>& Layers() const { return m_Layers; }
     void SetLayers(std::vector<SortingLayer> layers);
+    const Physics2DSettings& Physics2D() const { return m_Physics2D; }
+    void SetPhysics2D(const Physics2DSettings& settings) { m_Physics2D = settings; }
     bool AddLayer(const std::string& name);
     bool RenameLayer(const std::string& from, const std::string& to);
     bool RemoveLayer(const std::string& name);
@@ -299,6 +309,7 @@ private:
     std::vector<Entity> m_Entities;
     std::unordered_map<EntityId, std::size_t> m_EntityIndex;
     std::vector<SortingLayer> m_Layers{SortingLayer{"Default"}};
+    Physics2DSettings m_Physics2D;
     EntityId m_NextId = 1;
     ViewportPointer m_Pointer;
     EntityId m_UiFocus = kNullEntity;

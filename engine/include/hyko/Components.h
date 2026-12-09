@@ -11,6 +11,7 @@
 #include <glm/vec4.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -77,6 +78,23 @@ struct ShapeComponent {
     friend bool operator==(const ShapeComponent&, const ShapeComponent&) = default;
 };
 
+namespace PhysicsLayer2D {
+inline constexpr std::uint64_t Default = 1ULL << 0;
+inline constexpr std::uint64_t World = 1ULL << 1;
+inline constexpr std::uint64_t Player = 1ULL << 2;
+inline constexpr std::uint64_t Enemy = 1ULL << 3;
+inline constexpr std::uint64_t Projectile = 1ULL << 4;
+inline constexpr std::uint64_t Trigger = 1ULL << 5;
+inline constexpr std::uint64_t All = 0xFFFFFFFFFFFFFFFFULL;
+}  // namespace PhysicsLayer2D
+
+struct Physics2DSettings {
+    glm::vec2 gravity{0.0f, -10.0f};
+    float fixedDeltaTime = 1.0f / 60.0f;
+
+    friend bool operator==(const Physics2DSettings&, const Physics2DSettings&) = default;
+};
+
 struct BoxColliderComponent {
     // Local to the entity, in the same space as a sprite's unit quad.
     // Half extents of 0.5 match a sprite before its transform scale.
@@ -89,8 +107,97 @@ struct BoxColliderComponent {
     bool sensor = false;
     // A dynamic body can pass upward through this box and land on it from above.
     bool oneWay = false;
+    std::uint64_t categoryBits = PhysicsLayer2D::Default;
+    std::uint64_t maskBits = PhysicsLayer2D::All;
 
     friend bool operator==(const BoxColliderComponent&, const BoxColliderComponent&) = default;
+};
+
+struct CircleCollider2DComponent {
+    glm::vec2 offset{0.0f, 0.0f};
+    float radius = 0.5f;
+    float friction = 0.3f;
+    float restitution = 0.0f;
+    float density = 1.0f;
+    bool sensor = false;
+    std::uint64_t categoryBits = PhysicsLayer2D::Default;
+    std::uint64_t maskBits = PhysicsLayer2D::All;
+
+    friend bool operator==(const CircleCollider2DComponent&, const CircleCollider2DComponent&) = default;
+};
+
+struct CapsuleCollider2DComponent {
+    glm::vec2 offset{0.0f, 0.0f};
+    float radius = 0.25f;
+    // Total capsule height along local Y, including both hemispherical end caps.
+    float height = 1.0f;
+    float friction = 0.3f;
+    float restitution = 0.0f;
+    float density = 1.0f;
+    bool sensor = false;
+    std::uint64_t categoryBits = PhysicsLayer2D::Default;
+    std::uint64_t maskBits = PhysicsLayer2D::All;
+
+    friend bool operator==(const CapsuleCollider2DComponent&, const CapsuleCollider2DComponent&) = default;
+};
+
+struct PolygonCollider2DComponent {
+    glm::vec2 offset{0.0f, 0.0f};
+    // Convex hull vertices in local space (up to 8 vertices).
+    std::vector<glm::vec2> points{
+        {0.0f, 0.5f},
+        {-0.5f, -0.5f},
+        {0.5f, -0.5f},
+    };
+    float friction = 0.3f;
+    float restitution = 0.0f;
+    float density = 1.0f;
+    bool sensor = false;
+    std::uint64_t categoryBits = PhysicsLayer2D::Default;
+    std::uint64_t maskBits = PhysicsLayer2D::All;
+
+    friend bool operator==(const PolygonCollider2DComponent&, const PolygonCollider2DComponent&) = default;
+};
+
+enum class Joint2DType {
+    Distance,
+    Revolute,
+    Weld,
+    Prismatic,
+};
+
+struct Joint2DComponent {
+    Joint2DType type = Joint2DType::Distance;
+    EntityId connectedEntity = kNullEntity;
+    glm::vec2 localAnchorA{0.0f, 0.0f};
+    glm::vec2 localAnchorB{0.0f, 0.0f};
+    bool collideConnected = false;
+
+    // Distance joint parameters.
+    float length = 1.0f;
+    bool enableSpring = false;
+    float hertz = 2.0f;
+    float dampingRatio = 0.5f;
+    float minLength = 0.0f;
+    float maxLength = 100.0f;
+
+    // Revolute & Prismatic shared limit/motor parameters.
+    bool enableLimit = false;
+    float lowerAngle = -0.5f;
+    float upperAngle = 0.5f;
+    float lowerTranslation = -1.0f;
+    float upperTranslation = 1.0f;
+    glm::vec2 localAxisA{1.0f, 0.0f};
+    bool enableMotor = false;
+    float motorSpeed = 0.0f;
+    float maxMotorTorque = 10.0f;
+    float maxMotorForce = 10.0f;
+
+    // Weld joint parameters.
+    float linearHertz = 0.0f;
+    float angularHertz = 0.0f;
+
+    friend bool operator==(const Joint2DComponent&, const Joint2DComponent&) = default;
 };
 
 enum class BodyType {
@@ -387,6 +494,12 @@ struct TilemapComponent {
     SpriteHandle asset;
     std::string sortingLayer = "Default";
     int orderInLayer = 0;
+    // Auto-generate static merged-box 2D colliders from non-empty cells.
+    bool generateColliders = false;
+    float colliderFriction = 0.3f;
+    float colliderRestitution = 0.0f;
+    std::uint64_t categoryBits = PhysicsLayer2D::World;
+    std::uint64_t maskBits = PhysicsLayer2D::All;
 
     void Resize(int newColumns, int newRows);
     int Get(int x, int y) const;

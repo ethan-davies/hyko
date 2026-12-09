@@ -4,6 +4,7 @@
 
 #include <glm/vec2.hpp>
 
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -22,6 +23,8 @@ public:
         bool enter = true;
         // Points from `a` toward `b` on enter.
         glm::vec2 normal{0.0f, 0.0f};
+        glm::vec2 point{0.0f, 0.0f};
+        bool isSensor = false;
     };
 
     struct RayHit {
@@ -58,6 +61,11 @@ public:
         void* user = nullptr);
     const std::vector<Touch>& Contacts() const;
 
+    void SetGravity(glm::vec2 gravity);
+    glm::vec2 Gravity() const;
+    void SetFixedDeltaTime(float fixedDt);
+    float FixedDeltaTime() const;
+
     void SetVelocity(EntityId id, glm::vec2 velocity);
     glm::vec2 Velocity(EntityId id) const;
     void ApplyForce(EntityId id, glm::vec2 force);
@@ -66,7 +74,26 @@ public:
     float AngularVelocity(EntityId id) const;
     void SetGravityScale(EntityId id, float scale);
     // Closest hit along `translation` (direction times distance), starting at `origin`.
-    RayHit Raycast(glm::vec2 origin, glm::vec2 translation) const;
+    RayHit Raycast(
+        glm::vec2 origin,
+        glm::vec2 translation,
+        std::uint64_t maskBits = 0xFFFFFFFFFFFFFFFFULL) const;
+    // All hits along `translation`, sorted closest-first by `fraction`.
+    std::vector<RayHit> RaycastAll(
+        glm::vec2 origin,
+        glm::vec2 translation,
+        std::uint64_t maskBits = 0xFFFFFFFFFFFFFFFFULL) const;
+    // Deduplicated entity ids overlapping a world-space circle.
+    std::vector<EntityId> OverlapCircle(
+        glm::vec2 center,
+        float radius,
+        std::uint64_t maskBits = 0xFFFFFFFFFFFFFFFFULL) const;
+    // Deduplicated entity ids overlapping a world-space oriented box.
+    std::vector<EntityId> OverlapBox(
+        glm::vec2 center,
+        glm::vec2 halfExtents,
+        float angleRadians = 0.0f,
+        std::uint64_t maskBits = 0xFFFFFFFFFFFFFFFFULL) const;
     // Moves a dynamic body to the entity's current world pose. Kinematic bodies follow the scene every step.
     void Teleport(const Scene& scene, EntityId id);
     void Forget(EntityId id);

@@ -24,11 +24,19 @@ void Expect(bool condition, const char* expression) {
 
 struct Bumper : hyko::Behavior {
     int hits = 0;
+    int contact2DHits = 0;
+    int triggerHits = 0;
+    float lastNormalY = 0.0f;
 
     void OnCollisionEnter(hyko::Context&, hyko::EntityId) override { hits += 1; }
+    void OnCollisionEnter2D(hyko::Context&, const hyko::ContactInfo2D& contact) override {
+        contact2DHits += 1;
+        lastNormalY = contact.normal.y;
+    }
+    void OnTriggerEnter2D(hyko::Context&, hyko::EntityId) override { triggerHits += 1; }
 };
 
-HYKO_BEHAVIOR(Bumper, HYKO_FIELD(hits));
+HYKO_BEHAVIOR(Bumper, HYKO_FIELD(hits), HYKO_FIELD(contact2DHits), HYKO_FIELD(triggerHits), HYKO_FIELD(lastNormalY));
 HYKO_EXPORT_BEHAVIORS();
 
 void AddBumper(hyko::Scene& scene, hyko::ScriptRuntime& runtime, hyko::EntityId id) {
@@ -161,12 +169,137 @@ void CheckCollisionEvent() {
     runtime.Stop();
 }
 
+void CheckConfigurableGravity() {
+    hyko::Scene scene;
+    hyko::Physics2DSettings settings;
+    settings.gravity = glm::vec2(0.0f, 0.0f);
+    scene.SetPhysics2D(settings);
+
+    hyko::PhysicsWorld world;
+    const hyko::EntityId body = scene.CreateEntity("Floater");
+    scene.Find(body)->transform->position = glm::vec3(0.0f, 5.0f, 0.0f);
+    CHECK(scene.AddComponent(body, hyko::ComponentType::CircleCollider2D));
+    CHECK(scene.AddComponent(body, hyko::ComponentType::Rigidbody));
+
+    for (int step = 0; step < 30; ++step) {
+        world.Step(scene, 1.0f / 60.0f, nullptr);
+    }
+    CHECK(std::abs(scene.Find(body)->transform->position.y - 5.0f) < 0.01f);
+
+    world.SetGravity(glm::vec2(0.0f, -20.0f));
+    for (int step = 0; step < 30; ++step) {
+        world.Step(scene, 1.0f / 60.0f, nullptr);
+    }
+    CHECK(scene.Find(body)->transform->position.y < 3.0f);
+}
+
+void CheckTilemapAutoColliders() {
+    hyko::Scene scene;
+    hyko::PhysicsWorld world;
+
+    const hyko::EntityId mapId = scene.CreateEntity("Map");
+    CHECK(scene.AddComponent(mapId, hyko::ComponentType::Tilemap));
+    hyko::TilemapComponent& tm = *scene.Find(mapId)->tilemap;
+    tm.Resize(4, 2);
+    tm.tileSize = 1.0f;
+    tm.generateColliders = true;
+    for (int x = 0; x < 4; ++x) {
+        tm.Set(x, 0, 0);
+    }
+
+    const hyko::EntityId ball = scene.CreateEntity("Ball");
+    scene.Find(ball)->transform->position = glm::vec3(2.0f, 3.0f, 0.0f);
+    CHECK(scene.AddComponent(ball, hyko::ComponentType::CircleCollider2D));
+    scene.Find(ball)->circleCollider->radius = 0.4f;
+    CHECK(scene.AddComponent(ball, hyko::ComponentType::Rigidbody));
+
+    for (int step = 0; step < 180; ++step) {
+        world.Step(scene, 1.0f / 60.0f, nullptr);
+    }
+    const float y = scene.Find(ball)->transform->position.y;
+    CHECK(y > 1.2f);
+    CHECK(y < 1.6f);
+}
+
+void CheckShapesLayersAndQueries() {
+    hyko::Scene scene;
+    hyko::Physics2DSettings settings;
+    settings.gravity = glm::vec2(0.0f, 0.0f);
+    scene.SetPhysics2D(settings);
+    hyko::PhysicsWorld world;
+
+    const hyko::EntityId a = scene.CreateEntity("CapsuleA");
+    scene.Find(a)->transform->position = glm::vec3(0.0f, 0.0f, 0.0f);
+    CHECK(scene.AddComponent(a, hyko::ComponentType::CapsuleCollider2D));
+    scene.Find(a)->capsuleCollider->categoryBits = hyko::PhysicsLayer2D::Player;
+    scene.Find(a)->capsuleCollider->maskBits = hyko::PhysicsLayer2D::World;
+    CHECK(scene.AddComponent(a, hyko::ComponentType::Rigidbody));
+
+    const hyko::EntityId b = scene.CreateEntity("PolyB");
+    scene.Find(b)->transform->position = glm::vec3(2.0f, 0.0f, 0.0f);
+    CHECK(scene.AddComponent(b, hyko::ComponentType::PolygonCollider2D));
+    scene.Find(b)->polygonCollider->categoryBits = hyko::PhysicsLayer2D::Enemy;
+    scene.Find(b)->polygonCollider->maskBits = hyko::PhysicsLayer2D::World;
+
+    world.Step(scene, 1.0f / 60.0f, nullptr);
+
+    // RaycastAll across both entities.
+    const auto allHits = world.RaycastAll({-2.0f, 0.0f}, {6.0f, 0.0f});
+    CHECK(allHits.size() == 2);
+    if (allHits.size() == 2) {
+        CHECK(allHits[0].entity == a);
+        CHECK(allHits[1].entity == b);
+    }
+
+    // Masked raycast only hits Enemy.
+    const auto enemyHit = world.Raycast({-2.0f, 0.0f}, {6.0f, 0.0f}, hyko::PhysicsLayer2D::Enemy);
+    CHECK(enemyHit.hit);
+    CHECK(enemyHit.entity == b);
+
+    // OverlapCircle & OverlapBox.
+    const auto circleHits = world.OverlapCircle({0.0f, 0.0f}, 0.5f);
+    CHECK(circleHits.size() == 1 && circleHits[0] == a);
+
+    const auto boxHits = world.OverlapBox({1.0f, 0.0f}, {2.0f, 1.0f}, 0.0f);
+    CHECK(boxHits.size() == 2);
+}
+
+void CheckJoints() {
+    hyko::Scene scene;
+    hyko::PhysicsWorld world;
+
+    const hyko::EntityId anchor = scene.CreateEntity("Anchor");
+    scene.Find(anchor)->transform->position = glm::vec3(0.0f, 5.0f, 0.0f);
+    CHECK(scene.AddComponent(anchor, hyko::ComponentType::BoxCollider));
+
+    const hyko::EntityId bob = scene.CreateEntity("Bob");
+    scene.Find(bob)->transform->position = glm::vec3(2.0f, 5.0f, 0.0f);
+    CHECK(scene.AddComponent(bob, hyko::ComponentType::CircleCollider2D));
+    CHECK(scene.AddComponent(bob, hyko::ComponentType::Rigidbody));
+    CHECK(scene.AddComponent(bob, hyko::ComponentType::Joint2D));
+    hyko::Joint2DComponent& joint = *scene.Find(bob)->joint2D;
+    joint.type = hyko::Joint2DType::Distance;
+    joint.connectedEntity = anchor;
+    joint.length = 2.0f;
+
+    for (int step = 0; step < 60; ++step) {
+        world.Step(scene, 1.0f / 60.0f, nullptr);
+    }
+    const glm::vec2 pos = glm::vec2(scene.Find(bob)->transform->position);
+    const float dist = glm::length(pos - glm::vec2(0.0f, 5.0f));
+    CHECK(dist > 1.7f && dist < 2.3f);
+}
+
 }  // namespace
 
 int main() {
     CheckRestAndRay();
     CheckOneWay();
     CheckCollisionEvent();
+    CheckConfigurableGravity();
+    CheckTilemapAutoColliders();
+    CheckShapesLayersAndQueries();
+    CheckJoints();
     if (g_Failures != 0) {
         std::cerr << g_Failures << " physics checks failed\n";
         return 1;

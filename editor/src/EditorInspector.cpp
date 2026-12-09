@@ -902,6 +902,11 @@ void Editor::DrawProperties() {
                     map.Resize(map.columns, rows);
                 }
                 DragInputFloat("tile-size", "Tile size", &map.tileSize, 0.01f, 0.05f, 64.0f, "%.3f");
+                ImGui::Checkbox("Generate colliders", &map.generateColliders);
+                if (map.generateColliders) {
+                    DragInputFloat("tm-friction", "Friction", &map.colliderFriction, 0.01f, 0.0f, 5.0f, "%.2f");
+                    DragInputFloat("tm-restitution", "Bounce", &map.colliderRestitution, 0.01f, 0.0f, 1.0f, "%.2f");
+                }
                 ImGui::TextUnformatted("Layer");
                 DrawSorting(map.sortingLayer, map.orderInLayer);
                 if (mapAsset != nullptr) {
@@ -1187,6 +1192,156 @@ void Editor::DrawProperties() {
                 DragInputFloat("density", "Density", &collider.density, 0.01f, 0.0f, 50.0f, "%.2f");
                 ImGui::Checkbox("Sensor", &collider.sensor);
                 ImGui::Checkbox("One way", &collider.oneWay);
+                int cat = static_cast<int>(collider.categoryBits & 0xFFFFu);
+                if (ImGui::InputInt("Category bits", &cat)) {
+                    collider.categoryBits = static_cast<std::uint64_t>(std::max(cat, 0));
+                }
+                int mask = static_cast<int>(collider.maskBits & 0xFFFFu);
+                if (ImGui::InputInt("Mask bits", &mask)) {
+                    collider.maskBits = mask < 0 ? hyko::PhysicsLayer2D::All : static_cast<std::uint64_t>(mask);
+                }
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->circleCollider) {
+            ImGui::PushID("CircleCollider2D");
+            const SectionMenu menu = DrawSectionHeader("Circle Collider 2D", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::CircleCollider2D);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->circleCollider = hyko::CircleCollider2DComponent{};
+                }
+                hyko::CircleCollider2DComponent& c = *entity->circleCollider;
+                ImGui::TextUnformatted("Offset");
+                DragAxes("offset", &c.offset.x, 0.02f, 0.0f, 0.0f);
+                DragInputFloat("radius", "Radius", &c.radius, 0.01f, 0.01f, 100.0f, "%.2f");
+                DragInputFloat("friction", "Friction", &c.friction, 0.01f, 0.0f, 5.0f, "%.2f");
+                DragInputFloat("restitution", "Bounce", &c.restitution, 0.01f, 0.0f, 1.0f, "%.2f");
+                DragInputFloat("density", "Density", &c.density, 0.01f, 0.0f, 50.0f, "%.2f");
+                ImGui::Checkbox("Sensor", &c.sensor);
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->capsuleCollider) {
+            ImGui::PushID("CapsuleCollider2D");
+            const SectionMenu menu = DrawSectionHeader("Capsule Collider 2D", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::CapsuleCollider2D);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->capsuleCollider = hyko::CapsuleCollider2DComponent{};
+                }
+                hyko::CapsuleCollider2DComponent& c = *entity->capsuleCollider;
+                ImGui::TextUnformatted("Offset");
+                DragAxes("offset", &c.offset.x, 0.02f, 0.0f, 0.0f);
+                DragInputFloat("radius", "Radius", &c.radius, 0.01f, 0.01f, 100.0f, "%.2f");
+                DragInputFloat("height", "Height", &c.height, 0.01f, 0.02f, 100.0f, "%.2f");
+                DragInputFloat("friction", "Friction", &c.friction, 0.01f, 0.0f, 5.0f, "%.2f");
+                DragInputFloat("restitution", "Bounce", &c.restitution, 0.01f, 0.0f, 1.0f, "%.2f");
+                DragInputFloat("density", "Density", &c.density, 0.01f, 0.0f, 50.0f, "%.2f");
+                ImGui::Checkbox("Sensor", &c.sensor);
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->polygonCollider) {
+            ImGui::PushID("PolygonCollider2D");
+            const SectionMenu menu = DrawSectionHeader("Polygon Collider 2D", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::PolygonCollider2D);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->polygonCollider = hyko::PolygonCollider2DComponent{};
+                }
+                hyko::PolygonCollider2DComponent& p = *entity->polygonCollider;
+                ImGui::TextUnformatted("Offset");
+                DragAxes("offset", &p.offset.x, 0.02f, 0.0f, 0.0f);
+                DragInputFloat("friction", "Friction", &p.friction, 0.01f, 0.0f, 5.0f, "%.2f");
+                DragInputFloat("restitution", "Bounce", &p.restitution, 0.01f, 0.0f, 1.0f, "%.2f");
+                DragInputFloat("density", "Density", &p.density, 0.01f, 0.0f, 50.0f, "%.2f");
+                ImGui::Checkbox("Sensor", &p.sensor);
+                ImGui::Text("Vertices: %zu", p.points.size());
+                for (std::size_t i = 0; i < p.points.size(); ++i) {
+                    ImGui::PushID(static_cast<int>(i));
+                    DragAxes("pt", &p.points[i].x, 0.02f, 0.0f, 0.0f);
+                    ImGui::PopID();
+                }
+                if (p.points.size() < 8 && ImGui::SmallButton("Add Vertex")) {
+                    p.points.push_back(glm::vec2(0.0f, 0.0f));
+                }
+                if (p.points.size() > 3) {
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Remove Last")) {
+                        p.points.pop_back();
+                    }
+                }
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->joint2D) {
+            ImGui::PushID("Joint2D");
+            const SectionMenu menu = DrawSectionHeader("Joint 2D", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::Joint2D);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->joint2D = hyko::Joint2DComponent{};
+                }
+                hyko::Joint2DComponent& j = *entity->joint2D;
+                const char* jointTypes[] = {"Distance", "Revolute", "Weld", "Prismatic"};
+                int jt = static_cast<int>(j.type);
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::Combo("##joint-type", &jt, jointTypes, 4)) {
+                    j.type = static_cast<hyko::Joint2DType>(jt);
+                }
+                int connected = static_cast<int>(j.connectedEntity);
+                if (ImGui::InputInt("Connected ID", &connected)) {
+                    j.connectedEntity = connected > 0 ? static_cast<hyko::EntityId>(connected) : hyko::kNullEntity;
+                }
+                ImGui::TextUnformatted("Local Anchor A");
+                DragAxes("anchorA", &j.localAnchorA.x, 0.02f, 0.0f, 0.0f);
+                ImGui::TextUnformatted("Local Anchor B");
+                DragAxes("anchorB", &j.localAnchorB.x, 0.02f, 0.0f, 0.0f);
+                ImGui::Checkbox("Collide connected", &j.collideConnected);
+                if (j.type == hyko::Joint2DType::Distance) {
+                    DragInputFloat("length", "Length", &j.length, 0.02f, 0.01f, 100.0f, "%.2f");
+                    ImGui::Checkbox("Enable spring", &j.enableSpring);
+                    if (j.enableSpring) {
+                        DragInputFloat("hertz", "Hertz", &j.hertz, 0.05f, 0.0f, 30.0f, "%.2f");
+                        DragInputFloat("damping", "Damping", &j.dampingRatio, 0.02f, 0.0f, 2.0f, "%.2f");
+                    }
+                } else if (j.type == hyko::Joint2DType::Revolute) {
+                    ImGui::Checkbox("Enable limit", &j.enableLimit);
+                    if (j.enableLimit) {
+                        DragInputFloat("lowerAngle", "Lower angle", &j.lowerAngle, 0.02f, -3.14f, 3.14f, "%.2f");
+                        DragInputFloat("upperAngle", "Upper angle", &j.upperAngle, 0.02f, -3.14f, 3.14f, "%.2f");
+                    }
+                    ImGui::Checkbox("Enable motor", &j.enableMotor);
+                    if (j.enableMotor) {
+                        DragInputFloat("motorSpeed", "Motor speed", &j.motorSpeed, 0.05f, -50.0f, 50.0f, "%.2f");
+                        DragInputFloat("maxTorque", "Max torque", &j.maxMotorTorque, 0.1f, 0.0f, 1000.0f, "%.2f");
+                    }
+                } else if (j.type == hyko::Joint2DType::Weld) {
+                    DragInputFloat("linearHertz", "Linear hertz", &j.linearHertz, 0.05f, 0.0f, 30.0f, "%.2f");
+                    DragInputFloat("angularHertz", "Angular hertz", &j.angularHertz, 0.05f, 0.0f, 30.0f, "%.2f");
+                } else if (j.type == hyko::Joint2DType::Prismatic) {
+                    ImGui::TextUnformatted("Local Axis A");
+                    DragAxes("axisA", &j.localAxisA.x, 0.02f, 0.0f, 0.0f);
+                    ImGui::Checkbox("Enable limit", &j.enableLimit);
+                    if (j.enableLimit) {
+                        DragInputFloat("lowerTrans", "Lower limit", &j.lowerTranslation, 0.02f, -100.0f, 100.0f, "%.2f");
+                        DragInputFloat("upperTrans", "Upper limit", &j.upperTranslation, 0.02f, -100.0f, 100.0f, "%.2f");
+                    }
+                    ImGui::Checkbox("Enable motor", &j.enableMotor);
+                    if (j.enableMotor) {
+                        DragInputFloat("motorSpeed", "Motor speed", &j.motorSpeed, 0.05f, -50.0f, 50.0f, "%.2f");
+                        DragInputFloat("maxForce", "Max force", &j.maxMotorForce, 0.1f, 0.0f, 1000.0f, "%.2f");
+                    }
+                }
             }
             ImGui::PopID();
         }
@@ -1333,6 +1488,30 @@ void Editor::DrawProperties() {
                 builtinListed = true;
                 if (ImGui::MenuItem("Box Collider")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::BoxCollider);
+                }
+            }
+            if (!entity->circleCollider && matches("Circle Collider 2D")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Circle Collider 2D")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::CircleCollider2D);
+                }
+            }
+            if (!entity->capsuleCollider && matches("Capsule Collider 2D")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Capsule Collider 2D")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::CapsuleCollider2D);
+                }
+            }
+            if (!entity->polygonCollider && matches("Polygon Collider 2D")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Polygon Collider 2D")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::PolygonCollider2D);
+                }
+            }
+            if (!entity->joint2D && matches("Joint 2D")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Joint 2D")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::Joint2D);
                 }
             }
             if (!entity->rigidbody && matches("Rigidbody")) {

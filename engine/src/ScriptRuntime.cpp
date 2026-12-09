@@ -71,6 +71,10 @@ struct BehaviorRecord {
     void (*onDestroy)(void*, HykoHost*, EntityId) = nullptr;
     void (*onCollisionEnter)(void*, HykoHost*, EntityId, EntityId) = nullptr;
     void (*onCollisionExit)(void*, HykoHost*, EntityId, EntityId) = nullptr;
+    void (*onCollisionEnter2D)(void*, HykoHost*, EntityId, const HykoContact2D*) = nullptr;
+    void (*onCollisionExit2D)(void*, HykoHost*, EntityId, const HykoContact2D*) = nullptr;
+    void (*onTriggerEnter2D)(void*, HykoHost*, EntityId, EntityId) = nullptr;
+    void (*onTriggerExit2D)(void*, HykoHost*, EntityId, EntityId) = nullptr;
     void (*onEvent)(void*, HykoHost*, EntityId, const char*, const char*) = nullptr;
     std::vector<FieldRecord> fields;
 };
@@ -118,6 +122,10 @@ std::unique_ptr<BehaviorRecord> MakeRecord(const HykoBehaviorDesc& desc, bool fr
     record->onDestroy = desc.onDestroy;
     record->onCollisionEnter = desc.onCollisionEnter;
     record->onCollisionExit = desc.onCollisionExit;
+    record->onCollisionEnter2D = desc.onCollisionEnter2D;
+    record->onCollisionExit2D = desc.onCollisionExit2D;
+    record->onTriggerEnter2D = desc.onTriggerEnter2D;
+    record->onTriggerExit2D = desc.onTriggerExit2D;
     record->onEvent = desc.onEvent;
     const int count = std::max(0, desc.fieldCount);
     if (desc.fields != nullptr) {
@@ -381,6 +389,13 @@ struct ScriptRuntime::Impl {
     void SetVelocity(EntityId id, const HykoVec2* value);
     int GetVelocity(EntityId id, HykoVec2* out);
     void Raycast(const HykoVec2* origin, const HykoVec2* translation, HykoRayHit* out) const;
+    void SetGravity2D(const HykoVec2* gravity);
+    int GetGravity2D(HykoVec2* out) const;
+    void RaycastMasked2D(const HykoVec2* origin, const HykoVec2* translation, std::uint64_t maskBits, HykoRayHit* out) const;
+    int RaycastAll2D(const HykoVec2* origin, const HykoVec2* translation, std::uint64_t maskBits, HykoRayHit* out, int capacity) const;
+    int OverlapCircle2D(const HykoVec2* center, float radius, std::uint64_t maskBits, EntityId* out, int capacity) const;
+    int OverlapBox2D(const HykoVec2* center, const HykoVec2* halfExtents, float angleRadians, std::uint64_t maskBits, EntityId* out, int capacity) const;
+    void NotifyPhysics2D(EntityId self, EntityId other, bool enter, const glm::vec2& normal, const glm::vec2& point, bool isSensor);
     int UiClicked(EntityId id) const;
     void SetUiText(EntityId id, const char* text);
     void SetUiValue(EntityId id, float value);
@@ -536,6 +551,24 @@ void ScriptRuntime::Impl::BuildHost() {
     host.getVelocity = [](void* user, EntityId id, HykoVec2* out) { return static_cast<Impl*>(user)->GetVelocity(id, out); };
     host.raycast = [](void* user, const HykoVec2* origin, const HykoVec2* translation, HykoRayHit* out) {
         static_cast<Impl*>(user)->Raycast(origin, translation, out);
+    };
+    host.setGravity2D = [](void* user, const HykoVec2* gravity) {
+        static_cast<Impl*>(user)->SetGravity2D(gravity);
+    };
+    host.getGravity2D = [](void* user, HykoVec2* out) {
+        return static_cast<Impl*>(user)->GetGravity2D(out);
+    };
+    host.raycastMasked2D = [](void* user, const HykoVec2* origin, const HykoVec2* translation, std::uint64_t maskBits, HykoRayHit* out) {
+        static_cast<Impl*>(user)->RaycastMasked2D(origin, translation, maskBits, out);
+    };
+    host.raycastAll2D = [](void* user, const HykoVec2* origin, const HykoVec2* translation, std::uint64_t maskBits, HykoRayHit* out, int capacity) {
+        return static_cast<Impl*>(user)->RaycastAll2D(origin, translation, maskBits, out, capacity);
+    };
+    host.overlapCircle2D = [](void* user, const HykoVec2* center, float radius, std::uint64_t maskBits, EntityId* out, int capacity) {
+        return static_cast<Impl*>(user)->OverlapCircle2D(center, radius, maskBits, out, capacity);
+    };
+    host.overlapBox2D = [](void* user, const HykoVec2* center, const HykoVec2* halfExtents, float angleRadians, std::uint64_t maskBits, EntityId* out, int capacity) {
+        return static_cast<Impl*>(user)->OverlapBox2D(center, halfExtents, angleRadians, maskBits, out, capacity);
     };
     host.uiClicked = [](void* user, EntityId id) { return static_cast<Impl*>(user)->UiClicked(id); };
     host.setUiText = [](void* user, EntityId id, const char* text) { static_cast<Impl*>(user)->SetUiText(id, text); };
@@ -1154,13 +1187,69 @@ void ScriptRuntime::Impl::DispatchCollisions() {
     overlaps = std::move(current);
 }
 
+void ScriptRuntime::Impl::NotifyPhysics2D(
+    EntityId self,
+    EntityId other,
+    bool enter,
+    const glm::vec2& normal,
+    const glm::vec2& point,
+    bool isSensor) {
+    struct Hit {
+        void* object = nullptr;
+        void (*legacyFn)(void*, HykoHost*, EntityId, EntityId) = nullptr;
+        void (*contactFn)(void*, HykoHost*, EntityId, const HykoContact2D*) = nullptr;
+        void (*triggerFn)(void*, HykoHost*, EntityId, EntityId) = nullptr;
+        EntityId entity = kNullEntity;
+    };
+    std::vector<Hit> hits;
+    for (const LiveInstance& instance : instances) {
+        if (instance.entity != self || !instance.started || instance.object == nullptr || instance.record == nullptr ||
+            !IsEntityActive(instance.entity)) {
+            continue;
+        }
+        Hit hit;
+        hit.object = instance.object;
+        hit.legacyFn = enter ? instance.record->onCollisionEnter : instance.record->onCollisionExit;
+        hit.contactFn = enter ? instance.record->onCollisionEnter2D : instance.record->onCollisionExit2D;
+        if (isSensor) {
+            hit.triggerFn = enter ? instance.record->onTriggerEnter2D : instance.record->onTriggerExit2D;
+        }
+        hit.entity = instance.entity;
+        hits.push_back(hit);
+    }
+    HykoContact2D contact;
+    contact.other = other;
+    contact.nx = normal.x;
+    contact.ny = normal.y;
+    contact.px = point.x;
+    contact.py = point.y;
+    contact.isSensor = isSensor ? 1 : 0;
+
+    ++depth;
+    for (const Hit& hit : hits) {
+        if (Pending(hit.entity)) {
+            continue;
+        }
+        if (hit.legacyFn != nullptr) {
+            hit.legacyFn(hit.object, &host, hit.entity, other);
+        }
+        if (hit.contactFn != nullptr && !Pending(hit.entity)) {
+            hit.contactFn(hit.object, &host, hit.entity, &contact);
+        }
+        if (hit.triggerFn != nullptr && !Pending(hit.entity)) {
+            hit.triggerFn(hit.object, &host, hit.entity, other);
+        }
+    }
+    --depth;
+}
+
 void ScriptRuntime::Impl::DispatchPhysicsContacts() {
     if (services.physics == nullptr) {
         return;
     }
     for (const PhysicsWorld::Touch& touch : services.physics->Contacts()) {
-        Notify(touch.a, touch.b, touch.enter);
-        Notify(touch.b, touch.a, touch.enter);
+        NotifyPhysics2D(touch.a, touch.b, touch.enter, touch.normal, touch.point, touch.isSensor);
+        NotifyPhysics2D(touch.b, touch.a, touch.enter, -touch.normal, touch.point, touch.isSensor);
     }
 }
 
@@ -2057,6 +2146,129 @@ void ScriptRuntime::Impl::Raycast(const HykoVec2* origin, const HykoVec2* transl
     out->fraction = hit.fraction;
 }
 
+void ScriptRuntime::Impl::SetGravity2D(const HykoVec2* gravity) {
+    if (gravity == nullptr || services.physics == nullptr) {
+        return;
+    }
+    services.physics->SetGravity(glm::vec2(gravity->x, gravity->y));
+}
+
+int ScriptRuntime::Impl::GetGravity2D(HykoVec2* out) const {
+    if (out == nullptr || services.physics == nullptr) {
+        return 0;
+    }
+    const glm::vec2 g = services.physics->Gravity();
+    out->x = g.x;
+    out->y = g.y;
+    return 1;
+}
+
+void ScriptRuntime::Impl::RaycastMasked2D(
+    const HykoVec2* origin,
+    const HykoVec2* translation,
+    std::uint64_t maskBits,
+    HykoRayHit* out) const {
+    if (out == nullptr) {
+        return;
+    }
+    *out = {};
+    if (origin == nullptr || translation == nullptr || services.physics == nullptr) {
+        return;
+    }
+    const PhysicsWorld::RayHit hit = services.physics->Raycast(
+        glm::vec2(origin->x, origin->y),
+        glm::vec2(translation->x, translation->y),
+        maskBits);
+    out->hit = hit.hit ? 1 : 0;
+    out->entity = hit.entity;
+    out->x = hit.point.x;
+    out->y = hit.point.y;
+    out->nx = hit.normal.x;
+    out->ny = hit.normal.y;
+    out->fraction = hit.fraction;
+}
+
+int ScriptRuntime::Impl::RaycastAll2D(
+    const HykoVec2* origin,
+    const HykoVec2* translation,
+    std::uint64_t maskBits,
+    HykoRayHit* out,
+    int capacity) const {
+    if (origin == nullptr || translation == nullptr || services.physics == nullptr) {
+        return 0;
+    }
+    const std::vector<PhysicsWorld::RayHit> hits = services.physics->RaycastAll(
+        glm::vec2(origin->x, origin->y),
+        glm::vec2(translation->x, translation->y),
+        maskBits);
+    const int total = static_cast<int>(hits.size());
+    if (out == nullptr || capacity <= 0) {
+        return total;
+    }
+    const int count = std::min(total, capacity);
+    for (int i = 0; i < count; ++i) {
+        const PhysicsWorld::RayHit& hit = hits[static_cast<std::size_t>(i)];
+        out[i].hit = hit.hit ? 1 : 0;
+        out[i].entity = hit.entity;
+        out[i].x = hit.point.x;
+        out[i].y = hit.point.y;
+        out[i].nx = hit.normal.x;
+        out[i].ny = hit.normal.y;
+        out[i].fraction = hit.fraction;
+    }
+    return count;
+}
+
+int ScriptRuntime::Impl::OverlapCircle2D(
+    const HykoVec2* center,
+    float radius,
+    std::uint64_t maskBits,
+    EntityId* out,
+    int capacity) const {
+    if (center == nullptr || services.physics == nullptr) {
+        return 0;
+    }
+    const std::vector<EntityId> entities = services.physics->OverlapCircle(
+        glm::vec2(center->x, center->y),
+        radius,
+        maskBits);
+    const int total = static_cast<int>(entities.size());
+    if (out == nullptr || capacity <= 0) {
+        return total;
+    }
+    const int count = std::min(total, capacity);
+    for (int i = 0; i < count; ++i) {
+        out[i] = entities[static_cast<std::size_t>(i)];
+    }
+    return count;
+}
+
+int ScriptRuntime::Impl::OverlapBox2D(
+    const HykoVec2* center,
+    const HykoVec2* halfExtents,
+    float angleRadians,
+    std::uint64_t maskBits,
+    EntityId* out,
+    int capacity) const {
+    if (center == nullptr || halfExtents == nullptr || services.physics == nullptr) {
+        return 0;
+    }
+    const std::vector<EntityId> entities = services.physics->OverlapBox(
+        glm::vec2(center->x, center->y),
+        glm::vec2(halfExtents->x, halfExtents->y),
+        angleRadians,
+        maskBits);
+    const int total = static_cast<int>(entities.size());
+    if (out == nullptr || capacity <= 0) {
+        return total;
+    }
+    const int count = std::min(total, capacity);
+    for (int i = 0; i < count; ++i) {
+        out[i] = entities[static_cast<std::size_t>(i)];
+    }
+    return count;
+}
+
 int ScriptRuntime::Impl::UiClicked(EntityId id) const {
     if (services.scene == nullptr) {
         return 0;
@@ -2373,6 +2585,14 @@ int ScriptRuntime::Impl::HasComponent(EntityId id, int type) const {
         return entity->material.has_value() ? 1 : 0;
     case ComponentType::AudioSource:
         return entity->audioSource.has_value() ? 1 : 0;
+    case ComponentType::CircleCollider2D:
+        return entity->circleCollider.has_value() ? 1 : 0;
+    case ComponentType::CapsuleCollider2D:
+        return entity->capsuleCollider.has_value() ? 1 : 0;
+    case ComponentType::PolygonCollider2D:
+        return entity->polygonCollider.has_value() ? 1 : 0;
+    case ComponentType::Joint2D:
+        return entity->joint2D.has_value() ? 1 : 0;
     }
     return 0;
 }

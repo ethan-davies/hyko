@@ -78,6 +78,8 @@ struct CollisionEvent {
     EntityId other = kNullEntity;
     bool enter = true;
     glm::vec2 normal{0.0f, 0.0f};
+    glm::vec2 point{0.0f, 0.0f};
+    bool isSensor = false;
 };
 
 struct UiClickEvent {

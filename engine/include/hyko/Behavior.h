@@ -555,6 +555,46 @@ struct HykoHost {
     int (*getAngularVelocity3D)(void* user, EntityId id, HykoVec3* out) = nullptr;
     void (*setAngularVelocity3D)(void* user, EntityId id, const HykoVec3* omega) = nullptr;
     void (*raycast3D)(void* user, const HykoVec3* origin, const HykoVec3* translation, HykoRayHit3D* out) = nullptr;
+    // Extended 2D physics slots.
+    void (*setGravity2D)(void* user, const HykoVec2* gravity) = nullptr;
+    int (*getGravity2D)(void* user, HykoVec2* out) = nullptr;
+    void (*raycastMasked2D)(
+        void* user,
+        const HykoVec2* origin,
+        const HykoVec2* translation,
+        std::uint64_t maskBits,
+        HykoRayHit* out) = nullptr;
+    int (*raycastAll2D)(
+        void* user,
+        const HykoVec2* origin,
+        const HykoVec2* translation,
+        std::uint64_t maskBits,
+        HykoRayHit* out,
+        int capacity) = nullptr;
+    int (*overlapCircle2D)(
+        void* user,
+        const HykoVec2* center,
+        float radius,
+        std::uint64_t maskBits,
+        EntityId* out,
+        int capacity) = nullptr;
+    int (*overlapBox2D)(
+        void* user,
+        const HykoVec2* center,
+        const HykoVec2* halfExtents,
+        float angleRadians,
+        std::uint64_t maskBits,
+        EntityId* out,
+        int capacity) = nullptr;
+};
+
+struct HykoContact2D {
+    EntityId other = kNullEntity;
+    float nx = 0.0f;
+    float ny = 0.0f;
+    float px = 0.0f;
+    float py = 0.0f;
+    int isSensor = 0;
 };
 
 struct HykoFieldDesc {
@@ -578,6 +618,10 @@ struct HykoBehaviorDesc {
     void (*onEvent)(void* instance, HykoHost* host, EntityId entity, const char* name, const char* payload) = nullptr;
     // Appended so older libraries that do not pass a sized registration keep a null callback.
     void (*onFixedUpdate)(void* instance, HykoHost* host, EntityId entity, float fixedDt) = nullptr;
+    void (*onCollisionEnter2D)(void* instance, HykoHost* host, EntityId entity, const HykoContact2D* contact) = nullptr;
+    void (*onCollisionExit2D)(void* instance, HykoHost* host, EntityId entity, const HykoContact2D* contact) = nullptr;
+    void (*onTriggerEnter2D)(void* instance, HykoHost* host, EntityId entity, EntityId other) = nullptr;
+    void (*onTriggerExit2D)(void* instance, HykoHost* host, EntityId entity, EntityId other) = nullptr;
 };
 
 struct HykoRegisterApi {
@@ -615,11 +659,20 @@ struct RayHit3D {
     float fraction = 1.0f;
 };
 
+struct ContactInfo2D {
+    EntityId other = kNullEntity;
+    Vec2 normal{};
+    Vec2 point{};
+    bool isSensor = false;
+};
+
 class Physics2DContext {
 public:
     explicit Physics2DContext(HykoHost* host)
         : m_Host(host) {}
 
+    void SetGravity(Vec2 gravity) const;
+    Vec2 Gravity() const;
     void SetVelocity(EntityId id, Vec2 velocity) const;
     Vec2 Velocity(EntityId id) const;
     void ApplyForce(EntityId id, Vec2 force) const;
@@ -629,7 +682,14 @@ public:
     float AngularVelocity(EntityId id) const;
     void SetAngularVelocity(EntityId id, float radiansPerSecond) const;
     // `translation` is the ray direction multiplied by its length.
-    RayHit2D Raycast(Vec2 origin, Vec2 translation) const;
+    RayHit2D Raycast(Vec2 origin, Vec2 translation, std::uint64_t maskBits = 0xFFFFFFFFFFFFFFFFULL) const;
+    std::vector<RayHit2D> RaycastAll(Vec2 origin, Vec2 translation, std::uint64_t maskBits = 0xFFFFFFFFFFFFFFFFULL) const;
+    std::vector<EntityId> OverlapCircle(Vec2 center, float radius, std::uint64_t maskBits = 0xFFFFFFFFFFFFFFFFULL) const;
+    std::vector<EntityId> OverlapBox(
+        Vec2 center,
+        Vec2 halfExtents,
+        float angleRadians = 0.0f,
+        std::uint64_t maskBits = 0xFFFFFFFFFFFFFFFFULL) const;
 
 private:
     HykoHost* m_Host = nullptr;
@@ -771,10 +831,25 @@ public:
     Physics2DContext Physics2D() const { return Physics2DContext(m_Host); }
     Physics3DContext Physics3D() const { return Physics3DContext(m_Host); }
 
+    void SetGravity2D(Vec2 gravity) const { Physics2D().SetGravity(gravity); }
+    Vec2 Gravity2D() const { return Physics2D().Gravity(); }
     void SetVelocity(EntityId id, Vec2 velocity) const;
     Vec2 Velocity(EntityId id) const;
     // `translation` is the ray direction multiplied by its length.
-    RayHit Raycast(Vec2 origin, Vec2 translation) const;
+    RayHit Raycast(Vec2 origin, Vec2 translation, std::uint64_t maskBits = 0xFFFFFFFFFFFFFFFFULL) const;
+    std::vector<RayHit2D> RaycastAll(Vec2 origin, Vec2 translation, std::uint64_t maskBits = 0xFFFFFFFFFFFFFFFFULL) const {
+        return Physics2D().RaycastAll(origin, translation, maskBits);
+    }
+    std::vector<EntityId> OverlapCircle(Vec2 center, float radius, std::uint64_t maskBits = 0xFFFFFFFFFFFFFFFFULL) const {
+        return Physics2D().OverlapCircle(center, radius, maskBits);
+    }
+    std::vector<EntityId> OverlapBox(
+        Vec2 center,
+        Vec2 halfExtents,
+        float angleRadians = 0.0f,
+        std::uint64_t maskBits = 0xFFFFFFFFFFFFFFFFULL) const {
+        return Physics2D().OverlapBox(center, halfExtents, angleRadians, maskBits);
+    }
 
     bool UiClicked(EntityId id) const;
     void SetUiText(EntityId id, std::string_view text) const;
@@ -891,6 +966,22 @@ public:
         (void)ctx;
         (void)other;
     }
+    virtual void OnCollisionEnter2D(Context& ctx, const ContactInfo2D& contact) {
+        (void)ctx;
+        (void)contact;
+    }
+    virtual void OnCollisionExit2D(Context& ctx, const ContactInfo2D& contact) {
+        (void)ctx;
+        (void)contact;
+    }
+    virtual void OnTriggerEnter2D(Context& ctx, EntityId other) {
+        (void)ctx;
+        (void)other;
+    }
+    virtual void OnTriggerExit2D(Context& ctx, EntityId other) {
+        (void)ctx;
+        (void)other;
+    }
     virtual void OnEvent(Context& ctx, std::string_view name, std::string_view payload) {
         (void)ctx;
         (void)name;
@@ -954,6 +1045,44 @@ template <typename T>
 void ExitThunk(void* instance, HykoHost* host, EntityId entity, EntityId other) {
     Context ctx(host, entity);
     static_cast<T*>(instance)->OnCollisionExit(ctx, other);
+}
+
+template <typename T>
+void Enter2DThunk(void* instance, HykoHost* host, EntityId entity, const HykoContact2D* raw) {
+    Context ctx(host, entity);
+    ContactInfo2D info;
+    if (raw != nullptr) {
+        info.other = raw->other;
+        info.normal = Vec2{raw->nx, raw->ny};
+        info.point = Vec2{raw->px, raw->py};
+        info.isSensor = raw->isSensor != 0;
+    }
+    static_cast<T*>(instance)->OnCollisionEnter2D(ctx, info);
+}
+
+template <typename T>
+void Exit2DThunk(void* instance, HykoHost* host, EntityId entity, const HykoContact2D* raw) {
+    Context ctx(host, entity);
+    ContactInfo2D info;
+    if (raw != nullptr) {
+        info.other = raw->other;
+        info.normal = Vec2{raw->nx, raw->ny};
+        info.point = Vec2{raw->px, raw->py};
+        info.isSensor = raw->isSensor != 0;
+    }
+    static_cast<T*>(instance)->OnCollisionExit2D(ctx, info);
+}
+
+template <typename T>
+void TriggerEnter2DThunk(void* instance, HykoHost* host, EntityId entity, EntityId other) {
+    Context ctx(host, entity);
+    static_cast<T*>(instance)->OnTriggerEnter2D(ctx, other);
+}
+
+template <typename T>
+void TriggerExit2DThunk(void* instance, HykoHost* host, EntityId entity, EntityId other) {
+    Context ctx(host, entity);
+    static_cast<T*>(instance)->OnTriggerExit2D(ctx, other);
 }
 
 template <typename T>
@@ -1051,6 +1180,10 @@ void RegisterBehavior(const char* name, std::initializer_list<HykoFieldDesc> fie
     desc.onDestroy = &DestroyThunk<T>;
     desc.onCollisionEnter = &EnterThunk<T>;
     desc.onCollisionExit = &ExitThunk<T>;
+    desc.onCollisionEnter2D = &Enter2DThunk<T>;
+    desc.onCollisionExit2D = &Exit2DThunk<T>;
+    desc.onTriggerEnter2D = &TriggerEnter2DThunk<T>;
+    desc.onTriggerExit2D = &TriggerExit2DThunk<T>;
     desc.fields = stored.empty() ? nullptr : stored.data();
     desc.fieldCount = static_cast<int>(stored.size());
     desc.onEvent = &EventThunk<T>;
@@ -1660,21 +1793,8 @@ inline Vec2 Context::Velocity(EntityId id) const {
     return value;
 }
 
-inline RayHit Context::Raycast(Vec2 origin, Vec2 translation) const {
-    RayHit hit;
-    if (m_Host == nullptr || m_Host->raycast == nullptr) {
-        return hit;
-    }
-    const HykoVec2 from{origin.x, origin.y};
-    const HykoVec2 delta{translation.x, translation.y};
-    HykoRayHit raw;
-    m_Host->raycast(m_Host->user, &from, &delta, &raw);
-    hit.hit = raw.hit != 0;
-    hit.entity = raw.entity;
-    hit.point = Vec2{raw.x, raw.y};
-    hit.normal = Vec2{raw.nx, raw.ny};
-    hit.fraction = raw.fraction;
-    return hit;
+inline RayHit Context::Raycast(Vec2 origin, Vec2 translation, std::uint64_t maskBits) const {
+    return Physics2D().Raycast(origin, translation, maskBits);
 }
 
 inline bool Context::UiClicked(EntityId id) const {
@@ -2190,6 +2310,26 @@ inline void Context::SetParticleColors(EntityId id, Color start, Color end) cons
     m_Host->setParticleColors(m_Host->user, id, &s, &e);
 }
 
+inline void Physics2DContext::SetGravity(Vec2 gravity) const {
+    if (m_Host == nullptr || m_Host->setGravity2D == nullptr) {
+        return;
+    }
+    const HykoVec2 raw{gravity.x, gravity.y};
+    m_Host->setGravity2D(m_Host->user, &raw);
+}
+
+inline Vec2 Physics2DContext::Gravity() const {
+    Vec2 result{0.0f, -10.0f};
+    if (m_Host == nullptr || m_Host->getGravity2D == nullptr) {
+        return result;
+    }
+    HykoVec2 raw;
+    if (m_Host->getGravity2D(m_Host->user, &raw) != 0) {
+        result = Vec2{raw.x, raw.y};
+    }
+    return result;
+}
+
 inline void Physics2DContext::SetVelocity(EntityId id, Vec2 velocity) const {
     if (m_Host == nullptr || m_Host->setVelocity == nullptr) {
         return;
@@ -2253,21 +2393,96 @@ inline void Physics2DContext::SetAngularVelocity(EntityId id, float radiansPerSe
     }
 }
 
-inline RayHit2D Physics2DContext::Raycast(Vec2 origin, Vec2 translation) const {
+inline RayHit2D Physics2DContext::Raycast(Vec2 origin, Vec2 translation, std::uint64_t maskBits) const {
     RayHit2D hit;
-    if (m_Host == nullptr || m_Host->raycast == nullptr) {
+    if (m_Host == nullptr) {
         return hit;
     }
     const HykoVec2 from{origin.x, origin.y};
     const HykoVec2 delta{translation.x, translation.y};
     HykoRayHit raw;
-    m_Host->raycast(m_Host->user, &from, &delta, &raw);
+    if (m_Host->raycastMasked2D != nullptr) {
+        m_Host->raycastMasked2D(m_Host->user, &from, &delta, maskBits, &raw);
+    } else if (m_Host->raycast != nullptr) {
+        m_Host->raycast(m_Host->user, &from, &delta, &raw);
+    } else {
+        return hit;
+    }
     hit.hit = raw.hit != 0;
     hit.entity = raw.entity;
     hit.point = Vec2{raw.x, raw.y};
     hit.normal = Vec2{raw.nx, raw.ny};
     hit.fraction = raw.fraction;
     return hit;
+}
+
+inline std::vector<RayHit2D> Physics2DContext::RaycastAll(
+    Vec2 origin,
+    Vec2 translation,
+    std::uint64_t maskBits) const {
+    std::vector<RayHit2D> result;
+    if (m_Host == nullptr || m_Host->raycastAll2D == nullptr) {
+        return result;
+    }
+    const HykoVec2 from{origin.x, origin.y};
+    const HykoVec2 delta{translation.x, translation.y};
+    const int total = m_Host->raycastAll2D(m_Host->user, &from, &delta, maskBits, nullptr, 0);
+    if (total <= 0) {
+        return result;
+    }
+    std::vector<HykoRayHit> raw(static_cast<std::size_t>(total));
+    const int written = m_Host->raycastAll2D(m_Host->user, &from, &delta, maskBits, raw.data(), total);
+    result.reserve(static_cast<std::size_t>(written));
+    for (int i = 0; i < written; ++i) {
+        RayHit2D hit;
+        hit.hit = raw[static_cast<std::size_t>(i)].hit != 0;
+        hit.entity = raw[static_cast<std::size_t>(i)].entity;
+        hit.point = Vec2{raw[static_cast<std::size_t>(i)].x, raw[static_cast<std::size_t>(i)].y};
+        hit.normal = Vec2{raw[static_cast<std::size_t>(i)].nx, raw[static_cast<std::size_t>(i)].ny};
+        hit.fraction = raw[static_cast<std::size_t>(i)].fraction;
+        result.push_back(hit);
+    }
+    return result;
+}
+
+inline std::vector<EntityId> Physics2DContext::OverlapCircle(
+    Vec2 center,
+    float radius,
+    std::uint64_t maskBits) const {
+    std::vector<EntityId> result;
+    if (m_Host == nullptr || m_Host->overlapCircle2D == nullptr) {
+        return result;
+    }
+    const HykoVec2 c{center.x, center.y};
+    const int total = m_Host->overlapCircle2D(m_Host->user, &c, radius, maskBits, nullptr, 0);
+    if (total <= 0) {
+        return result;
+    }
+    result.resize(static_cast<std::size_t>(total));
+    const int written = m_Host->overlapCircle2D(m_Host->user, &c, radius, maskBits, result.data(), total);
+    result.resize(static_cast<std::size_t>(written));
+    return result;
+}
+
+inline std::vector<EntityId> Physics2DContext::OverlapBox(
+    Vec2 center,
+    Vec2 halfExtents,
+    float angleRadians,
+    std::uint64_t maskBits) const {
+    std::vector<EntityId> result;
+    if (m_Host == nullptr || m_Host->overlapBox2D == nullptr) {
+        return result;
+    }
+    const HykoVec2 c{center.x, center.y};
+    const HykoVec2 h{halfExtents.x, halfExtents.y};
+    const int total = m_Host->overlapBox2D(m_Host->user, &c, &h, angleRadians, maskBits, nullptr, 0);
+    if (total <= 0) {
+        return result;
+    }
+    result.resize(static_cast<std::size_t>(total));
+    const int written = m_Host->overlapBox2D(m_Host->user, &c, &h, angleRadians, maskBits, result.data(), total);
+    result.resize(static_cast<std::size_t>(written));
+    return result;
 }
 
 inline void Physics3DContext::SetVelocity(EntityId id, Vec3 velocity) const {
