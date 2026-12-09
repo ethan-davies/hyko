@@ -90,6 +90,8 @@ Editor::Editor(bool smoke)
     , m_Renderer(
           m_Resources,
           m_Resources.LoadShader(hyko::AssetPath("shaders/quad.vert"), hyko::AssetPath("shaders/quad.frag"))) {
+    m_GridShader = m_Resources.LoadShader(hyko::AssetPath("shaders/grid.vert"), hyko::AssetPath("shaders/grid.frag"));
+    glGenVertexArrays(1, &m_GridVao);
     m_Window.SetEventBus(&m_Events);
     m_WindowFocusSub = m_Events.Subscribe<hyko::WindowFocusEvent>([this](const hyko::WindowFocusEvent& event) {
         if (event.focused) {
@@ -97,7 +99,8 @@ Editor::Editor(bool smoke)
             CompileScriptsIfNeeded();
         }
     });
-    m_Camera.SetOrthographicSize(10.0f);
+    m_View2DSize = 10.0f;
+    SyncEditorCamera(m_Framebuffer.Width(), m_Framebuffer.Height());
     LoadUiFont(hyko::AssetPath("fonts/Roboto-Regular.ttf"));
     StoreCheckpoint();
     InitImGui();
@@ -108,6 +111,10 @@ Editor::Editor(bool smoke)
 }
 
 Editor::~Editor() {
+    if (m_GridVao != 0) {
+        glDeleteVertexArrays(1, &m_GridVao);
+        m_GridVao = 0;
+    }
     if (m_ExportThread.joinable()) {
         m_ExportThread.join();
     }
@@ -256,7 +263,7 @@ void Editor::Run() {
                 width = m_Framebuffer.Width();
                 height = m_Framebuffer.Height();
             }
-            const hyko::OrthographicCamera gameView = GameCamera(width, height);
+            const hyko::Camera gameView = GameCamera(width, height);
             const float scaledDt = m_Scripts.ScaleDelta(simDt);
             const auto tScriptsStart = Clock::now();
             m_Scripts.Tick(scaledDt);
@@ -319,42 +326,62 @@ void Editor::RenderScene() {
         return;
     }
 
-    hyko::OrthographicCamera view = m_Camera;
-    if (m_Playing) {
-        view = GameCamera(width, height);
+    m_Framebuffer.Bind();
+    glDisable(GL_SCISSOR_TEST);
+    glViewport(0, 0, width, height);
+    glClearColor(m_ClearColor[0], m_ClearColor[1], m_ClearColor[2], m_ClearColor[3]);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+
+    if (!m_Playing) {
+        SyncEditorCamera(width, height);
+        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+        if (m_ViewportMode == ViewportMode::View3D) {
+            DrawGroundGrid();
+        }
+        if (m_Wireframe) {
+            glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+        }
+        m_Renderer.Begin(m_Camera);
+        if (m_ViewportMode == ViewportMode::View2D) {
+            DrawGrid();
+        }
+        m_Scene.Render(m_Renderer, m_Resources, m_HiddenLayers);
+        DrawColliderOverlay(m_Camera);
+        m_Renderer.End();
+
+        if (m_ShowUiInViewport && m_Font) {
+            const hyko::Camera gameView = GameCamera(width, height);
+            m_Renderer.Begin(gameView, false);
+            m_Scene.RenderUi(m_Renderer, *m_Font, gameView, &m_Resources);
+            m_Renderer.End();
+        }
+    } else {
         if (m_Scene.PrimaryCamera() == nullptr && !m_WarnedMissingCamera) {
             hyko::Warn("No primary camera. Using a camera at the origin.");
             m_WarnedMissingCamera = true;
         }
-    } else {
-        m_Camera.SetViewport(width, height);
-        view = m_Camera;
-    }
-
-    m_Framebuffer.Bind();
-    glClearColor(m_ClearColor[0], m_ClearColor[1], m_ClearColor[2], m_ClearColor[3]);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-    if (m_Wireframe) {
-        glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
-    }
-
-    m_Renderer.Begin(view);
-    if (!m_Playing) {
-        DrawGrid();
-    }
-    m_Scene.Render(m_Renderer, m_Resources, m_HiddenLayers);
-    if (m_Playing && m_Font) {
-        m_Scene.RenderUi(m_Renderer, *m_Font, view, &m_Resources);
-    }
-    DrawColliderOverlay(view);
-    DrawAnimatorLabels(view);
-    m_Renderer.End();
-
-    if (!m_Playing && m_ShowUiInViewport && m_Font) {
-        const hyko::OrthographicCamera gameView = GameCamera(width, height);
-        m_Renderer.Begin(gameView, false);
-        m_Scene.RenderUi(m_Renderer, *m_Font, gameView, &m_Resources);
-        m_Renderer.End();
+        if (m_Wireframe) {
+            glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+        }
+        const std::vector<hyko::CameraPass> passes = m_Scene.CameraPasses(width, height);
+        glEnable(GL_SCISSOR_TEST);
+        bool resetStats = true;
+        for (const hyko::CameraPass& pass : passes) {
+            glViewport(pass.x, pass.y, pass.width, pass.height);
+            glScissor(pass.x, pass.y, pass.width, pass.height);
+            glClear(GL_DEPTH_BUFFER_BIT);
+            m_Renderer.Begin(pass.camera, resetStats);
+            resetStats = false;
+            m_Scene.Render(m_Renderer, m_Resources, m_HiddenLayers);
+            DrawColliderOverlay(pass.camera);
+            DrawAnimatorLabels(pass.camera);
+            if (pass.drawUi && m_Font) {
+                m_Scene.RenderUi(m_Renderer, *m_Font, pass.camera, &m_Resources);
+            }
+            m_Renderer.End();
+        }
+        glDisable(GL_SCISSOR_TEST);
+        glViewport(0, 0, width, height);
     }
 
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
@@ -662,8 +689,8 @@ void Editor::RecordHistory() {
     if (m_Playing) {
         return;
     }
-    const bool gesture =
-        ImGui::IsAnyItemActive() || m_ActiveHandle != GizmoHandle::None || m_PaintButton >= 0 || m_UiEditor.IsDragging();
+    const bool gesture = ImGui::IsAnyItemActive() || m_ActiveHandle != GizmoHandle::None || m_PaintButton >= 0 ||
+        m_UiEditor.IsDragging() || m_UsingGizmo3D;
     if (gesture) {
         if (!m_Capturing) {
             m_Capture = m_Checkpoint;
@@ -805,22 +832,14 @@ void Editor::BrowseUiFont() {
     }
 }
 
-hyko::OrthographicCamera Editor::GameCamera(int width, int height) const {
-    hyko::OrthographicCamera camera;
-    camera.SetViewport(width, height);
-    camera.SetPosition(glm::vec2(0.0f));
-    camera.SetOrthographicSize(hyko::CameraComponent::kDefaultOrthographicSize);
-    const hyko::Entity* entity = m_Scene.PrimaryCamera();
-    if (entity == nullptr || !entity->camera) {
-        return camera;
+hyko::Camera Editor::GameCamera(int width, int height) const {
+    const std::vector<hyko::CameraPass> passes = m_Scene.CameraPasses(width, height);
+    for (const hyko::CameraPass& pass : passes) {
+        if (pass.drawUi) {
+            return pass.camera;
+        }
     }
-    const glm::vec3 worldPosition = m_Scene.GetWorldTransform(entity->id).position;
-    camera.SetPosition(glm::vec2(worldPosition.x, worldPosition.y));
-    const float size = entity->camera->orthographicSize;
-    if (size > 0.0f) {
-        camera.SetOrthographicSize(size);
-    }
-    return camera;
+    return passes.empty() ? hyko::Camera{} : passes.front().camera;
 }
 
 hyko::ViewportPointer Editor::PlayPointer() const {
@@ -837,11 +856,27 @@ hyko::ViewportPointer Editor::PlayPointer() const {
         width = m_Framebuffer.Width();
         height = m_Framebuffer.Height();
     }
-    const hyko::OrthographicCamera camera = GameCamera(width, height);
+    const std::vector<hyko::CameraPass> passes = m_Scene.CameraPasses(width, height);
+    const hyko::CameraPass* view = nullptr;
+    for (const hyko::CameraPass& pass : passes) {
+        if (pass.drawUi) {
+            view = &pass;
+            break;
+        }
+    }
+    if (view == nullptr && !passes.empty()) {
+        view = &passes.front();
+    }
     const ImVec2 mouse = ImGui::GetMousePos();
-    const glm::vec2 local(mouse.x - m_ViewportMin.x, mouse.y - m_ViewportMin.y);
-    pointer.over = true;
-    pointer.world = camera.ScreenToWorld(local, glm::vec2(viewW, viewH));
+    const glm::vec2 framebufferMouse(
+        (mouse.x - m_ViewportMin.x) / viewW * static_cast<float>(width),
+        (mouse.y - m_ViewportMin.y) / viewH * static_cast<float>(height));
+    if (view != nullptr) {
+        pointer.over = view->Contains(height, framebufferMouse);
+        if (pointer.over) {
+            view->ScreenToWorld(height, framebufferMouse, pointer.world);
+        }
+    }
     const hyko::Input& input = m_Window.GetInput();
     pointer.left = input.IsMouseButtonPressed(hyko::MouseButton::Left);
     pointer.right = input.IsMouseButtonPressed(hyko::MouseButton::Right);
@@ -906,8 +941,8 @@ void Editor::StartPlay() {
     CloseGesture();
     EnsurePrimaryCamera();
     m_SavedClearColor = ClearColorVec();
-    m_SavedCameraPosition = m_Camera.Position();
-    m_SavedCameraSize = m_Camera.OrthographicSize();
+    m_SavedCameraPosition = m_View2DPosition;
+    m_SavedCameraSize = m_View2DSize;
     m_WarnedMissingCamera = false;
     m_PlayScrollY = 0.0f;
     m_Panning = false;
@@ -937,8 +972,9 @@ void Editor::StopPlay() {
     BindScriptHost();
     m_Scene = m_PlaySnapshot;
     ApplyClearColor(m_SavedClearColor);
-    m_Camera.SetPosition(m_SavedCameraPosition);
-    m_Camera.SetOrthographicSize(m_SavedCameraSize);
+    m_View2DPosition = m_SavedCameraPosition;
+    m_View2DSize = m_SavedCameraSize;
+    SyncEditorCamera(m_Framebuffer.Width(), m_Framebuffer.Height());
     m_WarnedMissingCamera = false;
     m_PlayScrollY = 0.0f;
     m_Panning = false;

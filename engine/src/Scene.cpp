@@ -4,7 +4,7 @@
 #include "hyko/EventBus.h"
 #include "hyko/Events.h"
 #include "hyko/Font.h"
-#include "hyko/OrthographicCamera.h"
+#include "hyko/Camera.h"
 #include "hyko/Renderer2D.h"
 #include "hyko/ResourceManager.h"
 #include "hyko/SpriteAsset.h"
@@ -841,7 +841,9 @@ bool SameOptional(const std::optional<CameraComponent>& a, const std::optional<C
     if (!a) {
         return true;
     }
-    return a->orthographicSize == b->orthographicSize && a->primary == b->primary;
+    return a->projection == b->projection && a->orthographicSize == b->orthographicSize &&
+        a->fovYDegrees == b->fovYDegrees && a->nearClip == b->nearClip && a->farClip == b->farClip &&
+        a->rectMin == b->rectMin && a->rectMax == b->rectMax && a->primary == b->primary;
 }
 
 bool SameEntity(const Entity& a, const Entity& b) {
@@ -909,6 +911,94 @@ const Entity* Scene::Find(EntityId id) const {
     return &m_Entities[it->second];
 }
 
+bool CameraPass::Contains(int framebufferHeight, const glm::vec2& mouseTopLeft) const {
+    if (width <= 0 || height <= 0 || framebufferHeight <= 0) {
+        return false;
+    }
+    const float rectTop = static_cast<float>(framebufferHeight - (y + height));
+    const float localX = mouseTopLeft.x - static_cast<float>(x);
+    const float localY = mouseTopLeft.y - rectTop;
+    return localX >= 0.0f && localY >= 0.0f && localX < static_cast<float>(width) && localY < static_cast<float>(height);
+}
+
+bool CameraPass::ScreenToWorld(int framebufferHeight, const glm::vec2& mouseTopLeft, glm::vec2& world) const {
+    if (!Contains(framebufferHeight, mouseTopLeft)) {
+        return false;
+    }
+    const float rectTop = static_cast<float>(framebufferHeight - (y + height));
+    const glm::vec2 local(mouseTopLeft.x - static_cast<float>(x), mouseTopLeft.y - rectTop);
+    return camera.ScreenToWorld(local, glm::vec2(static_cast<float>(width), static_cast<float>(height)), world);
+}
+
+std::vector<CameraPass> Scene::CameraPasses(int framebufferWidth, int framebufferHeight) const {
+    std::vector<CameraPass> passes;
+    if (framebufferWidth <= 0 || framebufferHeight <= 0) {
+        return passes;
+    }
+
+    struct Ranked {
+        CameraPass pass;
+        int order = 0;
+        int area = 0;
+    };
+    std::vector<Ranked> ranked;
+    bool anyUi = false;
+    int order = 0;
+    for (const Entity& entity : m_Entities) {
+        if (!entity.camera || !IsActiveInHierarchy(entity.id)) {
+            continue;
+        }
+        const ViewportPixels pixels = entity.camera->PixelRect(framebufferWidth, framebufferHeight);
+        if (pixels.width <= 0 || pixels.height <= 0) {
+            continue;
+        }
+        const WorldTransform world = GetWorldTransform(entity.id);
+        Ranked item;
+        item.pass.camera.Configure(*entity.camera, world.position, world.rotation, pixels.width, pixels.height);
+        item.pass.id = entity.id;
+        item.pass.x = pixels.x;
+        item.pass.y = pixels.y;
+        item.pass.width = pixels.width;
+        item.pass.height = pixels.height;
+        item.pass.drawUi = entity.camera->primary && !anyUi;
+        if (item.pass.drawUi) {
+            anyUi = true;
+        }
+        item.order = order++;
+        item.area = pixels.width * pixels.height;
+        ranked.push_back(std::move(item));
+    }
+
+    if (!ranked.empty() && !anyUi) {
+        ranked.front().pass.drawUi = true;
+    }
+
+    if (ranked.empty()) {
+        CameraPass pass;
+        pass.camera.SetViewport(framebufferWidth, framebufferHeight);
+        pass.camera.SetPosition(glm::vec3(0.0f));
+        pass.camera.SetOrthographicSize(CameraComponent::kDefaultOrthographicSize);
+        pass.camera.SetClipPlanes(CameraComponent::kOrthoNear, CameraComponent::kOrthoFar);
+        pass.width = framebufferWidth;
+        pass.height = framebufferHeight;
+        pass.drawUi = true;
+        passes.push_back(std::move(pass));
+        return passes;
+    }
+
+    std::sort(ranked.begin(), ranked.end(), [](const Ranked& a, const Ranked& b) {
+        if (a.area != b.area) {
+            return a.area > b.area;
+        }
+        return a.order < b.order;
+    });
+    passes.reserve(ranked.size());
+    for (Ranked& item : ranked) {
+        passes.push_back(std::move(item.pass));
+    }
+    return passes;
+}
+
 const Entity* Scene::PrimaryCamera() const {
     for (const Entity& entity : m_Entities) {
         if (entity.camera && entity.camera->primary && IsActiveInHierarchy(entity.id)) {
@@ -951,6 +1041,24 @@ Scene::WorldTransform Scene::GetWorldTransform(EntityId id) const {
     }
     DecomposeTransform(world.matrix, world.position, world.rotation, world.scale);
     return world;
+}
+
+bool Scene::SetWorldTransform(EntityId id, const glm::mat4& world) {
+    Entity* entity = Find(id);
+    if (entity == nullptr || !entity->transform) {
+        return false;
+    }
+    glm::mat4 parent(1.0f);
+    if (entity->parent != kNullEntity) {
+        parent = GetWorldTransform(entity->parent).matrix;
+    }
+    const float determinant = glm::determinant(parent);
+    if (std::abs(determinant) < 1.0e-8f) {
+        return false;
+    }
+    const glm::mat4 local = glm::inverse(parent) * world;
+    DecomposeTransform(local, entity->transform->position, entity->transform->rotation, entity->transform->scale);
+    return true;
 }
 
 std::optional<Aabb> Scene::ColliderBounds(EntityId id) const {
@@ -1043,7 +1151,7 @@ void Scene::Update(
     const ResourceManager& resources,
     const ViewportPointer& pointer,
     const ActionMap* actions,
-    const OrthographicCamera* view,
+    const Camera* view,
     EventBus* events) {
     m_Pointer = pointer;
     if (dt < 0.0f) {
@@ -1232,7 +1340,6 @@ void Scene::DrawTilemap(const Entity& entity, Renderer2D& renderer, const Resour
     }
 
     const WorldTransform world = GetWorldTransform(entity.id);
-    const glm::vec2 scale = XY(world.scale) * map.tileSize;
     const glm::vec4 tint(1.0f);
     for (int y = 0; y < map.rows; ++y) {
         for (int x = 0; x < map.columns; ++x) {
@@ -1242,7 +1349,9 @@ void Scene::DrawTilemap(const Entity& entity, Renderer2D& renderer, const Resour
             }
             const glm::vec2 local((static_cast<float>(x) + 0.5f) * map.tileSize, (static_cast<float>(y) + 0.5f) * map.tileSize);
             const TextureRegion region = asset->Frame(frame);
-            renderer.DrawQuad(TransformPoint(world, local), world.ZRadians(), scale, tint, region.texture, region.uvMin, region.uvMax);
+            const glm::mat4 tile = world.matrix * glm::translate(glm::mat4(1.0f), glm::vec3(local, 0.0f)) *
+                glm::scale(glm::mat4(1.0f), glm::vec3(map.tileSize));
+            renderer.DrawQuad(tile, tint, region.texture, region.uvMin, region.uvMax);
         }
     }
 }
@@ -1273,7 +1382,7 @@ void Scene::DrawSprite(const Entity& entity, Renderer2D& renderer, const Resourc
         texture = resources.Get(sprite.subTexture.texture);
     }
     const WorldTransform world = GetWorldTransform(entity.id);
-    renderer.DrawQuad(XY(world.position), world.ZRadians(), XY(world.scale), sprite.tint, texture, uvMin, uvMax);
+    renderer.DrawQuad(world.matrix, sprite.tint, texture, uvMin, uvMax);
 }
 
 void Scene::DrawShape(const Entity& entity, Renderer2D& renderer) const {
@@ -1281,22 +1390,22 @@ void Scene::DrawShape(const Entity& entity, Renderer2D& renderer) const {
     const WorldTransform world = GetWorldTransform(entity.id);
     switch (shape.kind) {
     case ShapeKind::Square:
-        renderer.DrawQuad(XY(world.position), world.ZRadians(), XY(world.scale), shape.color, nullptr);
+        renderer.DrawQuad(world.matrix, shape.color, nullptr);
         break;
     case ShapeKind::Circle:
-        renderer.DrawCircle(XY(world.position), world.ZRadians(), XY(world.scale), shape.color);
+        renderer.DrawCircle(world.matrix, shape.color);
         break;
     case ShapeKind::Triangle:
-        renderer.DrawTriangle(XY(world.position), world.ZRadians(), XY(world.scale), shape.color);
+        renderer.DrawTriangle(world.matrix, shape.color);
         break;
     case ShapeKind::Diamond:
-        renderer.DrawDiamond(XY(world.position), world.ZRadians(), XY(world.scale), shape.color);
+        renderer.DrawDiamond(world.matrix, shape.color);
         break;
     case ShapeKind::Hexagon:
-        renderer.DrawRegularPolygon(XY(world.position), world.ZRadians(), XY(world.scale), shape.color, 6);
+        renderer.DrawRegularPolygon(world.matrix, shape.color, 6);
         break;
     case ShapeKind::Star:
-        renderer.DrawStar(XY(world.position), world.ZRadians(), XY(world.scale), shape.color);
+        renderer.DrawStar(world.matrix, shape.color);
         break;
     }
 }
@@ -1316,6 +1425,7 @@ void Scene::DrawParticles(const Entity& entity, Renderer2D& renderer, const Reso
     }
 
     const SpriteAsset* sprite = (!emitter.spritePath.empty()) ? resources.Get(emitter.asset) : nullptr;
+    const float emitterZ = GetWorldTransform(entity.id).position.z;
     for (const Particle& particle : pool.particles) {
         if (particle.age < 0.0f || particle.lifetime <= 0.0f) {
             continue;
@@ -1325,11 +1435,13 @@ void Scene::DrawParticles(const Entity& entity, Renderer2D& renderer, const Reso
         const float size = glm::mix(particle.sizeStart, particle.sizeEnd, t);
         const glm::vec2 scale(std::max(size, 0.0f), std::max(size, 0.0f));
 
+        const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(particle.position, emitterZ)) *
+            glm::scale(glm::mat4(1.0f), glm::vec3(scale, 1.0f));
         if (sprite != nullptr) {
             const TextureRegion region = sprite->Frame(emitter.frame);
-            renderer.DrawQuad(particle.position, 0.0f, scale, color, region.texture, region.uvMin, region.uvMax);
+            renderer.DrawQuad(transform, color, region.texture, region.uvMin, region.uvMax);
         } else {
-            renderer.DrawQuad(particle.position, 0.0f, scale, color);
+            renderer.DrawQuad(transform, color, nullptr);
         }
     }
 }
@@ -1582,12 +1694,8 @@ void DrawBorder(Renderer2D& renderer, const Aabb& bounds, float width, const glm
     }
 }
 
-Aabb CameraViewBounds(const OrthographicCamera& view) {
-    const glm::vec2 half(view.HalfWidth(), view.OrthographicSize());
-    Aabb bounds;
-    bounds.min = view.Position() - half;
-    bounds.max = view.Position() + half;
-    return bounds;
+Aabb CameraViewBounds(const Camera& view) {
+    return view.ViewBoundsXY();
 }
 
 }  // namespace
@@ -1608,7 +1716,7 @@ Aabb UiRectInBounds(const UiComponent& widget, const Aabb& parentBounds) {
     return bounds;
 }
 
-Aabb UiRect(const UiComponent& widget, const OrthographicCamera& view) {
+Aabb UiRect(const UiComponent& widget, const Camera& view) {
     return UiRectInBounds(widget, CameraViewBounds(view));
 }
 
@@ -1634,7 +1742,7 @@ bool Scene::IsUiVisible(EntityId id) const {
     return true;
 }
 
-Aabb Scene::UiEntityRect(EntityId id, const OrthographicCamera& view) const {
+Aabb Scene::UiEntityRect(EntityId id, const Camera& view) const {
     const Entity* entity = Find(id);
     if (entity == nullptr || !entity->ui) {
         return CameraViewBounds(view);
@@ -1784,7 +1892,7 @@ void Scene::AdvanceAnimators() {
     }
 }
 
-void Scene::UpdateUi(const ActionMap* actions, const OrthographicCamera* view, EventBus* events) {
+void Scene::UpdateUi(const ActionMap* actions, const Camera* view, EventBus* events) {
     for (Entity& entity : m_Entities) {
         if (!entity.ui) {
             continue;
@@ -1913,7 +2021,7 @@ void Scene::UpdateUi(const ActionMap* actions, const OrthographicCamera* view, E
 void Scene::RenderUi(
     Renderer2D& renderer,
     const Font& font,
-    const OrthographicCamera& view,
+    const Camera& view,
     const ResourceManager* resources) const {
     const std::vector<EntityId> ordered = SortedUiEntities();
     for (const EntityId id : ordered) {

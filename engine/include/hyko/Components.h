@@ -9,7 +9,9 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+#include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace hyko {
@@ -232,12 +234,53 @@ struct UiComponent {
     }
 };
 
+enum class ProjectionMode {
+    Orthographic,
+    Perspective,
+};
+
+// Pixel rectangle inside a framebuffer. Origin is the bottom-left, matching OpenGL.
+struct ViewportPixels {
+    int x = 0;
+    int y = 0;
+    int width = 0;
+    int height = 0;
+};
+
 struct CameraComponent {
-    // Half the vertical view, in the same units as OrthographicCamera::OrthographicSize.
-    // 10 shows 20 world units from top to bottom.
+    // Half the vertical orthographic view. 10 shows 20 world units from top to bottom.
     static constexpr float kDefaultOrthographicSize = 10.0f;
+    static constexpr float kDefaultFovYDegrees = 60.0f;
+    static constexpr float kOrthoNear = -1000.0f;
+    static constexpr float kOrthoFar = 1000.0f;
+    static constexpr float kPerspectiveNear = 0.1f;
+    static constexpr float kPerspectiveFar = 1000.0f;
+
+    ProjectionMode projection = ProjectionMode::Orthographic;
     float orthographicSize = kDefaultOrthographicSize;
+    float fovYDegrees = kDefaultFovYDegrees;
+    float nearClip = kOrthoNear;
+    float farClip = kOrthoFar;
+    // Normalized viewport rect. (0, 0) is the bottom-left of the framebuffer.
+    glm::vec2 rectMin{0.0f, 0.0f};
+    glm::vec2 rectMax{1.0f, 1.0f};
     bool primary = false;
+
+    void ClampViewportRect() {
+        rectMin.x = std::clamp(rectMin.x, 0.0f, 1.0f);
+        rectMin.y = std::clamp(rectMin.y, 0.0f, 1.0f);
+        rectMax.x = std::clamp(rectMax.x, 0.0f, 1.0f);
+        rectMax.y = std::clamp(rectMax.y, 0.0f, 1.0f);
+        if (rectMax.x < rectMin.x) {
+            std::swap(rectMax.x, rectMin.x);
+        }
+        if (rectMax.y < rectMin.y) {
+            std::swap(rectMax.y, rectMin.y);
+        }
+    }
+
+    // Empty when the rect covers less than one pixel.
+    ViewportPixels PixelRect(int framebufferWidth, int framebufferHeight) const;
 };
 
 struct ParticleEmitterComponent {

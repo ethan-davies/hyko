@@ -2,9 +2,17 @@
 
 #include "EditorUtil.h"
 
+#include "hyko/Shader.h"
 #include "hyko/SpriteAsset.h"
 
+#include <glad/gl.h>
 #include <imgui.h>
+#include <ImGuizmo.h>
+
+#include <glm/geometric.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -142,6 +150,45 @@ void DrawStepIcon(ImDrawList* draw, ImVec2 min, ImVec2 max, ImU32 color) {
 
 enum class ToolbarTone { Gray, Highlight };
 
+glm::vec3 OrbitOffset(float yaw, float pitch) {
+    return glm::vec3(std::cos(pitch) * std::sin(yaw), std::sin(pitch), std::cos(pitch) * std::cos(yaw));
+}
+
+void CameraAxes(float yaw, float pitch, glm::vec3& forward, glm::vec3& right, glm::vec3& up) {
+    const glm::vec3 offset = OrbitOffset(yaw, pitch);
+    forward = -glm::normalize(offset);
+    right = glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f));
+    if (glm::dot(right, right) < 1.0e-8f) {
+        right = glm::vec3(1.0f, 0.0f, 0.0f);
+    }
+    right = glm::normalize(right);
+    up = glm::normalize(glm::cross(right, forward));
+}
+
+glm::quat RotationFromYawPitch(float yaw, float pitch) {
+    glm::vec3 forward;
+    glm::vec3 right;
+    glm::vec3 up;
+    CameraAxes(yaw, pitch, forward, right, up);
+    return glm::normalize(glm::quat_cast(glm::mat3(right, up, -forward)));
+}
+
+bool ModeButton(const char* label, bool active) {
+    if (active) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.46f, 0.86f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.27f, 0.53f, 0.92f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.16f, 0.40f, 0.78f, 1.0f));
+    } else {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.30f, 0.30f, 0.32f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.38f, 0.38f, 0.41f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.44f, 0.44f, 0.48f, 1.0f));
+    }
+    const float height = ImGui::GetFrameHeight();
+    const bool pressed = ImGui::Button(label, ImVec2(height * 2.15f, height));
+    ImGui::PopStyleColor(3);
+    return pressed;
+}
+
 using IconDraw = void (*)(ImDrawList*, ImVec2, ImVec2, ImU32);
 
 bool ToolbarIcon(const char* id, ToolbarTone tone, IconDraw drawIcon) {
@@ -169,6 +216,28 @@ bool ToolbarIcon(const char* id, ToolbarTone tone, IconDraw drawIcon) {
 
 }  // namespace
 
+void Editor::SyncEditorCamera(int width, int height) {
+    m_Camera = hyko::Camera{};
+    m_Camera.SetViewport(width, height);
+    if (m_ViewportMode == ViewportMode::View2D) {
+        m_Camera.SetProjection(hyko::ProjectionMode::Orthographic);
+        m_Camera.SetPosition(glm::vec3(m_View2DPosition, 0.0f));
+        m_Camera.SetRotation(glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+        m_Camera.SetOrthographicSize(m_View2DSize);
+        m_Camera.SetClipPlanes(hyko::CameraComponent::kOrthoNear, hyko::CameraComponent::kOrthoFar);
+        return;
+    }
+
+    const float yaw = m_Flying ? m_FlyYaw : m_OrbitYaw;
+    const float pitch = m_Flying ? m_FlyPitch : m_OrbitPitch;
+    const glm::vec3 position = m_Flying ? m_FlyPosition : m_OrbitPivot + OrbitOffset(yaw, pitch) * m_OrbitDistance;
+    m_Camera.SetProjection(hyko::ProjectionMode::Perspective);
+    m_Camera.SetPosition(position);
+    m_Camera.SetRotation(RotationFromYawPitch(yaw, pitch));
+    m_Camera.SetFovYDegrees(m_OrbitFov);
+    m_Camera.SetClipPlanes(hyko::CameraComponent::kPerspectiveNear, hyko::CameraComponent::kPerspectiveFar);
+}
+
 void Editor::UpdateEditorCamera() {
     // The mouse belongs to the scene only while the viewport was hovered last
     // frame, so scrolling another panel does not zoom the view.
@@ -180,6 +249,8 @@ void Editor::UpdateEditorCamera() {
     const ImVec2 mouse = ImGui::GetMousePos();
     if (m_Playing) {
         m_Panning = false;
+        m_Orbiting = false;
+        m_Flying = false;
         m_PlayScrollY = static_cast<float>(scrollY);
         m_LastMouseX = mouse.x;
         m_LastMouseY = mouse.y;
@@ -189,28 +260,128 @@ void Editor::UpdateEditorCamera() {
 
     const float viewW = m_ViewportMax.x - m_ViewportMin.x;
     const float viewH = m_ViewportMax.y - m_ViewportMin.y;
-    const bool panDown = ImGui::IsMouseDown(ImGuiMouseButton_Middle) ||
-        (ImGui::IsMouseDown(ImGuiMouseButton_Right) && !TileEraseActive());
     const bool overImage = m_ViewportHovered && MouseInViewport();
+    const float dx = mouse.x - m_LastMouseX;
+    const float dy = mouse.y - m_LastMouseY;
+    const bool sized = viewW > 0.0f && viewH > 0.0f;
 
-    if (viewW > 0.0f && viewH > 0.0f && (overImage || m_Panning)) {
-        if (panDown && m_Panning) {
-            const float dx = mouse.x - m_LastMouseX;
-            const float dy = mouse.y - m_LastMouseY;
-            const glm::vec2 scale = m_Camera.PixelsToWorld(viewW, viewH);
-            m_Camera.Pan(glm::vec2(-dx * scale.x, dy * scale.y));
+    if (m_ViewportMode == ViewportMode::View2D) {
+        m_Orbiting = false;
+        m_Flying = false;
+        SyncEditorCamera(static_cast<int>(viewW), static_cast<int>(viewH));
+        const bool panDown = ImGui::IsMouseDown(ImGuiMouseButton_Middle) ||
+            (ImGui::IsMouseDown(ImGuiMouseButton_Right) && !TileEraseActive());
+        if (sized && (overImage || m_Panning)) {
+            if (panDown && m_Panning) {
+                const glm::vec2 scale = m_Camera.PixelsToWorld(viewW, viewH);
+                m_Camera.Pan(glm::vec2(-dx * scale.x, dy * scale.y));
+            }
+            if (overImage && scrollY != 0.0) {
+                const glm::vec2 local(mouse.x - m_ViewportMin.x, mouse.y - m_ViewportMin.y);
+                const glm::vec2 size(viewW, viewH);
+                glm::vec2 before(0.0f);
+                glm::vec2 after(0.0f);
+                if (m_Camera.ScreenToWorld(local, size, before)) {
+                    m_Camera.Zoom(static_cast<float>(scrollY));
+                    if (m_Camera.ScreenToWorld(local, size, after)) {
+                        m_Camera.Pan(before - after);
+                    }
+                }
+            }
         }
-        if (overImage && scrollY != 0.0) {
-            const glm::vec2 local(mouse.x - m_ViewportMin.x, mouse.y - m_ViewportMin.y);
-            const glm::vec2 size(viewW, viewH);
-            const glm::vec2 before = m_Camera.ScreenToWorld(local, size);
-            m_Camera.Zoom(static_cast<float>(scrollY));
-            const glm::vec2 after = m_Camera.ScreenToWorld(local, size);
-            m_Camera.Pan(before - after);
+        m_Panning = panDown && (m_Panning || overImage);
+        m_View2DPosition = glm::vec2(m_Camera.Position());
+        m_View2DSize = m_Camera.OrthographicSize();
+    } else {
+        const bool alt = ImGui::GetIO().KeyAlt;
+        const bool left = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+        const bool middle = ImGui::IsMouseDown(ImGuiMouseButton_Middle);
+        const bool right = ImGui::IsMouseDown(ImGuiMouseButton_Right);
+        const bool text = ImGui::GetIO().WantTextInput;
+        const bool active = sized && (overImage || m_Panning || m_Orbiting || m_Flying);
+
+        if (!m_Flying && right && overImage && !text) {
+            m_Flying = true;
+            m_FlyYaw = m_OrbitYaw;
+            m_FlyPitch = m_OrbitPitch;
+            m_FlyPosition = m_OrbitPivot + OrbitOffset(m_OrbitYaw, m_OrbitPitch) * m_OrbitDistance;
+            m_Orbiting = false;
+            m_Panning = false;
         }
+
+        if (m_Flying && active) {
+            m_FlyYaw -= dx * 0.005f;
+            m_FlyPitch = std::clamp(m_FlyPitch - dy * 0.005f, -1.55f, 1.55f);
+            glm::vec3 forward;
+            glm::vec3 rightAxis;
+            glm::vec3 up;
+            CameraAxes(m_FlyYaw, m_FlyPitch, forward, rightAxis, up);
+            float speed = 8.0f * ImGui::GetIO().DeltaTime;
+            if (ImGui::GetIO().KeyShift) {
+                speed *= 3.0f;
+            }
+            if (ImGui::IsKeyDown(ImGuiKey_W)) {
+                m_FlyPosition += forward * speed;
+            }
+            if (ImGui::IsKeyDown(ImGuiKey_S)) {
+                m_FlyPosition -= forward * speed;
+            }
+            if (ImGui::IsKeyDown(ImGuiKey_D)) {
+                m_FlyPosition += rightAxis * speed;
+            }
+            if (ImGui::IsKeyDown(ImGuiKey_A)) {
+                m_FlyPosition -= rightAxis * speed;
+            }
+            if (ImGui::IsKeyDown(ImGuiKey_E)) {
+                m_FlyPosition += up * speed;
+            }
+            if (ImGui::IsKeyDown(ImGuiKey_Q)) {
+                m_FlyPosition -= up * speed;
+            }
+            if (overImage && scrollY != 0.0) {
+                m_FlyPosition += forward * static_cast<float>(scrollY) * m_OrbitDistance * 0.08f;
+            }
+        }
+        if (m_Flying && !right) {
+            glm::vec3 forward;
+            glm::vec3 rightAxis;
+            glm::vec3 up;
+            CameraAxes(m_FlyYaw, m_FlyPitch, forward, rightAxis, up);
+            m_OrbitYaw = m_FlyYaw;
+            m_OrbitPitch = m_FlyPitch;
+            m_OrbitPivot = m_FlyPosition + forward * m_OrbitDistance;
+            m_Flying = false;
+        }
+
+        if (!m_Flying && active) {
+            if (m_Orbiting && alt && left) {
+                m_OrbitYaw -= dx * 0.005f;
+                m_OrbitPitch = std::clamp(m_OrbitPitch - dy * 0.005f, -1.55f, 1.55f);
+            }
+            if (m_Panning && middle) {
+                glm::vec3 forward;
+                glm::vec3 rightAxis;
+                glm::vec3 up;
+                CameraAxes(m_OrbitYaw, m_OrbitPitch, forward, rightAxis, up);
+                const float halfHeight = m_OrbitDistance * std::tan(glm::radians(m_OrbitFov) * 0.5f);
+                const float scale = (2.0f * halfHeight) / viewH;
+                m_OrbitPivot -= rightAxis * dx * scale;
+                m_OrbitPivot -= up * dy * scale;
+            }
+            if (overImage && scrollY != 0.0) {
+                m_OrbitDistance = std::clamp(
+                    m_OrbitDistance * std::pow(0.85f, static_cast<float>(scrollY)),
+                    0.2f,
+                    5000.0f);
+            }
+        }
+
+        m_Orbiting = !m_Flying && alt && left && (m_Orbiting || overImage);
+        m_Panning = !m_Flying && middle && (m_Panning || overImage);
+        SyncEditorCamera(m_Framebuffer.Width() > 0 ? m_Framebuffer.Width() : static_cast<int>(viewW),
+            m_Framebuffer.Height() > 0 ? m_Framebuffer.Height() : static_cast<int>(viewH));
     }
 
-    m_Panning = panDown && (m_Panning || overImage);
     m_LastMouseX = mouse.x;
     m_LastMouseY = mouse.y;
 }
@@ -225,7 +396,7 @@ bool Editor::TileEraseActive() const {
 }
 
 void Editor::PaintTilemap() {
-    if (m_Playing) {
+    if (m_Playing || m_ViewportMode == ViewportMode::View3D) {
         m_PaintButton = -1;
         return;
     }
@@ -271,7 +442,10 @@ void Editor::PaintTilemap() {
     }
 
     const glm::vec2 local(mouse.x - m_ViewportMin.x, mouse.y - m_ViewportMin.y);
-    const glm::vec2 world = m_Camera.ScreenToWorld(local, glm::vec2(viewW, viewH));
+    glm::vec2 world(0.0f);
+    if (!m_Camera.ScreenToWorld(local, glm::vec2(viewW, viewH), world)) {
+        return;
+    }
     const glm::vec2 mapLocal = m_Scene.WorldToLocal(entity->id, world);
     const int x = static_cast<int>(std::floor(mapLocal.x / map.tileSize));
     const int y = static_cast<int>(std::floor(mapLocal.y / map.tileSize));
@@ -363,6 +537,26 @@ void Editor::DrawViewport() {
                 ImGui::SetTooltip("Play");
             }
         }
+        const float modeWidth = ImGui::GetFrameHeight() * 2.15f * 2.0f + ImGui::GetStyle().ItemSpacing.x;
+        const float modeX = ImGui::GetWindowWidth() - modeWidth - ImGui::GetStyle().WindowPadding.x;
+        if (modeX > ImGui::GetCursorPosX()) {
+            ImGui::SameLine(modeX);
+        } else {
+            ImGui::SameLine();
+        }
+        if (ModeButton("2D", m_ViewportMode == ViewportMode::View2D)) {
+            m_ViewportMode = ViewportMode::View2D;
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("2D view. Middle-drag or right-drag to pan, scroll to zoom.");
+        }
+        ImGui::SameLine();
+        if (ModeButton("3D", m_ViewportMode == ViewportMode::View3D)) {
+            m_ViewportMode = ViewportMode::View3D;
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("3D view. Alt-drag orbits, middle-drag pans, scroll dollies. Right-click and WASD/QE to fly.");
+        }
         if (m_ScriptBuild.Running()) {
             ImGui::SameLine();
             ImGui::TextDisabled("Compiling scripts...");
@@ -412,9 +606,17 @@ void Editor::DrawViewport() {
             if (!m_Playing) {
                 DrawHighlight();
                 DrawCameraFrames();
-                DrawGizmos();
-                if (imageClicked && !m_HandledViewportClick && m_ActiveHandle == GizmoHandle::None && !m_Panning) {
-                    OnViewportClick();
+                if (m_ViewportMode == ViewportMode::View2D) {
+                    DrawGizmos();
+                    if (imageClicked && !m_HandledViewportClick && m_ActiveHandle == GizmoHandle::None && !m_Panning) {
+                        OnViewportClick();
+                    }
+                } else {
+                    DrawGizmo3D();
+                    const bool navigating = m_Panning || m_Orbiting || m_Flying;
+                    if (imageClicked && !m_UsingGizmo3D && !ImGuizmo::IsOver() && !navigating) {
+                        m_Selected = PickEntity3D();
+                    }
                 }
             }
         }
@@ -442,14 +644,38 @@ bool Editor::MouseWorld(glm::vec2& out) const {
     }
     const ImVec2 mouse = ImGui::GetMousePos();
     const glm::vec2 local(mouse.x - m_ViewportMin.x, mouse.y - m_ViewportMin.y);
-    out = m_Camera.ScreenToWorld(local, glm::vec2(viewW, viewH));
-    return true;
+    return m_Camera.ScreenToWorld(local, glm::vec2(viewW, viewH), out);
+}
+
+void Editor::DrawGroundGrid() {
+    hyko::Shader* shader = m_Resources.Get(m_GridShader);
+    if (shader == nullptr || !shader->IsValid() || m_GridVao == 0) {
+        return;
+    }
+    const int width = m_Framebuffer.Width();
+    const int height = m_Framebuffer.Height();
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    shader->Bind();
+    shader->SetMat4("u_InverseViewProjection", glm::inverse(m_Camera.ViewProjection()));
+    shader->SetVec4("u_CameraPosition", glm::vec4(m_Camera.Position(), 1.0f));
+    shader->SetVec4("u_Viewport", glm::vec4(static_cast<float>(width), static_cast<float>(height), 0.0f, 0.0f));
+    const glm::vec4 color(m_GridColor[0], m_GridColor[1], m_GridColor[2], m_GridColor[3]);
+    shader->SetVec4("u_Color", color);
+    glBindVertexArray(m_GridVao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
+    glUseProgram(0);
 }
 
 void Editor::DrawGrid() {
     const float halfH = m_Camera.OrthographicSize();
     const float halfW = m_Camera.HalfWidth();
-    const glm::vec2 center = m_Camera.Position();
+    const glm::vec2 center(m_Camera.Position());
     const float viewW = halfW * 2.0f;
     const float viewH = halfH * 2.0f;
     if (viewW <= 0.0f || viewH <= 0.0f) {

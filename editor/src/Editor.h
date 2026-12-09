@@ -28,7 +28,10 @@
 #include "hyko/Window.h"
 
 #include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
+
+#include <cstdint>
 
 #include <filesystem>
 #include <memory>
@@ -134,7 +137,7 @@ private:
     void ServicePrefabDialog();
     void DropPrefab(const std::filesystem::path& path, const glm::vec2& world);
     void EnsurePrimaryCamera();
-    hyko::OrthographicCamera GameCamera(int width, int height) const;
+    hyko::Camera GameCamera(int width, int height) const;
     hyko::ViewportPointer PlayPointer() const;
 
     void UpdateEditorCamera();
@@ -159,18 +162,23 @@ private:
     void DrawContentBrowser();
     void DrawConsole();
     void DrawGrid();
-    void DrawColliderOverlay(const hyko::OrthographicCamera& camera);
-    void DrawAnimatorLabels(const hyko::OrthographicCamera& camera);
+    void DrawGroundGrid();
+    void SyncEditorCamera(int width, int height);
+    void DrawGizmo3D();
+    void DrawColliderOverlay(const hyko::Camera& camera);
+    void DrawAnimatorLabels(const hyko::Camera& camera);
     bool MouseInViewport() const;
     bool TileEraseActive() const;
     bool MouseWorld(glm::vec2& out) const;
     glm::vec2 WorldToViewport(const glm::vec2& world) const;
+    glm::vec2 WorldToViewport(const glm::vec3& world) const;
     GizmoLayout BuildGizmoLayout() const;
     GizmoHandle PickGizmo(const GizmoLayout& layout, const glm::vec2& mouse) const;
     void BeginGizmoDrag(GizmoHandle handle);
     void ApplyGizmoDrag();
     void OnViewportClick();
     hyko::EntityId PickEntityAt(const glm::vec2& world) const;
+    hyko::EntityId PickEntity3D() const;
     bool CameraViewCorners(const hyko::Entity& entity, glm::vec2 corners[4]) const;
     void ClickSelect();
     void AssignSprite(hyko::SpriteComponent& sprite, hyko::SpriteHandle asset);
@@ -262,7 +270,25 @@ private:
     bool m_OpenFileDialog = false;
     bool m_CloseConfirmed = false;
     char m_FileName[512] = {};
-    hyko::OrthographicCamera m_Camera;
+    enum class ViewportMode { View2D, View3D };
+
+    hyko::Camera m_Camera;
+    ViewportMode m_ViewportMode = ViewportMode::View2D;
+    glm::vec2 m_View2DPosition{0.0f, 0.0f};
+    float m_View2DSize = hyko::CameraComponent::kDefaultOrthographicSize;
+    glm::vec3 m_OrbitPivot{0.0f};
+    float m_OrbitYaw = 0.6f;
+    float m_OrbitPitch = 0.4f;
+    float m_OrbitDistance = 18.0f;
+    float m_OrbitFov = 60.0f;
+    glm::vec3 m_FlyPosition{0.0f, 8.0f, 14.0f};
+    float m_FlyYaw = 0.6f;
+    float m_FlyPitch = 0.4f;
+    bool m_Orbiting = false;
+    bool m_Flying = false;
+    bool m_UsingGizmo3D = false;
+    hyko::ShaderHandle m_GridShader;
+    std::uint32_t m_GridVao = 0;
     glm::vec2 m_SavedCameraPosition{0.0f, 0.0f};
     float m_SavedCameraSize = hyko::CameraComponent::kDefaultOrthographicSize;
     bool m_WarnedMissingCamera = false;

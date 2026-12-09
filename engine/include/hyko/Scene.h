@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hyko/Aabb.h"
+#include "hyko/Camera.h"
 #include "hyko/Components.h"
 #include "hyko/EntityId.h"
 
@@ -22,9 +23,25 @@ namespace hyko {
 class ActionMap;
 class EventBus;
 class Font;
-class OrthographicCamera;
 class Renderer2D;
 class ResourceManager;
+
+// One camera's slice of a framebuffer. `drawUi` is the pass that world-space UI
+// is drawn into, after that camera and before any later passes.
+struct CameraPass {
+    Camera camera;
+    EntityId id = kNullEntity;
+    int x = 0;
+    int y = 0;
+    int width = 0;
+    int height = 0;
+    bool drawUi = false;
+
+    // `mouseTopLeft` is in framebuffer pixels with a top-left origin.
+    bool Contains(int framebufferHeight, const glm::vec2& mouseTopLeft) const;
+    // Writes the hit on the world plane z = 0 when the cursor is inside this rect.
+    bool ScreenToWorld(int framebufferHeight, const glm::vec2& mouseTopLeft, glm::vec2& world) const;
+};
 
 // Ids start at 1 and are never reused. Store an EntityId, not an Entity*.
 // Find returns null after DestroyEntity. A pointer from Find is valid only
@@ -179,6 +196,8 @@ public:
     bool operator!=(const Scene& other) const { return !(*this == other); }
 
     WorldTransform GetWorldTransform(EntityId id) const;
+    // Writes `world` back into the entity's local transform, accounting for its parent.
+    bool SetWorldTransform(EntityId id, const glm::mat4& world);
     // Inverse of GetWorldTransform. A zero scale axis contributes 0.
     glm::vec3 WorldToLocal(EntityId id, const glm::vec3& world) const;
     // World Z is 0. Returns the local XY.
@@ -192,6 +211,10 @@ public:
 
     // Clears animator playback, UI clicks, and focus so a play session starts from the saved scene.
     void BeginPlay();
+
+    // Active cameras, largest viewport first. A scene with none gets one default
+    // orthographic pass covering the whole target.
+    std::vector<CameraPass> CameraPasses(int framebufferWidth, int framebufferHeight) const;
 
     // Advances particle emitters.
     // Called by the editor for preview (not playing) and by play mode updates.
@@ -209,7 +232,7 @@ public:
         const ResourceManager& resources,
         const ViewportPointer& pointer = {},
         const ActionMap* actions = nullptr,
-        const OrthographicCamera* view = nullptr,
+        const Camera* view = nullptr,
         EventBus* events = nullptr);
     // Pointer passed to the latest Update. Empty until then.
     const ViewportPointer& Pointer() const { return m_Pointer; }
@@ -220,10 +243,10 @@ public:
     void RenderUi(
         Renderer2D& renderer,
         const Font& font,
-        const OrthographicCamera& view,
+        const Camera& view,
         const ResourceManager* resources = nullptr) const;
     // Resolved world-space rectangle for a UI entity, honoring parent UI bounds if any.
-    Aabb UiEntityRect(EntityId id, const OrthographicCamera& view) const;
+    Aabb UiEntityRect(EntityId id, const Camera& view) const;
     // False when the entity has no UI component or any UI ancestor is hidden.
     bool IsUiVisible(EntityId id) const;
     // Visible UI entity IDs ordered back-to-front by (zOrder, hierarchy depth, entity order).
@@ -240,7 +263,7 @@ private:
     void DrawShape(const Entity& entity, Renderer2D& renderer) const;
     void DrawParticles(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const;
     void AdvanceAnimators();
-    void UpdateUi(const ActionMap* actions, const OrthographicCamera* view, EventBus* events);
+    void UpdateUi(const ActionMap* actions, const Camera* view, EventBus* events);
 
     struct Particle {
         glm::vec2 position{0.0f, 0.0f};
@@ -277,6 +300,6 @@ private:
 
 // Widget rectangle in world space for `view` or within explicit `parentBounds`.
 Aabb UiRectInBounds(const UiComponent& widget, const Aabb& parentBounds);
-Aabb UiRect(const UiComponent& widget, const OrthographicCamera& view);
+Aabb UiRect(const UiComponent& widget, const Camera& view);
 
 }  // namespace hyko

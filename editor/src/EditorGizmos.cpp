@@ -1,8 +1,12 @@
 #include "Editor.h"
 
 #include <imgui.h>
+#include <ImGuizmo.h>
 
+#include <glm/geometric.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/type_ptr.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
@@ -64,9 +68,67 @@ void DrawArrow(ImDrawList* drawList, const glm::vec2& start, const glm::vec2& en
 }  // namespace
 
 glm::vec2 Editor::WorldToViewport(const glm::vec2& world) const {
+    return WorldToViewport(glm::vec3(world, 0.0f));
+}
+
+glm::vec2 Editor::WorldToViewport(const glm::vec3& world) const {
     const glm::vec2 size(m_ViewportMax.x - m_ViewportMin.x, m_ViewportMax.y - m_ViewportMin.y);
     return m_ViewportMin + m_Camera.WorldToScreen(world, size);
 }
+
+namespace {
+
+bool RayTriangle(
+    const hyko::Ray& ray,
+    const glm::vec3& a,
+    const glm::vec3& b,
+    const glm::vec3& c,
+    float& t) {
+    const glm::vec3 ab = b - a;
+    const glm::vec3 ac = c - a;
+    const glm::vec3 p = glm::cross(ray.direction, ac);
+    const float determinant = glm::dot(ab, p);
+    if (std::abs(determinant) < 1.0e-7f) {
+        return false;
+    }
+    const float inverse = 1.0f / determinant;
+    const glm::vec3 s = ray.origin - a;
+    const float u = glm::dot(s, p) * inverse;
+    if (u < 0.0f || u > 1.0f) {
+        return false;
+    }
+    const glm::vec3 q = glm::cross(s, ab);
+    const float v = glm::dot(ray.direction, q) * inverse;
+    if (v < 0.0f || u + v > 1.0f) {
+        return false;
+    }
+    t = glm::dot(ac, q) * inverse;
+    return t > 1.0e-4f;
+}
+
+bool RayQuad(const hyko::Ray& ray, const glm::vec3 corners[4], float& t) {
+    float first = 0.0f;
+    float second = 0.0f;
+    const bool hitA = RayTriangle(ray, corners[0], corners[1], corners[2], first);
+    const bool hitB = RayTriangle(ray, corners[0], corners[2], corners[3], second);
+    if (!hitA && !hitB) {
+        return false;
+    }
+    t = hitA && hitB ? std::min(first, second) : (hitA ? first : second);
+    return true;
+}
+
+float ScreenSegment(const glm::vec2& point, const glm::vec2& start, const glm::vec2& end) {
+    const glm::vec2 span = end - start;
+    const float lengthSquared = span.x * span.x + span.y * span.y;
+    float amount = 0.0f;
+    if (lengthSquared > 0.0f) {
+        amount = glm::clamp(glm::dot(point - start, span) / lengthSquared, 0.0f, 1.0f);
+    }
+    return glm::length(point - (start + span * amount));
+}
+
+}  // namespace
 
 Editor::GizmoLayout Editor::BuildGizmoLayout() const {
     GizmoLayout layout;
@@ -265,7 +327,9 @@ void Editor::UpdateGizmos() {
             return;
         }
     }
-    if (m_ViewportHovered && !ImGui::GetIO().WantTextInput) {
+    const bool flyKeys = m_ViewportMode == ViewportMode::View3D &&
+        (m_Flying || ImGui::IsMouseDown(ImGuiMouseButton_Right));
+    if (m_ViewportHovered && !ImGui::GetIO().WantTextInput && !flyKeys) {
         if (ImGui::IsKeyPressed(ImGuiKey_W)) {
             m_GizmoMode = GizmoMode::Translate;
         }
@@ -286,7 +350,8 @@ void Editor::UpdateGizmos() {
         return;
     }
 
-    if (m_PaintButton >= 0 || m_Panning || !m_ViewportHovered || !MouseInViewport()) {
+    if (m_ViewportMode == ViewportMode::View3D || m_PaintButton >= 0 || m_Panning || m_Orbiting || m_Flying ||
+        !m_ViewportHovered || !MouseInViewport()) {
         return;
     }
     if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -380,31 +445,46 @@ hyko::EntityId Editor::PickEntityAt(const glm::vec2& world) const {
     return cameraHit;
 }
 
+namespace {
+
+hyko::Camera MakeEntityCamera(const hyko::Scene& scene, const hyko::Entity& entity, int width, int height) {
+    hyko::ViewportPixels pixels = entity.camera->PixelRect(width, height);
+    if (pixels.width <= 0 || pixels.height <= 0) {
+        pixels.width = std::max(width, 1);
+        pixels.height = std::max(height, 1);
+    }
+    const hyko::Scene::WorldTransform world = scene.GetWorldTransform(entity.id);
+    hyko::Camera camera;
+    camera.Configure(*entity.camera, world.position, world.rotation, pixels.width, pixels.height);
+    return camera;
+}
+
+}  // namespace
+
 bool Editor::CameraViewCorners(const hyko::Entity& entity, glm::vec2 corners[4]) const {
     if (!entity.camera) {
         return false;
     }
-    float halfHeight = entity.camera->orthographicSize;
-    if (halfHeight <= 0.0f) {
-        halfHeight = hyko::CameraComponent::kDefaultOrthographicSize;
+    int width = m_Framebuffer.Width();
+    int height = m_Framebuffer.Height();
+    if (width <= 0 || height <= 0) {
+        width = std::max(1, static_cast<int>(m_ViewportMax.x - m_ViewportMin.x));
+        height = std::max(1, static_cast<int>(m_ViewportMax.y - m_ViewportMin.y));
     }
-    float aspect = 1.0f;
-    if (m_Framebuffer.Width() > 0 && m_Framebuffer.Height() > 0) {
-        aspect = static_cast<float>(m_Framebuffer.Width()) / static_cast<float>(m_Framebuffer.Height());
-    } else {
-        const float viewW = m_ViewportMax.x - m_ViewportMin.x;
-        const float viewH = m_ViewportMax.y - m_ViewportMin.y;
-        if (viewW > 0.0f && viewH > 0.0f) {
-            aspect = viewW / viewH;
-        }
+    const hyko::Camera camera = MakeEntityCamera(m_Scene, entity, width, height);
+    if (entity.camera->projection == hyko::ProjectionMode::Perspective) {
+        const hyko::Aabb bounds = camera.ViewBoundsXY();
+        corners[0] = {bounds.min.x, bounds.min.y};
+        corners[1] = {bounds.max.x, bounds.min.y};
+        corners[2] = {bounds.max.x, bounds.max.y};
+        corners[3] = {bounds.min.x, bounds.max.y};
+        return true;
     }
-    const float halfWidth = halfHeight * aspect;
-    const glm::vec3 center3 = m_Scene.GetWorldTransform(entity.id).position;
-    const glm::vec2 center(center3.x, center3.y);
-    corners[0] = center + glm::vec2(-halfWidth, -halfHeight);
-    corners[1] = center + glm::vec2(halfWidth, -halfHeight);
-    corners[2] = center + glm::vec2(halfWidth, halfHeight);
-    corners[3] = center + glm::vec2(-halfWidth, halfHeight);
+    glm::vec3 worldCorners[4];
+    camera.ViewRectCorners(worldCorners);
+    for (int corner = 0; corner < 4; ++corner) {
+        corners[corner] = glm::vec2(worldCorners[corner]);
+    }
     return true;
 }
 
@@ -450,17 +530,22 @@ void Editor::DrawHighlight() {
 
         ImVec2 screen[4];
         for (int corner = 0; corner < 4; ++corner) {
-            const glm::vec2 point = WorldToViewport(TransformLocal(world, local[corner]));
-            screen[corner] = ImVec2(point.x, point.y);
+            const glm::vec3 point(world.matrix * glm::vec4(local[corner], 0.0f, 1.0f));
+            const glm::vec2 viewport = WorldToViewport(point);
+            screen[corner] = ImVec2(viewport.x, viewport.y);
         }
         drawList->AddPolyline(screen, 4, color, ImDrawFlags_Closed, thickness);
     };
 
     hyko::EntityId hover = hyko::kNullEntity;
-    if (!m_Panning && m_ActiveHandle == GizmoHandle::None && MouseInViewport()) {
-        glm::vec2 world(0.0f);
-        if (MouseWorld(world)) {
-            hover = PickEntityAt(world);
+    if (!m_Panning && !m_Orbiting && !m_Flying && m_ActiveHandle == GizmoHandle::None && MouseInViewport()) {
+        if (m_ViewportMode == ViewportMode::View3D) {
+            hover = PickEntity3D();
+        } else {
+            glm::vec2 world(0.0f);
+            if (MouseWorld(world)) {
+                hover = PickEntityAt(world);
+            }
         }
     }
     if (hover != hyko::kNullEntity && hover != m_Selected) {
@@ -492,6 +577,59 @@ void Editor::DrawCameraFrames() {
     drawList->PushClipRect(ImVec2(m_ViewportMin.x, m_ViewportMin.y), ImVec2(m_ViewportMax.x, m_ViewportMax.y), true);
 
     const auto drawFrame = [&](const hyko::Entity& entity) {
+        if (m_ViewportMode == ViewportMode::View3D) {
+            if (!entity.camera) {
+                return;
+            }
+            int width = m_Framebuffer.Width();
+            int height = m_Framebuffer.Height();
+            if (width <= 0 || height <= 0) {
+                width = std::max(1, static_cast<int>(viewW));
+                height = std::max(1, static_cast<int>(viewH));
+            }
+            const hyko::Camera camera = MakeEntityCamera(m_Scene, entity, width, height);
+            glm::vec3 worldCorners[8];
+            camera.FrustumCorners(worldCorners);
+            ImVec2 screen[8];
+            for (int corner = 0; corner < 8; ++corner) {
+                const glm::vec2 point = WorldToViewport(worldCorners[corner]);
+                screen[corner] = ImVec2(point.x, point.y);
+            }
+            const ImVec2 mouse = ImGui::GetMousePos();
+            const int edges[12][2] = {
+                {0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6}, {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7},
+            };
+            float nearest = 1.0e9f;
+            for (const int (&edge)[2] : edges) {
+                nearest = std::min(
+                    nearest,
+                    ScreenSegment(
+                        glm::vec2(mouse.x, mouse.y),
+                        glm::vec2(screen[edge[0]].x, screen[edge[0]].y),
+                        glm::vec2(screen[edge[1]].x, screen[edge[1]].y)));
+            }
+            const bool selected = entity.id == m_Selected;
+            const bool hovered = !m_Panning && !m_Orbiting && !m_Flying && !selected && nearest <= 8.0f;
+            ImU32 color = IM_COL32(90, 180, 255, entity.camera->primary ? 230 : 130);
+            float thickness = entity.camera->primary ? 2.0f : 1.25f;
+            if (hovered) {
+                color = IM_COL32(255, 255, 255, 220);
+                thickness = 2.0f;
+            }
+            if (selected) {
+                color = IM_COL32(255, 196, 64, 240);
+                thickness = 2.5f;
+            }
+            for (const int (&edge)[2] : edges) {
+                drawList->AddLine(screen[edge[0]], screen[edge[1]], color, thickness);
+            }
+            if (selected) {
+                const glm::vec2 center = WorldToViewport(m_Scene.GetWorldTransform(entity.id).position);
+                drawList->AddText(ImVec2(center.x + 10.0f, center.y - 8.0f), color, entity.name.c_str());
+            }
+            return;
+        }
+
         glm::vec2 corners[4];
         if (!CameraViewCorners(entity, corners)) {
             return;
@@ -591,7 +729,7 @@ void Editor::DrawGizmos() {
     drawList->PopClipRect();
 }
 
-void Editor::DrawAnimatorLabels(const hyko::OrthographicCamera& camera) {
+void Editor::DrawAnimatorLabels(const hyko::Camera& camera) {
     (void)camera;
     if (!m_Playing || !m_ShowAnimatorStates || !m_Font) {
         return;
@@ -614,7 +752,7 @@ void Editor::DrawAnimatorLabels(const hyko::OrthographicCamera& camera) {
     }
 }
 
-void Editor::DrawColliderOverlay(const hyko::OrthographicCamera& camera) {
+void Editor::DrawColliderOverlay(const hyko::Camera& camera) {
     if (!m_ShowColliders) {
         return;
     }
@@ -657,4 +795,136 @@ void Editor::DrawColliderOverlay(const hyko::OrthographicCamera& camera) {
         m_Renderer.DrawQuad(glm::vec2(midX, bottom), 0.0f, glm::vec2(width, thickness), color);
         m_Renderer.DrawQuad(glm::vec2(midX, top), 0.0f, glm::vec2(width, thickness), color);
     }
+}
+
+hyko::EntityId Editor::PickEntity3D() const {
+    const float viewW = m_ViewportMax.x - m_ViewportMin.x;
+    const float viewH = m_ViewportMax.y - m_ViewportMin.y;
+    if (viewW <= 0.0f || viewH <= 0.0f) {
+        return hyko::kNullEntity;
+    }
+    const ImVec2 mouse = ImGui::GetMousePos();
+    const glm::vec2 local(mouse.x - m_ViewportMin.x, mouse.y - m_ViewportMin.y);
+    const hyko::Ray ray = m_Camera.ScreenPointToRay(local, glm::vec2(viewW, viewH));
+
+    hyko::EntityId hit = hyko::kNullEntity;
+    float best = 1.0e9f;
+    const std::vector<hyko::Drawable> order = m_Scene.Drawables(m_HiddenLayers);
+    for (const hyko::Drawable& drawable : order) {
+        const hyko::Entity* entity = m_Scene.Find(drawable.id);
+        if (entity == nullptr || !entity->transform) {
+            continue;
+        }
+        const hyko::Scene::WorldTransform world = m_Scene.GetWorldTransform(entity->id);
+        glm::vec3 corners[4];
+        if (drawable.tilemap && entity->tilemap && entity->tilemap->tileSize > 0.0f) {
+            const float width = entity->tilemap->tileSize * static_cast<float>(entity->tilemap->columns);
+            const float height = entity->tilemap->tileSize * static_cast<float>(entity->tilemap->rows);
+            const glm::vec3 local[4] = {{0.0f, 0.0f, 0.0f}, {width, 0.0f, 0.0f}, {width, height, 0.0f}, {0.0f, height, 0.0f}};
+            for (int corner = 0; corner < 4; ++corner) {
+                corners[corner] = glm::vec3(world.matrix * glm::vec4(local[corner], 1.0f));
+            }
+        } else if (entity->sprite || entity->shape || drawable.particles) {
+            const glm::vec3 quad[4] = {
+                {-0.5f, -0.5f, 0.0f},
+                {0.5f, -0.5f, 0.0f},
+                {0.5f, 0.5f, 0.0f},
+                {-0.5f, 0.5f, 0.0f},
+            };
+            for (int corner = 0; corner < 4; ++corner) {
+                corners[corner] = glm::vec3(world.matrix * glm::vec4(quad[corner], 1.0f));
+            }
+        } else {
+            continue;
+        }
+        float t = 0.0f;
+        if (RayQuad(ray, corners, t) && t < best) {
+            best = t;
+            hit = entity->id;
+        }
+    }
+    if (hit != hyko::kNullEntity) {
+        return hit;
+    }
+
+    int width = m_Framebuffer.Width();
+    int height = m_Framebuffer.Height();
+    if (width <= 0 || height <= 0) {
+        width = std::max(1, static_cast<int>(viewW));
+        height = std::max(1, static_cast<int>(viewH));
+    }
+    float bestPixels = 8.0f;
+    for (const hyko::Entity& entity : m_Scene.Entities()) {
+        if (!entity.camera) {
+            continue;
+        }
+        const hyko::Camera camera = MakeEntityCamera(m_Scene, entity, width, height);
+        glm::vec3 worldCorners[8];
+        camera.FrustumCorners(worldCorners);
+        glm::vec2 screen[8];
+        for (int corner = 0; corner < 8; ++corner) {
+            screen[corner] = WorldToViewport(worldCorners[corner]);
+        }
+        const int edges[12][2] = {
+            {0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6}, {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7},
+        };
+        for (const int (&edge)[2] : edges) {
+            const float distance = ScreenSegment(glm::vec2(mouse.x, mouse.y), screen[edge[0]], screen[edge[1]]);
+            if (distance <= bestPixels) {
+                bestPixels = distance;
+                hit = entity.id;
+            }
+        }
+    }
+    return hit;
+}
+
+void Editor::DrawGizmo3D() {
+    m_UsingGizmo3D = false;
+    ImGuizmo::SetImGuiContext(ImGui::GetCurrentContext());
+    ImGuizmo::BeginFrame();
+    if (m_Playing || m_ViewportMode != ViewportMode::View3D) {
+        return;
+    }
+    const float viewW = m_ViewportMax.x - m_ViewportMin.x;
+    const float viewH = m_ViewportMax.y - m_ViewportMin.y;
+    if (viewW <= 1.0f || viewH <= 1.0f) {
+        return;
+    }
+
+    ImGuizmo::SetDrawlist(ImGui::GetWindowDrawList());
+    ImGui::GetWindowDrawList()->PushClipRect(
+        ImVec2(m_ViewportMin.x, m_ViewportMin.y),
+        ImVec2(m_ViewportMax.x, m_ViewportMax.y),
+        true);
+    ImGuizmo::SetRect(m_ViewportMin.x, m_ViewportMin.y, viewW, viewH);
+    ImGuizmo::SetOrthographic(false);
+
+    hyko::Entity* entity = m_Scene.Find(m_Selected);
+    if (entity != nullptr && entity->transform) {
+        const bool navigate = ImGui::GetIO().KeyAlt || ImGui::IsMouseDown(ImGuiMouseButton_Right) ||
+            ImGui::IsMouseDown(ImGuiMouseButton_Middle) || m_Flying || m_Orbiting || m_Panning;
+        glm::mat4 view = m_Camera.View();
+        glm::mat4 projection = m_Camera.ProjectionMatrix();
+        glm::mat4 world = m_Scene.GetWorldTransform(entity->id).matrix;
+        ImGuizmo::OPERATION operation = ImGuizmo::TRANSLATE;
+        if (m_GizmoMode == GizmoMode::Rotate) {
+            operation = ImGuizmo::ROTATE;
+        } else if (m_GizmoMode == GizmoMode::Scale) {
+            operation = ImGuizmo::SCALE;
+        }
+        if (!navigate) {
+            ImGuizmo::Manipulate(
+                glm::value_ptr(view),
+                glm::value_ptr(projection),
+                operation,
+                ImGuizmo::LOCAL,
+                glm::value_ptr(world));
+            if (ImGuizmo::IsUsing()) {
+                m_UsingGizmo3D = true;
+                m_Scene.SetWorldTransform(entity->id, world);
+            }
+        }
+    }
+    ImGui::GetWindowDrawList()->PopClipRect();
 }

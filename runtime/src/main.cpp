@@ -1,9 +1,11 @@
 #include "hyko/Application.h"
+
+#include <glad/gl.h>
 #include "hyko/AssetPath.h"
 #include "hyko/AudioEngine.h"
 #include "hyko/Font.h"
 #include "hyko/Log.h"
-#include "hyko/OrthographicCamera.h"
+#include "hyko/Camera.h"
 #include "hyko/PhysicsWorld.h"
 #include "hyko/Prefab.h"
 #include "hyko/Renderer2D.h"
@@ -25,6 +27,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -203,8 +206,19 @@ protected:
         m_Audio.Update();
         const int fbW = GetWindow().FramebufferWidth();
         const int fbH = GetWindow().FramebufferHeight();
-        const hyko::OrthographicCamera gameView = GameCamera(fbW, fbH);
-        const hyko::ViewportPointer pointer = CurrentPointer(gameView);
+        const std::vector<hyko::CameraPass> passes = m_Scene.CameraPasses(fbW, fbH);
+        const hyko::CameraPass* gamePass = nullptr;
+        for (const hyko::CameraPass& pass : passes) {
+            if (pass.drawUi) {
+                gamePass = &pass;
+                break;
+            }
+        }
+        if (gamePass == nullptr && !passes.empty()) {
+            gamePass = &passes.front();
+        }
+        const hyko::Camera gameView = gamePass != nullptr ? gamePass->camera : hyko::Camera{};
+        const hyko::ViewportPointer pointer = CurrentPointer(gamePass, fbW, fbH);
 
         const float scaledDt = m_Scripts.ScaleDelta(dt);
         m_Scripts.Tick(scaledDt);
@@ -225,13 +239,23 @@ protected:
         if (fbW <= 0 || fbH <= 0) {
             return;
         }
-        const hyko::OrthographicCamera gameView = GameCamera(fbW, fbH);
-        m_Renderer.Begin(gameView);
-        m_Scene.Render(m_Renderer, m_Resources);
-        if (m_Font) {
-            m_Scene.RenderUi(m_Renderer, *m_Font, gameView, &m_Resources);
+        const std::vector<hyko::CameraPass> passes = m_Scene.CameraPasses(fbW, fbH);
+        glEnable(GL_SCISSOR_TEST);
+        bool resetStats = true;
+        for (const hyko::CameraPass& pass : passes) {
+            glViewport(pass.x, pass.y, pass.width, pass.height);
+            glScissor(pass.x, pass.y, pass.width, pass.height);
+            glClear(GL_DEPTH_BUFFER_BIT);
+            m_Renderer.Begin(pass.camera, resetStats);
+            resetStats = false;
+            m_Scene.Render(m_Renderer, m_Resources);
+            if (pass.drawUi && m_Font) {
+                m_Scene.RenderUi(m_Renderer, *m_Font, pass.camera, &m_Resources);
+            }
+            m_Renderer.End();
         }
-        m_Renderer.End();
+        glDisable(GL_SCISSOR_TEST);
+        glViewport(0, 0, fbW, fbH);
 
         if (m_Config.smoke) {
             ++m_Frames;
@@ -310,29 +334,9 @@ private:
         m_Scripts.Bind(std::move(services));
     }
 
-    hyko::OrthographicCamera GameCamera(int width, int height) const {
-        hyko::OrthographicCamera camera;
-        camera.SetViewport(width, height);
-        camera.SetPosition(glm::vec2(0.0f));
-        camera.SetOrthographicSize(hyko::CameraComponent::kDefaultOrthographicSize);
-        const hyko::Entity* entity = m_Scene.PrimaryCamera();
-        if (entity == nullptr || !entity->camera) {
-            return camera;
-        }
-        const glm::vec3 worldPosition = m_Scene.GetWorldTransform(entity->id).position;
-        camera.SetPosition(glm::vec2(worldPosition.x, worldPosition.y));
-        const float size = entity->camera->orthographicSize;
-        if (size > 0.0f) {
-            camera.SetOrthographicSize(size);
-        }
-        return camera;
-    }
-
-    hyko::ViewportPointer CurrentPointer(const hyko::OrthographicCamera& camera) {
+    hyko::ViewportPointer CurrentPointer(const hyko::CameraPass* pass, int framebufferWidth, int framebufferHeight) {
         hyko::ViewportPointer pointer;
-        const int winW = GetWindow().FramebufferWidth();
-        const int winH = GetWindow().FramebufferHeight();
-        if (winW <= 0 || winH <= 0) {
+        if (framebufferWidth <= 0 || framebufferHeight <= 0 || pass == nullptr) {
             return pointer;
         }
         hyko::Input& input = GetWindow().GetInput();
@@ -344,12 +348,13 @@ private:
         input.ConsumeScroll(scrollX, scrollY);
         (void)scrollX;
 
-        const bool inside = mouseX >= 0.0 && mouseY >= 0.0 &&
-            mouseX <= static_cast<double>(winW) && mouseY <= static_cast<double>(winH);
-        pointer.over = inside;
-        pointer.world = camera.ScreenToWorld(
-            glm::vec2(static_cast<float>(mouseX), static_cast<float>(mouseY)),
-            glm::vec2(static_cast<float>(winW), static_cast<float>(winH)));
+        const glm::vec2 mouse(static_cast<float>(mouseX), static_cast<float>(mouseY));
+        const bool insideWindow = mouseX >= 0.0 && mouseY >= 0.0 && mouseX <= static_cast<double>(framebufferWidth) &&
+            mouseY <= static_cast<double>(framebufferHeight);
+        pointer.over = insideWindow && pass->Contains(framebufferHeight, mouse);
+        if (pointer.over) {
+            pass->ScreenToWorld(framebufferHeight, mouse, pointer.world);
+        }
         pointer.left = input.IsMouseButtonPressed(hyko::MouseButton::Left);
         pointer.right = input.IsMouseButtonPressed(hyko::MouseButton::Right);
         pointer.middle = input.IsMouseButtonPressed(hyko::MouseButton::Middle);

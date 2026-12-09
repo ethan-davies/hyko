@@ -2,7 +2,7 @@
 #include "hyko/AssetPath.h"
 #include "hyko/EventBus.h"
 #include "hyko/Events.h"
-#include "hyko/OrthographicCamera.h"
+#include "hyko/Camera.h"
 #include "hyko/ResourceManager.h"
 #include "hyko/Scene.h"
 
@@ -23,8 +23,8 @@ void Expect(bool condition, const char* expression) {
 
 #define CHECK(condition) Expect(static_cast<bool>(condition), #condition)
 
-hyko::OrthographicCamera View() {
-    hyko::OrthographicCamera camera;
+hyko::Camera View() {
+    hyko::Camera camera;
     camera.SetViewport(200, 200);
     camera.SetOrthographicSize(10.0f);
     camera.SetPosition(glm::vec2(0.0f));
@@ -51,7 +51,7 @@ void Press(hyko::ActionMap& actions, hyko::EventBus& bus, hyko::Key key, bool do
 }
 
 void CheckRect() {
-    const hyko::OrthographicCamera camera = View();
+    const hyko::Camera camera = View();
     hyko::UiComponent widget;
     widget.size = {2.0f, 1.0f};
     const hyko::Aabb bounds = hyko::UiRect(widget, camera);
@@ -73,7 +73,7 @@ void CheckClickAndSubmit() {
         clicked = event.widget;
     });
 
-    const hyko::OrthographicCamera camera = View();
+    const hyko::Camera camera = View();
     const hyko::EntityId top = AddButton(scene, "Top", {0.0f, 2.0f});
     const hyko::EntityId bottom = AddButton(scene, "Bottom", {0.0f, -2.0f});
 
@@ -112,7 +112,7 @@ void CheckNavigation() {
     hyko::ActionMap actions;
     CHECK(actions.Load(hyko::AssetPath("input.json")));
     hyko::EventBus bus;
-    const hyko::OrthographicCamera camera = View();
+    const hyko::Camera camera = View();
     const hyko::EntityId top = AddButton(scene, "Top", {0.0f, 2.0f});
     const hyko::EntityId bottom = AddButton(scene, "Bottom", {0.0f, -2.0f});
 
@@ -131,7 +131,7 @@ void CheckNavigation() {
 
 void CheckStretchAndParentLayout() {
     hyko::Scene scene;
-    const hyko::OrthographicCamera camera = View();  // [-10, 10] x [-10, 10]
+    const hyko::Camera camera = View();  // [-10, 10] x [-10, 10]
 
     // Full-stretch panel with 2-unit inset on all sides (size = -4, -4).
     const hyko::EntityId panel = scene.CreateEntity("Panel");
@@ -181,7 +181,7 @@ void CheckZOrderHitTesting() {
     hyko::ActionMap actions;
     CHECK(actions.Load(hyko::AssetPath("input.json")));
     hyko::EventBus bus;
-    const hyko::OrthographicCamera camera = View();
+    const hyko::Camera camera = View();
 
     const hyko::EntityId back = AddButton(scene, "Back", {0.0f, 0.0f});
     const hyko::EntityId front = AddButton(scene, "Front", {0.0f, 0.0f});

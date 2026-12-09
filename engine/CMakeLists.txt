@@ -16,7 +16,7 @@ add_library(hyko STATIC
     src/Framebuffer.cpp
     src/Input.cpp
     src/Log.cpp
-    src/OrthographicCamera.cpp
+    src/Camera.cpp
     src/PhysicsWorld.cpp
     src/Progress.cpp
     src/Renderer2D.cpp

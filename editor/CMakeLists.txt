@@ -20,6 +20,8 @@ add_executable(editor
     src/Project.cpp
     src/ScriptBuild.cpp
 )
+target_sources(editor PRIVATE ${imguizmo_SOURCE_DIR}/src/ImGuizmo.cpp)
+target_include_directories(editor PRIVATE ${imguizmo_SOURCE_DIR}/src)
 target_link_libraries(editor PRIVATE hyko imgui glfw glad nlohmann_json::nlohmann_json)
 if(WIN32)
     target_link_libraries(editor PRIVATE comdlg32 ole32 shell32 uuid)

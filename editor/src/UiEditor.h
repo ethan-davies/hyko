@@ -3,7 +3,7 @@
 #include "hyko/Components.h"
 #include "hyko/EntityId.h"
 #include "hyko/Framebuffer.h"
-#include "hyko/OrthographicCamera.h"
+#include "hyko/Camera.h"
 #include "hyko/Scene.h"
 
 #include <glm/vec2.hpp>
@@ -28,7 +28,7 @@ public:
         hyko::Renderer2D& renderer;
         const hyko::Font* font = nullptr;
         hyko::EntityId& selected;
-        hyko::OrthographicCamera gameCamera;
+        hyko::Camera gameCamera;
         std::span<const std::string> hiddenLayers;
         glm::vec4 clearColor{41.0f / 255.0f, 41.0f / 255.0f, 41.0f / 255.0f, 1.0f};
         bool playing = false;
@@ -83,17 +83,17 @@ private:
         float worldPos = 0.0f;
     };
 
-    hyko::OrthographicCamera BuildPreviewCamera(const hyko::OrthographicCamera& gameCamera) const;
-    hyko::Aabb ParentBoundsFor(const hyko::Scene& scene, hyko::EntityId id, const hyko::OrthographicCamera& view) const;
+    hyko::Camera BuildPreviewCamera(const hyko::Camera& gameCamera) const;
+    hyko::Aabb ParentBoundsFor(const hyko::Scene& scene, hyko::EntityId id, const hyko::Camera& view) const;
     hyko::EntityId CreateWidget(hyko::Scene& scene, hyko::UiWidget kind, hyko::EntityId selected);
     hyko::EntityId DuplicateWidget(hyko::Scene& scene, hyko::EntityId id);
-    void RenderCanvas(Context& ctx, const hyko::OrthographicCamera& view);
+    void RenderCanvas(Context& ctx, const hyko::Camera& view);
     void DrawToolbar(Context& ctx);
     void DrawHierarchyPane(Context& ctx);
     void DrawHierarchyNode(Context& ctx, hyko::EntityId id);
-    void DrawCanvasPane(Context& ctx, const hyko::OrthographicCamera& view);
-    void DrawInspectorPane(Context& ctx, const hyko::OrthographicCamera& view);
-    void HandleCanvasShortcuts(Context& ctx, const hyko::OrthographicCamera& view);
+    void DrawCanvasPane(Context& ctx, const hyko::Camera& view);
+    void DrawInspectorPane(Context& ctx, const hyko::Camera& view);
+    void HandleCanvasShortcuts(Context& ctx, const hyko::Camera& view);
 
     hyko::Framebuffer m_Framebuffer;
     bool m_Open = false;

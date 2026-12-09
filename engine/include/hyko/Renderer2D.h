@@ -1,7 +1,7 @@
 #pragma once
 
+#include "hyko/Camera.h"
 #include "hyko/Handle.h"
-#include "hyko/OrthographicCamera.h"
 #include "hyko/Shader.h"
 #include "hyko/Texture.h"
 
@@ -30,7 +30,17 @@ public:
     Renderer2D& operator=(const Renderer2D&) = delete;
 
     // `resetStats` is false for a later pass in the same frame, so the counts keep growing.
-    void Begin(const OrthographicCamera& camera, bool resetStats = true);
+    void Begin(const Camera& camera, bool resetStats = true);
+    void DrawQuad(
+        const glm::mat4& transform,
+        const glm::vec4& tint,
+        const Texture* texture = nullptr);
+    void DrawQuad(
+        const glm::mat4& transform,
+        const glm::vec4& tint,
+        const Texture* texture,
+        const glm::vec2& uvMin,
+        const glm::vec2& uvMax);
     void DrawQuad(
         const glm::vec2& position,
         float rotationRadians,
@@ -45,16 +55,19 @@ public:
         const Texture* texture,
         const glm::vec2& uvMin,
         const glm::vec2& uvMax);
+    void DrawTriangle(const glm::mat4& transform, const glm::vec4& color);
     void DrawTriangle(
         const glm::vec2& position,
         float rotationRadians,
         const glm::vec2& scale,
         const glm::vec4& color);
+    void DrawDiamond(const glm::mat4& transform, const glm::vec4& color);
     void DrawDiamond(
         const glm::vec2& position,
         float rotationRadians,
         const glm::vec2& scale,
         const glm::vec4& color);
+    void DrawCircle(const glm::mat4& transform, const glm::vec4& color, int segments = 32);
     void DrawCircle(
         const glm::vec2& position,
         float rotationRadians,
@@ -62,12 +75,22 @@ public:
         const glm::vec4& color,
         int segments = 32);
     void DrawRegularPolygon(
+        const glm::mat4& transform,
+        const glm::vec4& color,
+        int sides,
+        float startAngle = 0.0f);
+    void DrawRegularPolygon(
         const glm::vec2& position,
         float rotationRadians,
         const glm::vec2& scale,
         const glm::vec4& color,
         int sides,
         float startAngle = 0.0f);
+    void DrawStar(
+        const glm::mat4& transform,
+        const glm::vec4& color,
+        int points = 5,
+        float innerRatio = 0.42f);
     void DrawStar(
         const glm::vec2& position,
         float rotationRadians,
@@ -95,9 +118,7 @@ private:
     };
 
     void Submit(
-        const glm::vec2& position,
-        float rotationRadians,
-        const glm::vec2& scale,
+        const glm::mat4& transform,
         const glm::vec4& tint,
         const Texture* texture,
         const glm::vec2& uvMin,

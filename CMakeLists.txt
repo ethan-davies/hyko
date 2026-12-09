@@ -122,6 +122,24 @@ if(TARGET box2d)
     hyko_set_sanitizers(box2d)
 endif()
 
+# Compiled into the editor only. Sources live under src/ in current upstream.
+FetchContent_Declare(
+    imguizmo
+    GIT_REPOSITORY https://github.com/CedricGuillemet/ImGuizmo.git
+    GIT_TAG 5b473bc30438dc128520b90b688745bca85c4a91
+)
+FetchContent_GetProperties(imguizmo)
+if(NOT imguizmo_POPULATED)
+    if(POLICY CMP0169)
+        cmake_policy(PUSH)
+        cmake_policy(SET CMP0169 OLD)
+    endif()
+    FetchContent_Populate(imguizmo)
+    if(POLICY CMP0169)
+        cmake_policy(POP)
+    endif()
+endif()
+
 add_subdirectory(third_party/glad)
 add_subdirectory(engine)
 add_subdirectory(runtime)

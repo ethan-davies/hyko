@@ -922,10 +922,42 @@ void Editor::DrawProperties() {
                     entity->camera->primary = primary;
                 }
                 hyko::CameraComponent& camera = *entity->camera;
-                float size = camera.orthographicSize;
-                if (DragInputFloat("ortho-size", "Size", &size, 0.05f, 0.05f, 200.0f, "%.2f")) {
-                    camera.orthographicSize = size;
+                const char* projections[] = {"Orthographic", "Perspective"};
+                int projection = static_cast<int>(camera.projection);
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::Combo("##projection", &projection, projections, 2)) {
+                    const hyko::ProjectionMode next = static_cast<hyko::ProjectionMode>(projection);
+                    if (next != camera.projection) {
+                        if (next == hyko::ProjectionMode::Perspective && camera.nearClip <= 0.0f) {
+                            camera.nearClip = hyko::CameraComponent::kPerspectiveNear;
+                            camera.farClip = hyko::CameraComponent::kPerspectiveFar;
+                        }
+                        camera.projection = next;
+                    }
                 }
+                if (camera.projection == hyko::ProjectionMode::Orthographic) {
+                    float size = camera.orthographicSize;
+                    if (DragInputFloat("ortho-size", "Size", &size, 0.05f, 0.05f, 200.0f, "%.2f")) {
+                        camera.orthographicSize = size;
+                    }
+                } else {
+                    DragInputFloat("fov", "Field of view", &camera.fovYDegrees, 0.1f, 1.0f, 179.0f, "%.1f");
+                }
+                const float nearMin = camera.projection == hyko::ProjectionMode::Perspective ? 0.01f : -100000.0f;
+                DragInputFloat("near", "Near", &camera.nearClip, 0.1f, nearMin, 100000.0f, "%.2f");
+                DragInputFloat("far", "Far", &camera.farClip, 0.1f, nearMin, 100000.0f, "%.2f");
+                if (camera.projection == hyko::ProjectionMode::Perspective && camera.nearClip <= 0.0f) {
+                    camera.nearClip = hyko::CameraComponent::kPerspectiveNear;
+                }
+                if (camera.nearClip >= camera.farClip) {
+                    camera.farClip = camera.nearClip + 0.01f;
+                }
+                ImGui::TextUnformatted("Viewport");
+                DragInputFloat("rect-min-x", "Rect min X", &camera.rectMin.x, 0.01f, 0.0f, 1.0f, "%.2f");
+                DragInputFloat("rect-min-y", "Rect min Y", &camera.rectMin.y, 0.01f, 0.0f, 1.0f, "%.2f");
+                DragInputFloat("rect-max-x", "Rect max X", &camera.rectMax.x, 0.01f, 0.0f, 1.0f, "%.2f");
+                DragInputFloat("rect-max-y", "Rect max Y", &camera.rectMax.y, 0.01f, 0.0f, 1.0f, "%.2f");
+                camera.ClampViewportRect();
                 bool primary = camera.primary;
                 if (ImGui::Checkbox("Primary", &primary)) {
                     if (primary) {
@@ -1019,11 +1051,8 @@ void Editor::DrawProperties() {
                 }
                 const int fbW = m_Framebuffer.Width() > 0 ? m_Framebuffer.Width() : 1280;
                 const int fbH = m_Framebuffer.Height() > 0 ? m_Framebuffer.Height() : 720;
-                const hyko::OrthographicCamera gameView = GameCamera(fbW, fbH);
-                hyko::Aabb parentBounds;
-                const glm::vec2 half(gameView.HalfWidth(), gameView.OrthographicSize());
-                parentBounds.min = gameView.Position() - half;
-                parentBounds.max = gameView.Position() + half;
+                const hyko::Camera gameView = GameCamera(fbW, fbH);
+                hyko::Aabb parentBounds = gameView.ViewBoundsXY();
                 if (entity->parent != hyko::kNullEntity) {
                     hyko::EntityId cursor = entity->parent;
                     int guard = 0;

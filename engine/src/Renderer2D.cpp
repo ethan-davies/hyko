@@ -12,6 +12,15 @@
 #include <cstdint>
 
 namespace hyko {
+namespace {
+
+glm::mat4 FlatTransform(const glm::vec2& position, float rotationRadians, const glm::vec2& scale) {
+    return glm::translate(glm::mat4(1.0f), glm::vec3(position, 0.0f)) *
+        glm::rotate(glm::mat4(1.0f), rotationRadians, glm::vec3(0.0f, 0.0f, 1.0f)) *
+        glm::scale(glm::mat4(1.0f), glm::vec3(scale, 1.0f));
+}
+
+}  // namespace
 
 Renderer2D::Renderer2D(ResourceManager& resources, ShaderHandle shader)
     : m_Resources(resources)
@@ -76,7 +85,7 @@ Renderer2D::~Renderer2D() {
     }
 }
 
-void Renderer2D::Begin(const OrthographicCamera& camera, bool resetStats) {
+void Renderer2D::Begin(const Camera& camera, bool resetStats) {
     if (resetStats) {
         m_Stats = {};
     }
@@ -101,13 +110,26 @@ void Renderer2D::Begin(const OrthographicCamera& camera, bool resetStats) {
     shader->SetIntArray("u_Textures", samplers, kMaxTextureSlots);
 }
 
+void Renderer2D::DrawQuad(const glm::mat4& transform, const glm::vec4& tint, const Texture* texture) {
+    DrawQuad(transform, tint, texture, glm::vec2(0.0f, 0.0f), glm::vec2(1.0f, 1.0f));
+}
+
+void Renderer2D::DrawQuad(
+    const glm::mat4& transform,
+    const glm::vec4& tint,
+    const Texture* texture,
+    const glm::vec2& uvMin,
+    const glm::vec2& uvMax) {
+    Submit(transform, tint, texture, uvMin, uvMax);
+}
+
 void Renderer2D::DrawQuad(
     const glm::vec2& position,
     float rotationRadians,
     const glm::vec2& scale,
     const glm::vec4& tint,
     const Texture* texture) {
-    Submit(position, rotationRadians, scale, tint, texture, glm::vec2(0.0f, 0.0f), glm::vec2(1.0f, 1.0f));
+    DrawQuad(FlatTransform(position, rotationRadians, scale), tint, texture);
 }
 
 void Renderer2D::DrawQuad(
@@ -118,20 +140,13 @@ void Renderer2D::DrawQuad(
     const Texture* texture,
     const glm::vec2& uvMin,
     const glm::vec2& uvMax) {
-    Submit(position, rotationRadians, scale, tint, texture, uvMin, uvMax);
+    DrawQuad(FlatTransform(position, rotationRadians, scale), tint, texture, uvMin, uvMax);
 }
 
-void Renderer2D::DrawTriangle(
-    const glm::vec2& position,
-    float rotationRadians,
-    const glm::vec2& scale,
-    const glm::vec4& color) {
+void Renderer2D::DrawTriangle(const glm::mat4& transform, const glm::vec4& color) {
     if (!m_BatchActive) {
         return;
     }
-    const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(position, 0.0f)) *
-        glm::rotate(glm::mat4(1.0f), rotationRadians, glm::vec3(0.0f, 0.0f, 1.0f)) *
-        glm::scale(glm::mat4(1.0f), glm::vec3(scale, 1.0f));
     const glm::vec2 local[4] = {
         {0.0f, 0.5f},
         {-0.5f, -0.5f},
@@ -141,17 +156,18 @@ void Renderer2D::DrawTriangle(
     SubmitLocalQuad(local, transform, color);
 }
 
-void Renderer2D::DrawDiamond(
+void Renderer2D::DrawTriangle(
     const glm::vec2& position,
     float rotationRadians,
     const glm::vec2& scale,
     const glm::vec4& color) {
+    DrawTriangle(FlatTransform(position, rotationRadians, scale), color);
+}
+
+void Renderer2D::DrawDiamond(const glm::mat4& transform, const glm::vec4& color) {
     if (!m_BatchActive) {
         return;
     }
-    const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(position, 0.0f)) *
-        glm::rotate(glm::mat4(1.0f), rotationRadians, glm::vec3(0.0f, 0.0f, 1.0f)) *
-        glm::scale(glm::mat4(1.0f), glm::vec3(scale, 1.0f));
     const glm::vec2 local[4] = {
         {0.0f, -0.5f},
         {0.5f, 0.0f},
@@ -161,19 +177,29 @@ void Renderer2D::DrawDiamond(
     SubmitLocalQuad(local, transform, color);
 }
 
+void Renderer2D::DrawDiamond(
+    const glm::vec2& position,
+    float rotationRadians,
+    const glm::vec2& scale,
+    const glm::vec4& color) {
+    DrawDiamond(FlatTransform(position, rotationRadians, scale), color);
+}
+
+void Renderer2D::DrawCircle(const glm::mat4& transform, const glm::vec4& color, int segments) {
+    DrawRegularPolygon(transform, color, segments < 3 ? 3 : segments, 0.0f);
+}
+
 void Renderer2D::DrawCircle(
     const glm::vec2& position,
     float rotationRadians,
     const glm::vec2& scale,
     const glm::vec4& color,
     int segments) {
-    DrawRegularPolygon(position, rotationRadians, scale, color, segments < 3 ? 3 : segments, 0.0f);
+    DrawCircle(FlatTransform(position, rotationRadians, scale), color, segments);
 }
 
 void Renderer2D::DrawRegularPolygon(
-    const glm::vec2& position,
-    float rotationRadians,
-    const glm::vec2& scale,
+    const glm::mat4& transform,
     const glm::vec4& color,
     int sides,
     float startAngle) {
@@ -181,9 +207,6 @@ void Renderer2D::DrawRegularPolygon(
         return;
     }
     constexpr float kTwoPi = 6.28318530718f;
-    const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(position, 0.0f)) *
-        glm::rotate(glm::mat4(1.0f), rotationRadians, glm::vec3(0.0f, 0.0f, 1.0f)) *
-        glm::scale(glm::mat4(1.0f), glm::vec3(scale, 1.0f));
 
     auto point = [&](int index) -> glm::vec2 {
         const float angle = startAngle + (static_cast<float>(index % sides) / static_cast<float>(sides)) * kTwoPi;
@@ -204,22 +227,23 @@ void Renderer2D::DrawRegularPolygon(
     }
 }
 
-void Renderer2D::DrawStar(
+void Renderer2D::DrawRegularPolygon(
     const glm::vec2& position,
     float rotationRadians,
     const glm::vec2& scale,
     const glm::vec4& color,
-    int points,
-    float innerRatio) {
+    int sides,
+    float startAngle) {
+    DrawRegularPolygon(FlatTransform(position, rotationRadians, scale), color, sides, startAngle);
+}
+
+void Renderer2D::DrawStar(const glm::mat4& transform, const glm::vec4& color, int points, float innerRatio) {
     if (!m_BatchActive || points < 3) {
         return;
     }
     constexpr float kTwoPi = 6.28318530718f;
     constexpr float kHalfPi = 1.57079632679f;
     const int total = points * 2;
-    const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(position, 0.0f)) *
-        glm::rotate(glm::mat4(1.0f), rotationRadians, glm::vec3(0.0f, 0.0f, 1.0f)) *
-        glm::scale(glm::mat4(1.0f), glm::vec3(scale, 1.0f));
 
     auto vertex = [&](int index) -> glm::vec2 {
         const int wrapped = index % total;
@@ -237,6 +261,16 @@ void Renderer2D::DrawStar(
         };
         SubmitLocalQuad(local, transform, color);
     }
+}
+
+void Renderer2D::DrawStar(
+    const glm::vec2& position,
+    float rotationRadians,
+    const glm::vec2& scale,
+    const glm::vec4& color,
+    int points,
+    float innerRatio) {
+    DrawStar(FlatTransform(position, rotationRadians, scale), color, points, innerRatio);
 }
 
 void Renderer2D::SubmitLocalQuad(const glm::vec2 local[4], const glm::mat4& transform, const glm::vec4& color) {
@@ -263,9 +297,7 @@ void Renderer2D::SubmitLocalQuad(const glm::vec2 local[4], const glm::mat4& tran
 }
 
 void Renderer2D::Submit(
-    const glm::vec2& position,
-    float rotationRadians,
-    const glm::vec2& scale,
+    const glm::mat4& transform,
     const glm::vec4& tint,
     const Texture* texture,
     const glm::vec2& uvMin,
@@ -294,9 +326,6 @@ void Renderer2D::Submit(
         uvMax,
         glm::vec2(uvMin.x, uvMax.y),
     };
-    const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(position, 0.0f)) *
-        glm::rotate(glm::mat4(1.0f), rotationRadians, glm::vec3(0.0f, 0.0f, 1.0f)) *
-        glm::scale(glm::mat4(1.0f), glm::vec3(scale, 1.0f));
 
     Vertex* vertex = &m_Vertices[static_cast<std::size_t>(m_QuadCount) * 4];
     for (int corner = 0; corner < 4; ++corner) {

@@ -103,12 +103,8 @@ bool HasUiDescendant(const hyko::Scene& scene, hyko::EntityId parent) {
     return false;
 }
 
-hyko::Aabb CameraBounds(const hyko::OrthographicCamera& view) {
-    const glm::vec2 half(view.HalfWidth(), view.OrthographicSize());
-    hyko::Aabb bounds;
-    bounds.min = view.Position() - half;
-    bounds.max = view.Position() + half;
-    return bounds;
+hyko::Aabb CameraBounds(const hyko::Camera& view) {
+    return view.ViewBoundsXY();
 }
 
 float SnapValue(float value, float step) {
@@ -325,8 +321,8 @@ bool UiEditor::DrawAnchorPresets(
     return changed;
 }
 
-hyko::OrthographicCamera UiEditor::BuildPreviewCamera(const hyko::OrthographicCamera& gameCamera) const {
-    hyko::OrthographicCamera cam = gameCamera;
+hyko::Camera UiEditor::BuildPreviewCamera(const hyko::Camera& gameCamera) const {
+    hyko::Camera cam = gameCamera;
     int targetW = 1280;
     int targetH = 720;
     switch (m_Aspect) {
@@ -362,7 +358,7 @@ hyko::OrthographicCamera UiEditor::BuildPreviewCamera(const hyko::OrthographicCa
 hyko::Aabb UiEditor::ParentBoundsFor(
     const hyko::Scene& scene,
     hyko::EntityId id,
-    const hyko::OrthographicCamera& view) const {
+    const hyko::Camera& view) const {
     const hyko::EntityId parentUi = NearestUiAncestor(scene, id);
     if (parentUi != hyko::kNullEntity) {
         return scene.UiEntityRect(parentUi, view);
@@ -440,7 +436,7 @@ hyko::EntityId UiEditor::DuplicateWidget(hyko::Scene& scene, hyko::EntityId id) 
     return copyId;
 }
 
-void UiEditor::RenderCanvas(Context& ctx, const hyko::OrthographicCamera& view) {
+void UiEditor::RenderCanvas(Context& ctx, const hyko::Camera& view) {
     int fbW = 1280;
     int fbH = 720;
     switch (m_Aspect) {
@@ -726,7 +722,7 @@ void UiEditor::DrawHierarchyPane(Context& ctx) {
     ImGui::EndChild();
 }
 
-void UiEditor::DrawCanvasPane(Context& ctx, const hyko::OrthographicCamera& view) {
+void UiEditor::DrawCanvasPane(Context& ctx, const hyko::Camera& view) {
     const float inspectorWidth = 275.0f;
     const float canvasWidth = std::max(240.0f, ImGui::GetContentRegionAvail().x - inspectorWidth - ImGui::GetStyle().ItemSpacing.x);
     ImGui::BeginChild(
@@ -1163,7 +1159,7 @@ void UiEditor::DrawCanvasPane(Context& ctx, const hyko::OrthographicCamera& view
     ImGui::EndChild();
 }
 
-void UiEditor::DrawInspectorPane(Context& ctx, const hyko::OrthographicCamera& view) {
+void UiEditor::DrawInspectorPane(Context& ctx, const hyko::Camera& view) {
     ImGui::BeginChild("##ui-inspector", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
     if (ctx.playing) {
         ImGui::BeginDisabled();
@@ -1352,7 +1348,7 @@ void UiEditor::DrawInspectorPane(Context& ctx, const hyko::OrthographicCamera& v
     ImGui::EndChild();
 }
 
-void UiEditor::HandleCanvasShortcuts(Context& ctx, const hyko::OrthographicCamera& view) {
+void UiEditor::HandleCanvasShortcuts(Context& ctx, const hyko::Camera& view) {
     if (ctx.playing || !m_Focused || ImGui::GetIO().WantTextInput) {
         return;
     }
@@ -1409,7 +1405,7 @@ void UiEditor::Draw(Context& ctx) {
 
     m_Focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 
-    const hyko::OrthographicCamera previewCam = BuildPreviewCamera(ctx.gameCamera);
+    const hyko::Camera previewCam = BuildPreviewCamera(ctx.gameCamera);
     RenderCanvas(ctx, previewCam);
 
     DrawToolbar(ctx);

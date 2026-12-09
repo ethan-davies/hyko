@@ -1,5 +1,5 @@
 add_executable(hyko_runtime src/main.cpp)
-target_link_libraries(hyko_runtime PRIVATE hyko nlohmann_json::nlohmann_json)
+target_link_libraries(hyko_runtime PRIVATE hyko glad nlohmann_json::nlohmann_json)
 target_compile_features(hyko_runtime PRIVATE cxx_std_20)
 
 if(WIN32)

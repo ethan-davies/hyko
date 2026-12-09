@@ -764,7 +764,14 @@ json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
 
     if (entity.camera) {
         json camera;
+        camera["projection"] =
+            entity.camera->projection == ProjectionMode::Perspective ? "perspective" : "orthographic";
         camera["orthographicSize"] = entity.camera->orthographicSize;
+        camera["fovY"] = entity.camera->fovYDegrees;
+        camera["nearClip"] = entity.camera->nearClip;
+        camera["farClip"] = entity.camera->farClip;
+        camera["rectMin"] = WriteVec2(entity.camera->rectMin);
+        camera["rectMax"] = WriteVec2(entity.camera->rectMax);
         camera["primary"] = entity.camera->primary;
         node["camera"] = std::move(camera);
     }
@@ -992,9 +999,31 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
     if (node.contains("camera") && node.at("camera").is_object()) {
         CameraComponent camera;
         const json& value = node.at("camera");
+        const std::string projection = ReadString(value, "projection");
+        if (projection == "perspective") {
+            camera.projection = ProjectionMode::Perspective;
+            camera.nearClip = CameraComponent::kPerspectiveNear;
+            camera.farClip = CameraComponent::kPerspectiveFar;
+        }
         if (value.contains("orthographicSize") && value.at("orthographicSize").is_number()) {
             camera.orthographicSize = value.at("orthographicSize").get<float>();
         }
+        if (value.contains("fovY") && value.at("fovY").is_number()) {
+            camera.fovYDegrees = value.at("fovY").get<float>();
+        }
+        if (value.contains("nearClip") && value.at("nearClip").is_number()) {
+            camera.nearClip = value.at("nearClip").get<float>();
+        }
+        if (value.contains("farClip") && value.at("farClip").is_number()) {
+            camera.farClip = value.at("farClip").get<float>();
+        }
+        if (value.contains("rectMin")) {
+            ReadVec2(value.at("rectMin"), camera.rectMin);
+        }
+        if (value.contains("rectMax")) {
+            ReadVec2(value.at("rectMax"), camera.rectMax);
+        }
+        camera.ClampViewportRect();
         if (value.contains("primary") && value.at("primary").is_boolean()) {
             camera.primary = value.at("primary").get<bool>();
         }

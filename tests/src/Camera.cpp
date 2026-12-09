@@ -1,11 +1,16 @@
+#include "hyko/Camera.h"
 #include "hyko/ResourceManager.h"
 #include "hyko/Scene.h"
 #include "hyko/SceneSerializer.h"
 
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+#include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 
 namespace {
@@ -139,6 +144,143 @@ void CheckRoundTrip() {
     std::filesystem::remove(barePath);
 }
 
+bool Near(float a, float b) {
+    return std::abs(a - b) < 1.0e-3f;
+}
+
+void CheckProjection() {
+    hyko::Camera camera;
+    camera.SetViewport(200, 100);
+    camera.SetPosition(glm::vec3(3.0f, -2.0f, 0.0f));
+    camera.SetOrthographicSize(5.0f);
+    camera.SetClipPlanes(hyko::CameraComponent::kOrthoNear, hyko::CameraComponent::kOrthoFar);
+    const glm::mat4 viewProjection = camera.ViewProjection();
+
+    glm::vec4 center = viewProjection * glm::vec4(3.0f, -2.0f, 0.0f, 1.0f);
+    center /= center.w;
+    CHECK(Near(center.x, 0.0f) && Near(center.y, 0.0f));
+
+    glm::vec4 top = viewProjection * glm::vec4(3.0f, 3.0f, 0.0f, 1.0f);
+    top /= top.w;
+    CHECK(Near(top.y, 1.0f));
+
+    glm::vec2 hit(0.0f);
+    CHECK(camera.ScreenToWorld(glm::vec2(100.0f, 50.0f), glm::vec2(200.0f, 100.0f), hit));
+    CHECK(Near(hit.x, 3.0f) && Near(hit.y, -2.0f));
+
+    hyko::Camera perspective;
+    perspective.SetViewport(200, 200);
+    perspective.SetProjection(hyko::ProjectionMode::Perspective);
+    perspective.SetPosition(glm::vec3(0.0f, 0.0f, 10.0f));
+    perspective.SetFovYDegrees(90.0f);
+    perspective.SetClipPlanes(0.1f, 1000.0f);
+    glm::vec2 ground(1.0f);
+    CHECK(perspective.ScreenToWorld(glm::vec2(100.0f, 100.0f), glm::vec2(200.0f, 200.0f), ground));
+    CHECK(Near(ground.x, 0.0f) && Near(ground.y, 0.0f));
+
+    hyko::Ray ray = perspective.ScreenPointToRay(glm::vec2(100.0f, 100.0f), glm::vec2(200.0f, 200.0f));
+    CHECK(ray.direction.z < 0.0f);
+}
+
+void CheckLegacyCameraFile() {
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "hyko-camera-legacy.hyko";
+    {
+        std::ofstream out(path, std::ios::binary);
+        out << R"({
+  "version": 3,
+  "nextId": 2,
+  "entities": [
+    {
+      "id": 1,
+      "name": "Main Camera",
+      "transform": { "position": [1, 2, 0] },
+      "camera": { "orthographicSize": 6.5, "primary": true }
+    }
+  ]
+}
+)";
+    }
+    hyko::Scene loaded;
+    glm::vec4 color(0.0f);
+    hyko::SceneAssetLookup lookup;
+    CHECK(hyko::LoadScene(loaded, path, lookup, color));
+    const hyko::Entity* entity = loaded.Find(1);
+    CHECK(entity != nullptr && entity->camera.has_value());
+    CHECK(entity->camera->projection == hyko::ProjectionMode::Orthographic);
+    CHECK(entity->camera->orthographicSize == 6.5f);
+    CHECK(entity->camera->primary);
+    CHECK(entity->camera->rectMin == glm::vec2(0.0f));
+    CHECK(entity->camera->rectMax == glm::vec2(1.0f));
+    CHECK(entity->camera->nearClip == hyko::CameraComponent::kOrthoNear);
+    CHECK(entity->camera->farClip == hyko::CameraComponent::kOrthoFar);
+
+    entity = nullptr;
+    hyko::Entity* editable = loaded.Find(1);
+    editable->camera->projection = hyko::ProjectionMode::Perspective;
+    editable->camera->fovYDegrees = 70.0f;
+    editable->camera->nearClip = 0.2f;
+    editable->camera->farClip = 250.0f;
+    editable->camera->rectMin = glm::vec2(0.25f, 0.0f);
+    editable->camera->rectMax = glm::vec2(1.0f, 1.0f);
+    CHECK(hyko::SaveScene(loaded, path, lookup, color));
+    hyko::Scene roundTrip;
+    CHECK(hyko::LoadScene(roundTrip, path, lookup, color));
+    const hyko::Entity* again = roundTrip.Find(1);
+    CHECK(again != nullptr && again->camera.has_value());
+    CHECK(again->camera->projection == hyko::ProjectionMode::Perspective);
+    CHECK(again->camera->fovYDegrees == 70.0f);
+    CHECK(Near(again->camera->nearClip, 0.2f));
+    CHECK(Near(again->camera->farClip, 250.0f));
+    CHECK(again->camera->rectMin == glm::vec2(0.25f, 0.0f));
+    CHECK(again->camera->rectMax == glm::vec2(1.0f));
+    std::filesystem::remove(path);
+}
+
+void CheckCameraPasses() {
+    hyko::Scene scene;
+    const hyko::EntityId mainId = scene.CreateEntity("Main");
+    CHECK(scene.AddComponent(mainId, hyko::ComponentType::Camera));
+    scene.Find(mainId)->camera->primary = true;
+
+    const hyko::EntityId miniId = scene.CreateEntity("Mini");
+    CHECK(scene.AddComponent(miniId, hyko::ComponentType::Camera));
+    scene.Find(miniId)->camera->rectMin = glm::vec2(0.75f, 0.75f);
+    scene.Find(miniId)->camera->rectMax = glm::vec2(1.0f, 1.0f);
+
+    const hyko::EntityId hiddenId = scene.CreateEntity("Hidden");
+    CHECK(scene.AddComponent(hiddenId, hyko::ComponentType::Camera));
+    scene.Find(hiddenId)->active = false;
+
+    const std::vector<hyko::CameraPass> passes = scene.CameraPasses(200, 100);
+    CHECK(passes.size() == 2);
+    CHECK(passes[0].id == mainId);
+    CHECK(passes[0].x == 0 && passes[0].y == 0);
+    CHECK(passes[0].width == 200 && passes[0].height == 100);
+    CHECK(passes[0].drawUi);
+    CHECK(passes[1].id == miniId);
+    CHECK(passes[1].x == 150 && passes[1].y == 75);
+    CHECK(passes[1].width == 50 && passes[1].height == 25);
+    CHECK(!passes[1].drawUi);
+}
+
+void CheckSetWorldTransform() {
+    hyko::Scene scene;
+    const hyko::EntityId parent = scene.CreateEntity("Parent");
+    scene.Find(parent)->transform->position = glm::vec3(10.0f, 0.0f, 0.0f);
+    const hyko::EntityId child = scene.CreateEntity("Child", parent);
+    const glm::mat4 desired = glm::translate(glm::mat4(1.0f), glm::vec3(3.0f, 4.0f, 5.0f));
+    CHECK(scene.SetWorldTransform(child, desired));
+    const hyko::Scene::WorldTransform world = scene.GetWorldTransform(child);
+    CHECK(Near(world.position.x, 3.0f) && Near(world.position.y, 4.0f) && Near(world.position.z, 5.0f));
+    const glm::vec3 local = scene.Find(child)->transform->position;
+    CHECK(Near(local.x, -7.0f) && Near(local.y, 4.0f) && Near(local.z, 5.0f));
+    for (int column = 0; column < 4; ++column) {
+        for (int row = 0; row < 4; ++row) {
+            CHECK(Near(world.matrix[column][row], desired[column][row]));
+        }
+    }
+}
+
 void CheckPointer() {
     hyko::Scene scene;
     hyko::ResourceManager resources;
@@ -167,6 +309,10 @@ void CheckPointer() {
 int main() {
     CheckPrimary();
     CheckRoundTrip();
+    CheckProjection();
+    CheckLegacyCameraFile();
+    CheckCameraPasses();
+    CheckSetWorldTransform();
     CheckPointer();
 
     if (g_Failures != 0) {
