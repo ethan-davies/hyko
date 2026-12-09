@@ -123,6 +123,12 @@ Supports arithmetic operators (`+`, `-`, `*`, `/`, `+=`, `-=`, `*=`, `/=`, unary
 - `static float Distance(Vec2 a, Vec2 b)`
 - `static Vec2 Lerp(Vec2 a, Vec2 b, float t)`
 
+### `hyko::Vec3`
+3D vector (`x`, `y`, `z`) with the same arithmetic operators as `Vec2`, plus `XY()`, `LengthSq()`, `Length()`, `Normalized()`, `Dot()`, `Cross()`, `Distance()`, and `Lerp()`.
+
+### `hyko::Quat`
+Unit quaternion (`w`, `x`, `y`, `z`, identity `{1, 0, 0, 0}`) with `Identity()`, `FromAxisAngle(Vec3, float)`, `FromEuler(Vec3)` (XYZ radians), `ToEuler()`, `Conjugate()`, `Normalized()`, `Dot()`, `Slerp()`, `Quat * Quat`, and `Quat * Vec3`.
+
 ### `hyko::Color`
 RGBA floating-point color (`r`, `g`, `b`, `a`, each defaulting to `1.0f`).
 
@@ -174,6 +180,7 @@ The editor viewport toolbar can **Pause** play mode and **Step** a single `1/60`
 - `int ChildCount(EntityId id)` / `EntityId ChildAt(EntityId id, int index)` / `std::vector<EntityId> Children(EntityId id)`
 
 ### Transforms
+2D convenience helpers (operating on XY and Z-axis roll):
 - `Vec2 Position(EntityId id)` / `void SetPosition(EntityId id, Vec2 value)` — local position (teleports physics bodies automatically).
 - `void Translate(EntityId id, Vec2 delta)` — adds `delta` to local position.
 - `float Rotation(EntityId id)` / `void SetRotation(EntityId id, float radians)` — local rotation in radians.
@@ -181,6 +188,12 @@ The editor viewport toolbar can **Pause** play mode and **Step** a single `1/60`
 - `Vec2 WorldPosition(EntityId id)`
 - `float WorldRotation(EntityId id)`
 - `Vec2 WorldScale(EntityId id)`
+
+3D transform helpers:
+- `Vec3 Position3D(EntityId id)` / `void SetPosition3D(EntityId id, Vec3 value)` / `void Translate3D(EntityId id, Vec3 delta)`
+- `Quat Rotation3D(EntityId id)` / `void SetRotation3D(EntityId id, Quat value)`
+- `Vec3 Scale3D(EntityId id)` / `void SetScale3D(EntityId id, Vec3 value)`
+- `Vec3 WorldPosition3D(EntityId id)` / `Quat WorldRotation3D(EntityId id)` / `Vec3 WorldScale3D(EntityId id)`
 
 ### Components & Behaviors
 - `bool HasComponent(EntityId id, ComponentKind kind)`
@@ -206,13 +219,12 @@ Actions are configured in `<project>/assets/input.json` (or the Editor's Input p
 - `float ActionValue(std::string_view name)` — axis or button value (`-1..1` or `0..1`).
 - `PointerState Pointer()`
 
-### Physics (Box2D)
-- `Vec2 Velocity(EntityId id)` / `void SetVelocity(EntityId id, Vec2 velocity)`
-- `void ApplyForce(EntityId id, Vec2 force)` — continuous force applied to the body's center.
-- `void ApplyImpulse(EntityId id, Vec2 impulse)` — instantaneous impulse applied to the body's center.
-- `float GravityScale(EntityId id)` / `void SetGravityScale(EntityId id, float scale)`
-- `float AngularVelocity(EntityId id)` / `void SetAngularVelocity(EntityId id, float radiansPerSecond)`
-- `RayHit Raycast(Vec2 origin, Vec2 translation)` — casts a ray from `origin` to `origin + translation`.
+### Physics (2D & 3D Namespaces)
+Target 2D or 3D physics explicitly via `ctx.Physics2D()` and `ctx.Physics3D()`:
+- `ctx.Physics2D()` (Box2D): `Velocity`, `SetVelocity`, `ApplyForce`, `ApplyImpulse`, `GravityScale`, `SetGravityScale`, `AngularVelocity`, `SetAngularVelocity`, `Raycast(Vec2 origin, Vec2 translation)` -> `RayHit2D`.
+- `ctx.Physics3D()` (reserved for 3D physics): `Velocity` (`Vec3`), `SetVelocity`, `ApplyForce`, `ApplyImpulse`, `GravityScale`, `SetGravityScale`, `AngularVelocity` (`Vec3`), `SetAngularVelocity`, `Raycast(Vec3 origin, Vec3 translation)` -> `RayHit3D`.
+
+For convenience in 2D scripts, `Velocity`, `SetVelocity`, `ApplyForce`, `ApplyImpulse`, `GravityScale`, `SetGravityScale`, `AngularVelocity`, `SetAngularVelocity`, and `Raycast` are also available directly on `Context`.
 
 ### Animator
 - `void SetBool(EntityId id, std::string_view name, bool value)` / `bool GetBool(EntityId id, std::string_view name)`

@@ -119,6 +119,192 @@ constexpr Vec2 operator*(float scalar, Vec2 value) {
     return Vec2{value.x * scalar, value.y * scalar};
 }
 
+struct Vec3 {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+
+    constexpr Vec3 operator+() const { return *this; }
+    constexpr Vec3 operator-() const { return Vec3{-x, -y, -z}; }
+    constexpr Vec3 operator+(Vec3 rhs) const { return Vec3{x + rhs.x, y + rhs.y, z + rhs.z}; }
+    constexpr Vec3 operator-(Vec3 rhs) const { return Vec3{x - rhs.x, y - rhs.y, z - rhs.z}; }
+    constexpr Vec3 operator*(float scalar) const { return Vec3{x * scalar, y * scalar, z * scalar}; }
+    constexpr Vec3 operator/(float scalar) const { return Vec3{x / scalar, y / scalar, z / scalar}; }
+    constexpr Vec3& operator+=(Vec3 rhs) {
+        x += rhs.x;
+        y += rhs.y;
+        z += rhs.z;
+        return *this;
+    }
+    constexpr Vec3& operator-=(Vec3 rhs) {
+        x -= rhs.x;
+        y -= rhs.y;
+        z -= rhs.z;
+        return *this;
+    }
+    constexpr Vec3& operator*=(float scalar) {
+        x *= scalar;
+        y *= scalar;
+        z *= scalar;
+        return *this;
+    }
+    constexpr Vec3& operator/=(float scalar) {
+        x /= scalar;
+        y /= scalar;
+        z /= scalar;
+        return *this;
+    }
+    constexpr bool operator==(const Vec3&) const = default;
+
+    constexpr Vec2 XY() const { return Vec2{x, y}; }
+    constexpr float LengthSq() const { return x * x + y * y + z * z; }
+    float Length() const { return std::sqrt(LengthSq()); }
+    Vec3 Normalized() const {
+        const float len = Length();
+        return len > 1e-6f ? Vec3{x / len, y / len, z / len} : Vec3{0.0f, 0.0f, 0.0f};
+    }
+
+    static constexpr float Dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+    static constexpr Vec3 Cross(Vec3 a, Vec3 b) {
+        return Vec3{
+            a.y * b.z - a.z * b.y,
+            a.z * b.x - a.x * b.z,
+            a.x * b.y - a.y * b.x,
+        };
+    }
+    static float Distance(Vec3 a, Vec3 b) { return (a - b).Length(); }
+    static constexpr Vec3 Lerp(Vec3 a, Vec3 b, float t) {
+        return Vec3{
+            a.x + (b.x - a.x) * t,
+            a.y + (b.y - a.y) * t,
+            a.z + (b.z - a.z) * t,
+        };
+    }
+};
+
+constexpr Vec3 operator*(float scalar, Vec3 value) {
+    return Vec3{value.x * scalar, value.y * scalar, value.z * scalar};
+}
+
+struct Quat {
+    float w = 1.0f;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+
+    constexpr bool operator==(const Quat&) const = default;
+
+    static constexpr Quat Identity() { return Quat{1.0f, 0.0f, 0.0f, 0.0f}; }
+
+    static Quat FromAxisAngle(Vec3 axis, float radians) {
+        const Vec3 unit = axis.Normalized();
+        if (unit.LengthSq() <= 1e-12f) {
+            return Identity();
+        }
+        const float half = radians * 0.5f;
+        const float s = std::sin(half);
+        const float c = std::cos(half);
+        return Quat{c, unit.x * s, unit.y * s, unit.z * s};
+    }
+
+    // Pitch (X), yaw (Y), roll (Z) in radians, matching glm::quat(glm::vec3(x, y, z)).
+    static Quat FromEuler(Vec3 radiansXYZ) {
+        const float cx = std::cos(radiansXYZ.x * 0.5f);
+        const float sx = std::sin(radiansXYZ.x * 0.5f);
+        const float cy = std::cos(radiansXYZ.y * 0.5f);
+        const float sy = std::sin(radiansXYZ.y * 0.5f);
+        const float cz = std::cos(radiansXYZ.z * 0.5f);
+        const float sz = std::sin(radiansXYZ.z * 0.5f);
+        return Quat{
+            cx * cy * cz + sx * sy * sz,
+            sx * cy * cz - cx * sy * sz,
+            cx * sy * cz + sx * cy * sz,
+            cx * cy * sz - sx * sy * cz,
+        };
+    }
+
+    Vec3 ToEuler() const {
+        const Quat q = Normalized();
+        const float sinrCosp = 2.0f * (q.w * q.x + q.y * q.z);
+        const float cosrCosp = 1.0f - 2.0f * (q.x * q.x + q.y * q.y);
+        const float pitch = std::atan2(sinrCosp, cosrCosp);
+
+        const float sinp = 2.0f * (q.w * q.y - q.z * q.x);
+        float yaw = 0.0f;
+        if (sinp >= 1.0f) {
+            yaw = 1.5707963267948966f;
+        } else if (sinp <= -1.0f) {
+            yaw = -1.5707963267948966f;
+        } else {
+            yaw = std::asin(sinp);
+        }
+
+        const float sinyCosp = 2.0f * (q.w * q.z + q.x * q.y);
+        const float cosyCosp = 1.0f - 2.0f * (q.y * q.y + q.z * q.z);
+        const float roll = std::atan2(sinyCosp, cosyCosp);
+        return Vec3{pitch, yaw, roll};
+    }
+
+    constexpr Quat Conjugate() const { return Quat{w, -x, -y, -z}; }
+
+    Quat Normalized() const {
+        const float lenSq = w * w + x * x + y * y + z * z;
+        if (lenSq <= 1e-12f) {
+            return Identity();
+        }
+        const float inv = 1.0f / std::sqrt(lenSq);
+        return Quat{w * inv, x * inv, y * inv, z * inv};
+    }
+
+    constexpr Quat operator*(Quat rhs) const {
+        return Quat{
+            w * rhs.w - x * rhs.x - y * rhs.y - z * rhs.z,
+            w * rhs.x + x * rhs.w + y * rhs.z - z * rhs.y,
+            w * rhs.y - x * rhs.z + y * rhs.w + z * rhs.x,
+            w * rhs.z + x * rhs.y - y * rhs.x + z * rhs.w,
+        };
+    }
+
+    constexpr Vec3 operator*(Vec3 v) const {
+        const Vec3 u{x, y, z};
+        const Vec3 t = 2.0f * Vec3::Cross(u, v);
+        return v + t * w + Vec3::Cross(u, t);
+    }
+
+    static constexpr float Dot(Quat a, Quat b) { return a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z; }
+
+    static Quat Slerp(Quat a, Quat b, float t) {
+        Quat qa = a.Normalized();
+        Quat qb = b.Normalized();
+        float dot = Dot(qa, qb);
+        if (dot < 0.0f) {
+            dot = -dot;
+            qb = Quat{-qb.w, -qb.x, -qb.y, -qb.z};
+        }
+        if (dot > 0.9995f) {
+            return Quat{
+                qa.w + (qb.w - qa.w) * t,
+                qa.x + (qb.x - qa.x) * t,
+                qa.y + (qb.y - qa.y) * t,
+                qa.z + (qb.z - qa.z) * t,
+            }
+                .Normalized();
+        }
+        const float theta0 = std::acos(dot);
+        const float theta = theta0 * t;
+        const float sinTheta = std::sin(theta);
+        const float sinTheta0 = std::sin(theta0);
+        const float s0 = std::cos(theta) - dot * sinTheta / sinTheta0;
+        const float s1 = sinTheta / sinTheta0;
+        return Quat{
+            qa.w * s0 + qb.w * s1,
+            qa.x * s0 + qb.x * s1,
+            qa.y * s0 + qb.y * s1,
+            qa.z * s0 + qb.z * s1,
+        };
+    }
+};
+
 struct Color {
     float r = 1.0f;
     float g = 1.0f;
@@ -131,6 +317,19 @@ struct Color {
 struct HykoVec2 {
     float x = 0.0f;
     float y = 0.0f;
+};
+
+struct HykoVec3 {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
+struct HykoQuat {
+    float w = 1.0f;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
 };
 
 struct HykoColor {
@@ -158,6 +357,18 @@ struct HykoRayHit {
     float y = 0.0f;
     float nx = 0.0f;
     float ny = 0.0f;
+    float fraction = 1.0f;
+};
+
+struct HykoRayHit3D {
+    int hit = 0;
+    EntityId entity = kNullEntity;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float nx = 0.0f;
+    float ny = 0.0f;
+    float nz = 0.0f;
     float fraction = 1.0f;
 };
 
@@ -320,6 +531,26 @@ struct HykoHost {
     int (*audioBusMuted)(void* user, int bus) = nullptr;
     int (*saveAudioSettings)(void* user) = nullptr;
     int (*loadAudioSettings)(void* user) = nullptr;
+    // 3D transforms. Appended to keep ABI compatibility with older scripts.
+    int (*getPosition3D)(void* user, EntityId id, HykoVec3* out) = nullptr;
+    void (*setPosition3D)(void* user, EntityId id, const HykoVec3* value) = nullptr;
+    int (*getRotation3D)(void* user, EntityId id, HykoQuat* out) = nullptr;
+    void (*setRotation3D)(void* user, EntityId id, const HykoQuat* value) = nullptr;
+    int (*getScale3D)(void* user, EntityId id, HykoVec3* out) = nullptr;
+    void (*setScale3D)(void* user, EntityId id, const HykoVec3* value) = nullptr;
+    int (*getWorldPosition3D)(void* user, EntityId id, HykoVec3* out) = nullptr;
+    int (*getWorldRotation3D)(void* user, EntityId id, HykoQuat* out) = nullptr;
+    int (*getWorldScale3D)(void* user, EntityId id, HykoVec3* out) = nullptr;
+    // 3D physics slots (null until PhysicsWorld3D is bound).
+    void (*setVelocity3D)(void* user, EntityId id, const HykoVec3* value) = nullptr;
+    int (*getVelocity3D)(void* user, EntityId id, HykoVec3* out) = nullptr;
+    void (*applyForce3D)(void* user, EntityId id, const HykoVec3* force) = nullptr;
+    void (*applyImpulse3D)(void* user, EntityId id, const HykoVec3* impulse) = nullptr;
+    float (*getGravityScale3D)(void* user, EntityId id) = nullptr;
+    void (*setGravityScale3D)(void* user, EntityId id, float scale) = nullptr;
+    int (*getAngularVelocity3D)(void* user, EntityId id, HykoVec3* out) = nullptr;
+    void (*setAngularVelocity3D)(void* user, EntityId id, const HykoVec3* omega) = nullptr;
+    void (*raycast3D)(void* user, const HykoVec3* origin, const HykoVec3* translation, HykoRayHit3D* out) = nullptr;
 };
 
 struct HykoFieldDesc {
@@ -370,6 +601,56 @@ struct RayHit {
     float fraction = 1.0f;
 };
 
+using RayHit2D = RayHit;
+
+struct RayHit3D {
+    bool hit = false;
+    EntityId entity = kNullEntity;
+    Vec3 point{};
+    Vec3 normal{};
+    float fraction = 1.0f;
+};
+
+class Physics2DContext {
+public:
+    explicit Physics2DContext(HykoHost* host)
+        : m_Host(host) {}
+
+    void SetVelocity(EntityId id, Vec2 velocity) const;
+    Vec2 Velocity(EntityId id) const;
+    void ApplyForce(EntityId id, Vec2 force) const;
+    void ApplyImpulse(EntityId id, Vec2 impulse) const;
+    float GravityScale(EntityId id) const;
+    void SetGravityScale(EntityId id, float scale) const;
+    float AngularVelocity(EntityId id) const;
+    void SetAngularVelocity(EntityId id, float radiansPerSecond) const;
+    // `translation` is the ray direction multiplied by its length.
+    RayHit2D Raycast(Vec2 origin, Vec2 translation) const;
+
+private:
+    HykoHost* m_Host = nullptr;
+};
+
+class Physics3DContext {
+public:
+    explicit Physics3DContext(HykoHost* host)
+        : m_Host(host) {}
+
+    void SetVelocity(EntityId id, Vec3 velocity) const;
+    Vec3 Velocity(EntityId id) const;
+    void ApplyForce(EntityId id, Vec3 force) const;
+    void ApplyImpulse(EntityId id, Vec3 impulse) const;
+    float GravityScale(EntityId id) const;
+    void SetGravityScale(EntityId id, float scale) const;
+    Vec3 AngularVelocity(EntityId id) const;
+    void SetAngularVelocity(EntityId id, Vec3 radiansPerSecond) const;
+    // `translation` is the ray direction multiplied by its length.
+    RayHit3D Raycast(Vec3 origin, Vec3 translation) const;
+
+private:
+    HykoHost* m_Host = nullptr;
+};
+
 class Context {
 public:
     Context(HykoHost* host, EntityId entity)
@@ -408,6 +689,17 @@ public:
     Vec2 Scale(EntityId id) const;
     void SetScale(EntityId id, Vec2 value) const;
     Vec2 WorldPosition(EntityId id) const;
+
+    Vec3 Position3D(EntityId id) const;
+    void SetPosition3D(EntityId id, Vec3 value) const;
+    void Translate3D(EntityId id, Vec3 delta) const;
+    Quat Rotation3D(EntityId id) const;
+    void SetRotation3D(EntityId id, Quat value) const;
+    Vec3 Scale3D(EntityId id) const;
+    void SetScale3D(EntityId id, Vec3 value) const;
+    Vec3 WorldPosition3D(EntityId id) const;
+    Quat WorldRotation3D(EntityId id) const;
+    Vec3 WorldScale3D(EntityId id) const;
 
     std::string Sprite(EntityId id) const;
     void SetSprite(EntityId id, std::string_view path) const;
@@ -470,6 +762,10 @@ public:
     bool GetBool(EntityId id, std::string_view name) const;
     float GetFloat(EntityId id, std::string_view name) const;
     std::string AnimatorState(EntityId id) const;
+
+    // Explicit 2D and 3D physics namespaces.
+    Physics2DContext Physics2D() const { return Physics2DContext(m_Host); }
+    Physics3DContext Physics3D() const { return Physics3DContext(m_Host); }
 
     void SetVelocity(EntityId id, Vec2 velocity) const;
     Vec2 Velocity(EntityId id) const;
@@ -884,6 +1180,106 @@ inline Vec2 Context::WorldPosition(EntityId id) const {
     if (m_Host->getWorldPosition(m_Host->user, id, &raw) != 0) {
         value.x = raw.x;
         value.y = raw.y;
+    }
+    return value;
+}
+
+inline Vec3 Context::Position3D(EntityId id) const {
+    Vec3 value;
+    if (m_Host == nullptr || m_Host->getPosition3D == nullptr) {
+        return value;
+    }
+    HykoVec3 raw;
+    if (m_Host->getPosition3D(m_Host->user, id, &raw) != 0) {
+        value = Vec3{raw.x, raw.y, raw.z};
+    }
+    return value;
+}
+
+inline void Context::SetPosition3D(EntityId id, Vec3 value) const {
+    if (m_Host == nullptr || m_Host->setPosition3D == nullptr) {
+        return;
+    }
+    const HykoVec3 raw{value.x, value.y, value.z};
+    m_Host->setPosition3D(m_Host->user, id, &raw);
+}
+
+inline void Context::Translate3D(EntityId id, Vec3 delta) const {
+    SetPosition3D(id, Position3D(id) + delta);
+}
+
+inline Quat Context::Rotation3D(EntityId id) const {
+    Quat value = Quat::Identity();
+    if (m_Host == nullptr || m_Host->getRotation3D == nullptr) {
+        return value;
+    }
+    HykoQuat raw;
+    if (m_Host->getRotation3D(m_Host->user, id, &raw) != 0) {
+        value = Quat{raw.w, raw.x, raw.y, raw.z};
+    }
+    return value;
+}
+
+inline void Context::SetRotation3D(EntityId id, Quat value) const {
+    if (m_Host == nullptr || m_Host->setRotation3D == nullptr) {
+        return;
+    }
+    const HykoQuat raw{value.w, value.x, value.y, value.z};
+    m_Host->setRotation3D(m_Host->user, id, &raw);
+}
+
+inline Vec3 Context::Scale3D(EntityId id) const {
+    Vec3 value{1.0f, 1.0f, 1.0f};
+    if (m_Host == nullptr || m_Host->getScale3D == nullptr) {
+        return value;
+    }
+    HykoVec3 raw;
+    if (m_Host->getScale3D(m_Host->user, id, &raw) != 0) {
+        value = Vec3{raw.x, raw.y, raw.z};
+    }
+    return value;
+}
+
+inline void Context::SetScale3D(EntityId id, Vec3 value) const {
+    if (m_Host == nullptr || m_Host->setScale3D == nullptr) {
+        return;
+    }
+    const HykoVec3 raw{value.x, value.y, value.z};
+    m_Host->setScale3D(m_Host->user, id, &raw);
+}
+
+inline Vec3 Context::WorldPosition3D(EntityId id) const {
+    Vec3 value;
+    if (m_Host == nullptr || m_Host->getWorldPosition3D == nullptr) {
+        return value;
+    }
+    HykoVec3 raw;
+    if (m_Host->getWorldPosition3D(m_Host->user, id, &raw) != 0) {
+        value = Vec3{raw.x, raw.y, raw.z};
+    }
+    return value;
+}
+
+inline Quat Context::WorldRotation3D(EntityId id) const {
+    Quat value = Quat::Identity();
+    if (m_Host == nullptr || m_Host->getWorldRotation3D == nullptr) {
+        return value;
+    }
+    HykoQuat raw;
+    if (m_Host->getWorldRotation3D(m_Host->user, id, &raw) != 0) {
+        value = Quat{raw.w, raw.x, raw.y, raw.z};
+    }
+    return value;
+}
+
+inline Vec3 Context::WorldScale3D(EntityId id) const {
+    Vec3 value{1.0f, 1.0f, 1.0f};
+    if (m_Host == nullptr || m_Host->getWorldScale3D == nullptr) {
+        return value;
+    }
+    HykoVec3 raw;
+    if (m_Host->getWorldScale3D(m_Host->user, id, &raw) != 0) {
+        value = Vec3{raw.x, raw.y, raw.z};
     }
     return value;
 }
@@ -1764,6 +2160,172 @@ inline void Context::SetParticleColors(EntityId id, Color start, Color end) cons
     const HykoColor s{start.r, start.g, start.b, start.a};
     const HykoColor e{end.r, end.g, end.b, end.a};
     m_Host->setParticleColors(m_Host->user, id, &s, &e);
+}
+
+inline void Physics2DContext::SetVelocity(EntityId id, Vec2 velocity) const {
+    if (m_Host == nullptr || m_Host->setVelocity == nullptr) {
+        return;
+    }
+    const HykoVec2 raw{velocity.x, velocity.y};
+    m_Host->setVelocity(m_Host->user, id, &raw);
+}
+
+inline Vec2 Physics2DContext::Velocity(EntityId id) const {
+    Vec2 value;
+    if (m_Host == nullptr || m_Host->getVelocity == nullptr) {
+        return value;
+    }
+    HykoVec2 raw;
+    if (m_Host->getVelocity(m_Host->user, id, &raw) != 0) {
+        value.x = raw.x;
+        value.y = raw.y;
+    }
+    return value;
+}
+
+inline void Physics2DContext::ApplyForce(EntityId id, Vec2 force) const {
+    if (m_Host == nullptr || m_Host->applyForce == nullptr) {
+        return;
+    }
+    const HykoVec2 raw{force.x, force.y};
+    m_Host->applyForce(m_Host->user, id, &raw);
+}
+
+inline void Physics2DContext::ApplyImpulse(EntityId id, Vec2 impulse) const {
+    if (m_Host == nullptr || m_Host->applyImpulse == nullptr) {
+        return;
+    }
+    const HykoVec2 raw{impulse.x, impulse.y};
+    m_Host->applyImpulse(m_Host->user, id, &raw);
+}
+
+inline float Physics2DContext::GravityScale(EntityId id) const {
+    if (m_Host == nullptr || m_Host->getGravityScale == nullptr) {
+        return 0.0f;
+    }
+    return m_Host->getGravityScale(m_Host->user, id);
+}
+
+inline void Physics2DContext::SetGravityScale(EntityId id, float scale) const {
+    if (m_Host != nullptr && m_Host->setGravityScale != nullptr) {
+        m_Host->setGravityScale(m_Host->user, id, scale);
+    }
+}
+
+inline float Physics2DContext::AngularVelocity(EntityId id) const {
+    if (m_Host == nullptr || m_Host->getAngularVelocity == nullptr) {
+        return 0.0f;
+    }
+    return m_Host->getAngularVelocity(m_Host->user, id);
+}
+
+inline void Physics2DContext::SetAngularVelocity(EntityId id, float radiansPerSecond) const {
+    if (m_Host != nullptr && m_Host->setAngularVelocity != nullptr) {
+        m_Host->setAngularVelocity(m_Host->user, id, radiansPerSecond);
+    }
+}
+
+inline RayHit2D Physics2DContext::Raycast(Vec2 origin, Vec2 translation) const {
+    RayHit2D hit;
+    if (m_Host == nullptr || m_Host->raycast == nullptr) {
+        return hit;
+    }
+    const HykoVec2 from{origin.x, origin.y};
+    const HykoVec2 delta{translation.x, translation.y};
+    HykoRayHit raw;
+    m_Host->raycast(m_Host->user, &from, &delta, &raw);
+    hit.hit = raw.hit != 0;
+    hit.entity = raw.entity;
+    hit.point = Vec2{raw.x, raw.y};
+    hit.normal = Vec2{raw.nx, raw.ny};
+    hit.fraction = raw.fraction;
+    return hit;
+}
+
+inline void Physics3DContext::SetVelocity(EntityId id, Vec3 velocity) const {
+    if (m_Host == nullptr || m_Host->setVelocity3D == nullptr) {
+        return;
+    }
+    const HykoVec3 raw{velocity.x, velocity.y, velocity.z};
+    m_Host->setVelocity3D(m_Host->user, id, &raw);
+}
+
+inline Vec3 Physics3DContext::Velocity(EntityId id) const {
+    Vec3 value;
+    if (m_Host == nullptr || m_Host->getVelocity3D == nullptr) {
+        return value;
+    }
+    HykoVec3 raw;
+    if (m_Host->getVelocity3D(m_Host->user, id, &raw) != 0) {
+        value = Vec3{raw.x, raw.y, raw.z};
+    }
+    return value;
+}
+
+inline void Physics3DContext::ApplyForce(EntityId id, Vec3 force) const {
+    if (m_Host == nullptr || m_Host->applyForce3D == nullptr) {
+        return;
+    }
+    const HykoVec3 raw{force.x, force.y, force.z};
+    m_Host->applyForce3D(m_Host->user, id, &raw);
+}
+
+inline void Physics3DContext::ApplyImpulse(EntityId id, Vec3 impulse) const {
+    if (m_Host == nullptr || m_Host->applyImpulse3D == nullptr) {
+        return;
+    }
+    const HykoVec3 raw{impulse.x, impulse.y, impulse.z};
+    m_Host->applyImpulse3D(m_Host->user, id, &raw);
+}
+
+inline float Physics3DContext::GravityScale(EntityId id) const {
+    if (m_Host == nullptr || m_Host->getGravityScale3D == nullptr) {
+        return 0.0f;
+    }
+    return m_Host->getGravityScale3D(m_Host->user, id);
+}
+
+inline void Physics3DContext::SetGravityScale(EntityId id, float scale) const {
+    if (m_Host != nullptr && m_Host->setGravityScale3D != nullptr) {
+        m_Host->setGravityScale3D(m_Host->user, id, scale);
+    }
+}
+
+inline Vec3 Physics3DContext::AngularVelocity(EntityId id) const {
+    Vec3 value;
+    if (m_Host == nullptr || m_Host->getAngularVelocity3D == nullptr) {
+        return value;
+    }
+    HykoVec3 raw;
+    if (m_Host->getAngularVelocity3D(m_Host->user, id, &raw) != 0) {
+        value = Vec3{raw.x, raw.y, raw.z};
+    }
+    return value;
+}
+
+inline void Physics3DContext::SetAngularVelocity(EntityId id, Vec3 radiansPerSecond) const {
+    if (m_Host == nullptr || m_Host->setAngularVelocity3D == nullptr) {
+        return;
+    }
+    const HykoVec3 raw{radiansPerSecond.x, radiansPerSecond.y, radiansPerSecond.z};
+    m_Host->setAngularVelocity3D(m_Host->user, id, &raw);
+}
+
+inline RayHit3D Physics3DContext::Raycast(Vec3 origin, Vec3 translation) const {
+    RayHit3D hit;
+    if (m_Host == nullptr || m_Host->raycast3D == nullptr) {
+        return hit;
+    }
+    const HykoVec3 from{origin.x, origin.y, origin.z};
+    const HykoVec3 delta{translation.x, translation.y, translation.z};
+    HykoRayHit3D raw;
+    m_Host->raycast3D(m_Host->user, &from, &delta, &raw);
+    hit.hit = raw.hit != 0;
+    hit.entity = raw.entity;
+    hit.point = Vec3{raw.x, raw.y, raw.z};
+    hit.normal = Vec3{raw.nx, raw.ny, raw.nz};
+    hit.fraction = raw.fraction;
+    return hit;
 }
 
 inline void Context::EmitEvent(std::string_view name, std::string_view payload) const {

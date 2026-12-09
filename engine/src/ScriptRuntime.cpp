@@ -337,6 +337,15 @@ struct ScriptRuntime::Impl {
     int GetScale(EntityId id, HykoVec2* out);
     void SetScale(EntityId id, const HykoVec2* value);
     int GetWorldPosition(EntityId id, HykoVec2* out);
+    int GetPosition3D(EntityId id, HykoVec3* out) const;
+    void SetPosition3D(EntityId id, const HykoVec3* value);
+    int GetRotation3D(EntityId id, HykoQuat* out) const;
+    void SetRotation3D(EntityId id, const HykoQuat* value);
+    int GetScale3D(EntityId id, HykoVec3* out) const;
+    void SetScale3D(EntityId id, const HykoVec3* value);
+    int GetWorldPosition3D(EntityId id, HykoVec3* out) const;
+    int GetWorldRotation3D(EntityId id, HykoQuat* out) const;
+    int GetWorldScale3D(EntityId id, HykoVec3* out) const;
     const char* SpritePath(EntityId id);
     void SetSpritePath(EntityId id, const char* path);
     int ActionHeld(const char* name) const;
@@ -657,6 +666,33 @@ void ScriptRuntime::Impl::BuildHost() {
     host.audioBusMuted = [](void* user, int bus) { return static_cast<const Impl*>(user)->AudioBusMuted(bus); };
     host.saveAudioSettings = [](void* user) { return static_cast<Impl*>(user)->SaveAudioSettings(); };
     host.loadAudioSettings = [](void* user) { return static_cast<Impl*>(user)->LoadAudioSettings(); };
+    host.getPosition3D = [](void* user, EntityId id, HykoVec3* out) {
+        return static_cast<const Impl*>(user)->GetPosition3D(id, out);
+    };
+    host.setPosition3D = [](void* user, EntityId id, const HykoVec3* value) {
+        static_cast<Impl*>(user)->SetPosition3D(id, value);
+    };
+    host.getRotation3D = [](void* user, EntityId id, HykoQuat* out) {
+        return static_cast<const Impl*>(user)->GetRotation3D(id, out);
+    };
+    host.setRotation3D = [](void* user, EntityId id, const HykoQuat* value) {
+        static_cast<Impl*>(user)->SetRotation3D(id, value);
+    };
+    host.getScale3D = [](void* user, EntityId id, HykoVec3* out) {
+        return static_cast<const Impl*>(user)->GetScale3D(id, out);
+    };
+    host.setScale3D = [](void* user, EntityId id, const HykoVec3* value) {
+        static_cast<Impl*>(user)->SetScale3D(id, value);
+    };
+    host.getWorldPosition3D = [](void* user, EntityId id, HykoVec3* out) {
+        return static_cast<const Impl*>(user)->GetWorldPosition3D(id, out);
+    };
+    host.getWorldRotation3D = [](void* user, EntityId id, HykoQuat* out) {
+        return static_cast<const Impl*>(user)->GetWorldRotation3D(id, out);
+    };
+    host.getWorldScale3D = [](void* user, EntityId id, HykoVec3* out) {
+        return static_cast<const Impl*>(user)->GetWorldScale3D(id, out);
+    };
 }
 
 void ScriptRuntime::Impl::RebuildNames() {
@@ -1514,6 +1550,121 @@ int ScriptRuntime::Impl::GetWorldPosition(EntityId id, HykoVec2* out) {
     const Scene::WorldTransform world = services.scene->GetWorldTransform(id);
     out->x = world.position.x;
     out->y = world.position.y;
+    return 1;
+}
+
+int ScriptRuntime::Impl::GetPosition3D(EntityId id, HykoVec3* out) const {
+    if (out == nullptr || services.scene == nullptr) {
+        return 0;
+    }
+    const Entity* entity = services.scene->Find(id);
+    if (entity == nullptr || !entity->transform) {
+        return 0;
+    }
+    out->x = entity->transform->position.x;
+    out->y = entity->transform->position.y;
+    out->z = entity->transform->position.z;
+    return 1;
+}
+
+void ScriptRuntime::Impl::SetPosition3D(EntityId id, const HykoVec3* value) {
+    if (value == nullptr || services.scene == nullptr) {
+        return;
+    }
+    Entity* entity = services.scene->Find(id);
+    if (entity != nullptr && entity->transform) {
+        entity->transform->position = glm::vec3(value->x, value->y, value->z);
+        if (services.physics != nullptr) {
+            services.physics->Teleport(*services.scene, id);
+        }
+    }
+}
+
+int ScriptRuntime::Impl::GetRotation3D(EntityId id, HykoQuat* out) const {
+    if (out == nullptr || services.scene == nullptr) {
+        return 0;
+    }
+    const Entity* entity = services.scene->Find(id);
+    if (entity == nullptr || !entity->transform) {
+        return 0;
+    }
+    out->w = entity->transform->rotation.w;
+    out->x = entity->transform->rotation.x;
+    out->y = entity->transform->rotation.y;
+    out->z = entity->transform->rotation.z;
+    return 1;
+}
+
+void ScriptRuntime::Impl::SetRotation3D(EntityId id, const HykoQuat* value) {
+    if (value == nullptr || services.scene == nullptr) {
+        return;
+    }
+    Entity* entity = services.scene->Find(id);
+    if (entity != nullptr && entity->transform) {
+        const glm::quat q(value->w, value->x, value->y, value->z);
+        const float lenSq = glm::dot(q, q);
+        entity->transform->rotation = lenSq > 1e-12f ? glm::normalize(q) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        if (services.physics != nullptr) {
+            services.physics->Teleport(*services.scene, id);
+        }
+    }
+}
+
+int ScriptRuntime::Impl::GetScale3D(EntityId id, HykoVec3* out) const {
+    if (out == nullptr || services.scene == nullptr) {
+        return 0;
+    }
+    const Entity* entity = services.scene->Find(id);
+    if (entity == nullptr || !entity->transform) {
+        return 0;
+    }
+    out->x = entity->transform->scale.x;
+    out->y = entity->transform->scale.y;
+    out->z = entity->transform->scale.z;
+    return 1;
+}
+
+void ScriptRuntime::Impl::SetScale3D(EntityId id, const HykoVec3* value) {
+    if (value == nullptr || services.scene == nullptr) {
+        return;
+    }
+    Entity* entity = services.scene->Find(id);
+    if (entity != nullptr && entity->transform) {
+        entity->transform->scale = glm::vec3(value->x, value->y, value->z);
+    }
+}
+
+int ScriptRuntime::Impl::GetWorldPosition3D(EntityId id, HykoVec3* out) const {
+    if (out == nullptr || services.scene == nullptr || services.scene->Find(id) == nullptr) {
+        return 0;
+    }
+    const Scene::WorldTransform world = services.scene->GetWorldTransform(id);
+    out->x = world.position.x;
+    out->y = world.position.y;
+    out->z = world.position.z;
+    return 1;
+}
+
+int ScriptRuntime::Impl::GetWorldRotation3D(EntityId id, HykoQuat* out) const {
+    if (out == nullptr || services.scene == nullptr || services.scene->Find(id) == nullptr) {
+        return 0;
+    }
+    const Scene::WorldTransform world = services.scene->GetWorldTransform(id);
+    out->w = world.rotation.w;
+    out->x = world.rotation.x;
+    out->y = world.rotation.y;
+    out->z = world.rotation.z;
+    return 1;
+}
+
+int ScriptRuntime::Impl::GetWorldScale3D(EntityId id, HykoVec3* out) const {
+    if (out == nullptr || services.scene == nullptr || services.scene->Find(id) == nullptr) {
+        return 0;
+    }
+    const Scene::WorldTransform world = services.scene->GetWorldTransform(id);
+    out->x = world.scale.x;
+    out->y = world.scale.y;
+    out->z = world.scale.z;
     return 1;
 }
 

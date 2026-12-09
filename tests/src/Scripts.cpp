@@ -159,7 +159,7 @@ struct ApiTester : hyko::Behavior {
         ok = ok && ctx.UiText(child) == "Score: 10" && std::abs(ctx.UiValue(child) - 0.75f) < 1e-4f;
         ok = ok && !ctx.UiHovered(child) && !ctx.UiFocused(child);
 
-        // Physics
+        // Physics (legacy 2D helpers + explicit Physics2D / Physics3D namespaces)
         ok = ok && ctx.AddComponent(child, hyko::ComponentKind::BoxCollider);
         ok = ok && ctx.AddComponent(child, hyko::ComponentKind::Rigidbody);
         ctx.SetGravityScale(child, 0.5f);
@@ -168,6 +168,43 @@ struct ApiTester : hyko::Behavior {
         ctx.ApplyForce(child, {0.0f, 5.0f});
         ok = ok && std::abs(ctx.GravityScale(child) - 0.5f) < 1e-4f;
         ok = ok && std::abs(ctx.AngularVelocity(child) - 2.5f) < 1e-4f;
+
+        const auto p2 = ctx.Physics2D();
+        p2.SetGravityScale(child, 0.75f);
+        p2.SetAngularVelocity(child, 1.5f);
+        p2.SetVelocity(child, {2.0f, 3.0f});
+        p2.ApplyForce(child, {1.0f, 0.0f});
+        p2.ApplyImpulse(child, {0.0f, 1.0f});
+        ok = ok && std::abs(p2.GravityScale(child) - 0.75f) < 1e-4f;
+        ok = ok && std::abs(p2.AngularVelocity(child) - 1.5f) < 1e-4f;
+
+        const auto p3 = ctx.Physics3D();
+        p3.SetVelocity(child, {1.0f, 2.0f, 3.0f});
+        p3.ApplyForce(child, {0.0f, 1.0f, 0.0f});
+        p3.ApplyImpulse(child, {0.0f, 0.0f, 1.0f});
+        p3.SetGravityScale(child, 1.0f);
+        p3.SetAngularVelocity(child, {0.0f, 1.0f, 0.0f});
+        ok = ok && p3.Velocity(child) == (hyko::Vec3{0.0f, 0.0f, 0.0f});
+        ok = ok && p3.AngularVelocity(child) == (hyko::Vec3{0.0f, 0.0f, 0.0f});
+        ok = ok && !p3.Raycast({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -10.0f}).hit;
+
+        // 3D transforms & hierarchy
+        const hyko::EntityId parent3d = ctx.Create("Parent3D");
+        const hyko::EntityId child3d = ctx.Create("Child3D", parent3d);
+        ctx.SetPosition3D(parent3d, {1.0f, 2.0f, 3.0f});
+        ctx.Translate3D(parent3d, {0.5f, -0.5f, 1.0f});
+        ctx.SetRotation3D(parent3d, hyko::Quat::FromAxisAngle({0.0f, 1.0f, 0.0f}, 1.5707963f));
+        ctx.SetScale3D(parent3d, {2.0f, 3.0f, 4.0f});
+        ctx.SetPosition3D(child3d, {1.0f, 0.0f, 0.0f});
+        ctx.SetScale3D(child3d, {0.5f, 2.0f, 0.25f});
+        const hyko::Vec3 p3d = ctx.Position3D(parent3d);
+        ok = ok && std::abs(p3d.x - 1.5f) < 1e-4f && std::abs(p3d.y - 1.5f) < 1e-4f && std::abs(p3d.z - 4.0f) < 1e-4f;
+        const hyko::Vec3 wp3d = ctx.WorldPosition3D(child3d);
+        ok = ok && std::abs(wp3d.x - 1.5f) < 1e-3f && std::abs(wp3d.y - 1.5f) < 1e-3f && std::abs(wp3d.z - 2.0f) < 1e-3f;
+        const hyko::Vec3 ws3d = ctx.WorldScale3D(child3d);
+        ok = ok && std::abs(ws3d.x - 1.0f) < 1e-3f && std::abs(ws3d.y - 6.0f) < 1e-3f && std::abs(ws3d.z - 1.0f) < 1e-3f;
+        const hyko::Quat wr3d = ctx.WorldRotation3D(child3d);
+        ok = ok && std::abs(hyko::Quat::Dot(wr3d, ctx.Rotation3D(parent3d))) > 0.999f;
 
         // Component removal
         ok = ok && ctx.RemoveComponent(child, hyko::ComponentKind::Tilemap);
@@ -467,6 +504,41 @@ void CheckVec2Math() {
     CHECK(hyko::Vec2::Lerp({0.0f, 0.0f}, {10.0f, 20.0f}, 0.5f) == (hyko::Vec2{5.0f, 10.0f}));
 }
 
+void Check3DMath() {
+    const hyko::Vec3 a{1.0f, 2.0f, 2.0f};
+    const hyko::Vec3 b{3.0f, -1.0f, 4.0f};
+    CHECK((a + b) == (hyko::Vec3{4.0f, 1.0f, 6.0f}));
+    CHECK((a - b) == (hyko::Vec3{-2.0f, 3.0f, -2.0f}));
+    CHECK((a * 2.0f) == (hyko::Vec3{2.0f, 4.0f, 4.0f}));
+    CHECK((2.0f * a) == (hyko::Vec3{2.0f, 4.0f, 4.0f}));
+    CHECK((-a) == (hyko::Vec3{-1.0f, -2.0f, -2.0f}));
+    CHECK(a.XY() == (hyko::Vec2{1.0f, 2.0f}));
+    CHECK(std::abs(a.Length() - 3.0f) < 1e-5f);
+    CHECK(std::abs(a.Normalized().Length() - 1.0f) < 1e-5f);
+    CHECK(std::abs(hyko::Vec3::Dot(a, b) - 9.0f) < 1e-5f);
+    CHECK(hyko::Vec3::Cross({1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}) == (hyko::Vec3{0.0f, 0.0f, 1.0f}));
+    CHECK(std::abs(hyko::Vec3::Distance({0.0f, 0.0f, 0.0f}, a) - 3.0f) < 1e-5f);
+    CHECK(hyko::Vec3::Lerp({0.0f, 0.0f, 0.0f}, {2.0f, 4.0f, 6.0f}, 0.5f) == (hyko::Vec3{1.0f, 2.0f, 3.0f}));
+
+    const hyko::Quat id = hyko::Quat::Identity();
+    const hyko::Vec3 rotatedId = id * hyko::Vec3{1.0f, 2.0f, 3.0f};
+    CHECK(std::abs(rotatedId.x - 1.0f) < 1e-5f && std::abs(rotatedId.y - 2.0f) < 1e-5f && std::abs(rotatedId.z - 3.0f) < 1e-5f);
+
+    const hyko::Quat rotZ = hyko::Quat::FromAxisAngle({0.0f, 0.0f, 1.0f}, 1.5707963f);
+    const hyko::Vec3 v = rotZ * hyko::Vec3{1.0f, 0.0f, 0.0f};
+    CHECK(std::abs(v.x) < 1e-4f && std::abs(v.y - 1.0f) < 1e-4f && std::abs(v.z) < 1e-4f);
+
+    const hyko::Vec3 eulerIn{0.3f, -0.4f, 0.5f};
+    const hyko::Vec3 eulerOut = hyko::Quat::FromEuler(eulerIn).ToEuler();
+    CHECK(std::abs(eulerOut.x - eulerIn.x) < 1e-4f);
+    CHECK(std::abs(eulerOut.y - eulerIn.y) < 1e-4f);
+    CHECK(std::abs(eulerOut.z - eulerIn.z) < 1e-4f);
+
+    const hyko::Quat mid = hyko::Quat::Slerp(id, rotZ, 0.5f);
+    const hyko::Vec3 vMid = mid * hyko::Vec3{1.0f, 0.0f, 0.0f};
+    CHECK(std::abs(vMid.x - 0.70710678f) < 1e-4f && std::abs(vMid.y - 0.70710678f) < 1e-4f);
+}
+
 void CheckExpandedApi() {
     hyko::Scene scene;
     hyko::PhysicsWorld physics;
@@ -619,6 +691,7 @@ int main(int argc, char** argv) {
     CheckJump();
     CheckSpawn();
     CheckVec2Math();
+    Check3DMath();
     CheckExpandedApi();
     CheckFixedStep();
     CheckLibrary(LibraryPath(argc > 0 ? argv[0] : "scripts"));
