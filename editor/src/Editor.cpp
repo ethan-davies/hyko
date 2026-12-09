@@ -244,7 +244,10 @@ void Editor::Run() {
         UpdateEditorCamera();
         UpdateGizmos();
         PaintTilemap();
-        if (m_Playing) {
+        const bool stepFrame = m_Playing && m_Paused && m_StepFrame;
+        m_StepFrame = false;
+        if (m_Playing && (!m_Paused || stepFrame)) {
+            const float simDt = stepFrame ? hyko::PhysicsWorld::kFixedDeltaTime : dt;
             const hyko::ViewportPointer pointer = PlayPointer();
             int width = m_ViewportWidth;
             int height = m_ViewportHeight;
@@ -253,8 +256,9 @@ void Editor::Run() {
                 height = m_Framebuffer.Height();
             }
             const hyko::OrthographicCamera gameView = GameCamera(width, height);
+            const float scaledDt = m_Scripts.ScaleDelta(simDt);
             const auto tScriptsStart = Clock::now();
-            m_Scripts.Tick(dt);
+            m_Scripts.Tick(scaledDt);
             if (m_Scripts.IsPlaying()) {
                 glm::vec4 clearColor = ClearColorVec();
                 if (m_Scripts.ApplySceneSwitches(4, clearColor) > 0) {
@@ -262,14 +266,11 @@ void Editor::Run() {
                 }
             }
             profile.scriptsMs = elapsedMs(tScriptsStart, Clock::now());
-            if (m_Physics) {
-                const auto tPhysStart = Clock::now();
-                m_Physics->Step(m_Scene, dt, &m_Events);
-                m_Scripts.DispatchPhysics();
-                profile.physicsMs = elapsedMs(tPhysStart, Clock::now());
-            }
+            const auto tPhysStart = Clock::now();
+            m_Scripts.StepFixed(scaledDt, &m_Events);
+            profile.physicsMs = elapsedMs(tPhysStart, Clock::now());
             const auto tSceneStart = Clock::now();
-            m_Scene.Update(dt, m_Resources, pointer, &m_Actions, &gameView, &m_Events);
+            m_Scene.Update(scaledDt, m_Resources, pointer, &m_Actions, &gameView, &m_Events);
             profile.sceneUpdateMs = elapsedMs(tSceneStart, Clock::now());
         }
         if (!m_Playing) {
@@ -898,6 +899,8 @@ void Editor::StartPlay() {
     m_PlaySelected = m_Selected;
     m_Selected = hyko::kNullEntity;
     m_Playing = true;
+    m_Paused = false;
+    m_StepFrame = false;
     m_Scene.BeginPlay();
     m_Physics = std::make_unique<hyko::PhysicsWorld>();
     BindScriptHost();
@@ -928,6 +931,8 @@ void Editor::StopPlay() {
     m_Renaming = hyko::kNullEntity;
     m_NameEditId = hyko::kNullEntity;
     m_Playing = false;
+    m_Paused = false;
+    m_StepFrame = false;
     m_Capturing = false;
     m_ActiveHandle = GizmoHandle::None;
     m_PaintButton = -1;

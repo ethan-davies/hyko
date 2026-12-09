@@ -298,6 +298,10 @@ struct HykoHost {
     int (*hasTag)(void* user, EntityId id, const char* tag) = nullptr;
     int (*findByTagCount)(void* user, const char* tag) = nullptr;
     EntityId (*findByTagAt)(void* user, const char* tag, int index) = nullptr;
+    // Simulation clock. `deltaTime` / `time` are scaled. `unscaledDeltaTime` is the wall-clock frame.
+    float (*timeScale)(void* user) = nullptr;
+    void (*setTimeScale)(void* user, float scale) = nullptr;
+    float (*unscaledDeltaTime)(void* user) = nullptr;
 };
 
 struct HykoFieldDesc {
@@ -319,11 +323,16 @@ struct HykoBehaviorDesc {
     const HykoFieldDesc* fields = nullptr;
     int fieldCount = 0;
     void (*onEvent)(void* instance, HykoHost* host, EntityId entity, const char* name, const char* payload) = nullptr;
+    // Appended so older libraries that do not pass a sized registration keep a null callback.
+    void (*onFixedUpdate)(void* instance, HykoHost* host, EntityId entity, float fixedDt) = nullptr;
 };
 
 struct HykoRegisterApi {
     void* user = nullptr;
     void (*add)(void* user, const HykoBehaviorDesc* desc) = nullptr;
+    // When set, exporters pass `sizeof(HykoBehaviorDesc)` and the host copies only those bytes.
+    // Libraries built before a callback existed then leave the new function pointer null.
+    void (*addSized)(void* user, const HykoBehaviorDesc* desc, int bytes) = nullptr;
 };
 
 struct PointerState {
@@ -443,6 +452,11 @@ public:
 
     float Time() const;
     float DeltaTime() const;
+    // Wall-clock frame delta, ignoring time scale. Use this to keep menus moving during hit-stop.
+    float UnscaledDeltaTime() const;
+    float TimeScale() const;
+    // Values below 0, and non-finite values, become 0. 0 pauses scaled time. 1 is normal speed.
+    void SetTimeScale(float scale) const;
 
     bool Exists(EntityId id) const;
     void SetActive(EntityId id, bool active) const;
@@ -519,6 +533,12 @@ public:
         (void)ctx;
         (void)dt;
     }
+    // Once per physics step (1/60s of scaled time), immediately before that step.
+    // `fixedDt` is always the fixed step, not the frame delta.
+    virtual void OnFixedUpdate(Context& ctx, float fixedDt) {
+        (void)ctx;
+        (void)fixedDt;
+    }
     virtual void OnDestroy(Context& ctx) { (void)ctx; }
     virtual void OnCollisionEnter(Context& ctx, EntityId other) {
         (void)ctx;
@@ -567,6 +587,12 @@ template <typename T>
 void UpdateThunk(void* instance, HykoHost* host, EntityId entity, float dt) {
     Context ctx(host, entity);
     static_cast<T*>(instance)->OnUpdate(ctx, dt);
+}
+
+template <typename T>
+void FixedUpdateThunk(void* instance, HykoHost* host, EntityId entity, float fixedDt) {
+    Context ctx(host, entity);
+    static_cast<T*>(instance)->OnFixedUpdate(ctx, fixedDt);
 }
 
 template <typename T>
@@ -678,6 +704,7 @@ void RegisterBehavior(const char* name, std::initializer_list<HykoFieldDesc> fie
     desc.destroy = &DestroyBehavior<T>;
     desc.onStart = &StartThunk<T>;
     desc.onUpdate = &UpdateThunk<T>;
+    desc.onFixedUpdate = &FixedUpdateThunk<T>;
     desc.onDestroy = &DestroyThunk<T>;
     desc.onCollisionEnter = &EnterThunk<T>;
     desc.onCollisionExit = &ExitThunk<T>;
@@ -688,11 +715,15 @@ void RegisterBehavior(const char* name, std::initializer_list<HykoFieldDesc> fie
 }
 
 inline void ExportBehaviors(HykoRegisterApi* api) {
-    if (api == nullptr || api->add == nullptr) {
+    if (api == nullptr) {
         return;
     }
     for (const HykoBehaviorDesc& desc : RegisteredBehaviors()) {
-        api->add(api->user, &desc);
+        if (api->addSized != nullptr) {
+            api->addSized(api->user, &desc, static_cast<int>(sizeof(desc)));
+        } else if (api->add != nullptr) {
+            api->add(api->user, &desc);
+        }
     }
 }
 
@@ -1195,6 +1226,26 @@ inline float Context::DeltaTime() const {
         return 0.0f;
     }
     return m_Host->deltaTime(m_Host->user);
+}
+
+inline float Context::UnscaledDeltaTime() const {
+    if (m_Host == nullptr || m_Host->unscaledDeltaTime == nullptr) {
+        return 0.0f;
+    }
+    return m_Host->unscaledDeltaTime(m_Host->user);
+}
+
+inline float Context::TimeScale() const {
+    if (m_Host == nullptr || m_Host->timeScale == nullptr) {
+        return 1.0f;
+    }
+    return m_Host->timeScale(m_Host->user);
+}
+
+inline void Context::SetTimeScale(float scale) const {
+    if (m_Host != nullptr && m_Host->setTimeScale != nullptr) {
+        m_Host->setTimeScale(m_Host->user, scale);
+    }
 }
 
 inline bool Context::Exists(EntityId id) const {

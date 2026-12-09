@@ -10,6 +10,7 @@
 #include "hyko/Sound.h"
 
 #include <algorithm>
+#include <cstring>
 #include <unordered_set>
 #include <utility>
 
@@ -64,6 +65,7 @@ struct BehaviorRecord {
     void (*destroy)(void*) = nullptr;
     void (*onStart)(void*, HykoHost*, EntityId) = nullptr;
     void (*onUpdate)(void*, HykoHost*, EntityId, float) = nullptr;
+    void (*onFixedUpdate)(void*, HykoHost*, EntityId, float) = nullptr;
     void (*onDestroy)(void*, HykoHost*, EntityId) = nullptr;
     void (*onCollisionEnter)(void*, HykoHost*, EntityId, EntityId) = nullptr;
     void (*onCollisionExit)(void*, HykoHost*, EntityId, EntityId) = nullptr;
@@ -110,6 +112,7 @@ std::unique_ptr<BehaviorRecord> MakeRecord(const HykoBehaviorDesc& desc, bool fr
     record->destroy = desc.destroy;
     record->onStart = desc.onStart;
     record->onUpdate = desc.onUpdate;
+    record->onFixedUpdate = desc.onFixedUpdate;
     record->onDestroy = desc.onDestroy;
     record->onCollisionEnter = desc.onCollisionEnter;
     record->onCollisionExit = desc.onCollisionExit;
@@ -263,6 +266,9 @@ struct ScriptRuntime::Impl {
     std::uint64_t stage = 0;
     float elapsedTime = 0.0f;
     float lastDt = 0.0f;
+    float unscaledDt = 0.0f;
+    float timeScale = 1.0f;
+    float fixedAccumulator = 0.0f;
     int depth = 0;
     bool playing = false;
 
@@ -294,6 +300,9 @@ struct ScriptRuntime::Impl {
     void Notify(EntityId self, EntityId other, bool enter);
     void DispatchCollisions();
     void DispatchPhysicsContacts();
+    void FixedTick(float fixedDt);
+    void ResetClock();
+    static void FixedStepBridge(void* user, float fixedDt);
 
     void WriteLog(int level, const char* message);
     int LoadScene(const char* id);
@@ -359,6 +368,9 @@ struct ScriptRuntime::Impl {
 
     float Time() const { return elapsedTime; }
     float DeltaTime() const { return lastDt; }
+    float UnscaledDeltaTime() const { return unscaledDt; }
+    float TimeScale() const { return timeScale; }
+    void SetTimeScale(float scale);
 
     int EntityExists(EntityId id) const;
     bool IsEntityActive(EntityId id) const;
@@ -498,6 +510,9 @@ void ScriptRuntime::Impl::BuildHost() {
     host.setUiValue = [](void* user, EntityId id, float value) { static_cast<Impl*>(user)->SetUiValue(id, value); };
     host.time = [](void* user) { return static_cast<Impl*>(user)->Time(); };
     host.deltaTime = [](void* user) { return static_cast<Impl*>(user)->DeltaTime(); };
+    host.timeScale = [](void* user) { return static_cast<Impl*>(user)->TimeScale(); };
+    host.setTimeScale = [](void* user, float scale) { static_cast<Impl*>(user)->SetTimeScale(scale); };
+    host.unscaledDeltaTime = [](void* user) { return static_cast<Impl*>(user)->UnscaledDeltaTime(); };
     host.entityExists = [](void* user, EntityId id) { return static_cast<Impl*>(user)->EntityExists(id); };
     host.getParent = [](void* user, EntityId id) { return static_cast<Impl*>(user)->GetParent(id); };
     host.setParent = [](void* user, EntityId id, EntityId parent) { return static_cast<Impl*>(user)->SetParent(id, parent); };
@@ -690,12 +705,38 @@ bool ScriptRuntime::Impl::OpenLibrary(const std::filesystem::path& source) {
     std::vector<std::unique_ptr<BehaviorRecord>> fresh;
     HykoRegisterApi api;
     api.user = &fresh;
+    // Libraries compiled before OnFixedUpdate only call `add`. Do not read past that layout.
     api.add = [](void* user, const HykoBehaviorDesc* desc) {
         if (desc == nullptr) {
             return;
         }
+        HykoBehaviorDesc safe{};
+        safe.name = desc->name;
+        safe.create = desc->create;
+        safe.destroy = desc->destroy;
+        safe.onStart = desc->onStart;
+        safe.onUpdate = desc->onUpdate;
+        safe.onDestroy = desc->onDestroy;
+        safe.onCollisionEnter = desc->onCollisionEnter;
+        safe.onCollisionExit = desc->onCollisionExit;
+        safe.fields = desc->fields;
+        safe.fieldCount = desc->fieldCount;
+        safe.onEvent = desc->onEvent;
         auto* list = static_cast<std::vector<std::unique_ptr<BehaviorRecord>>*>(user);
-        std::unique_ptr<BehaviorRecord> record = MakeRecord(*desc, true);
+        std::unique_ptr<BehaviorRecord> record = MakeRecord(safe, true);
+        if (record != nullptr) {
+            list->push_back(std::move(record));
+        }
+    };
+    api.addSized = [](void* user, const HykoBehaviorDesc* desc, int bytes) {
+        if (desc == nullptr || bytes <= 0) {
+            return;
+        }
+        HykoBehaviorDesc safe{};
+        const int copy = std::min(bytes, static_cast<int>(sizeof(HykoBehaviorDesc)));
+        std::memcpy(&safe, desc, static_cast<std::size_t>(copy));
+        auto* list = static_cast<std::vector<std::unique_ptr<BehaviorRecord>>*>(user);
+        std::unique_ptr<BehaviorRecord> record = MakeRecord(safe, true);
         if (record != nullptr) {
             list->push_back(std::move(record));
         }
@@ -1028,6 +1069,51 @@ void ScriptRuntime::Impl::DispatchPhysicsContacts() {
         Notify(touch.a, touch.b, touch.enter);
         Notify(touch.b, touch.a, touch.enter);
     }
+}
+
+void ScriptRuntime::Impl::ResetClock() {
+    elapsedTime = 0.0f;
+    lastDt = 0.0f;
+    unscaledDt = 0.0f;
+    timeScale = 1.0f;
+    fixedAccumulator = 0.0f;
+}
+
+void ScriptRuntime::Impl::SetTimeScale(float scale) {
+    if (!(scale >= 0.0f)) {
+        scale = 0.0f;
+    }
+    timeScale = scale;
+}
+
+void ScriptRuntime::Impl::FixedTick(float fixedDt) {
+    if (!playing || services.scene == nullptr || !(fixedDt > 0.0f)) {
+        return;
+    }
+    const float savedDt = lastDt;
+    lastDt = fixedDt;
+    const std::size_t count = instances.size();
+    ++depth;
+    for (std::size_t index = 0; index < count; ++index) {
+        if (index >= instances.size()) {
+            break;
+        }
+        LiveInstance& instance = instances[index];
+        if (!instance.started || instance.object == nullptr || instance.record == nullptr ||
+            instance.record->onFixedUpdate == nullptr) {
+            continue;
+        }
+        if (Pending(instance.entity) || !IsEntityActive(instance.entity)) {
+            continue;
+        }
+        void* object = instance.object;
+        auto* onFixedUpdate = instance.record->onFixedUpdate;
+        const EntityId entity = instance.entity;
+        onFixedUpdate(object, &host, entity, fixedDt);
+    }
+    --depth;
+    lastDt = savedDt;
+    Flush();
 }
 
 void ScriptRuntime::Impl::WriteLog(int level, const char* message) {
@@ -2378,8 +2464,7 @@ bool ScriptRuntime::IsPlaying() const {
 
 void ScriptRuntime::Start() {
     m_Impl->playing = true;
-    m_Impl->elapsedTime = 0.0f;
-    m_Impl->lastDt = 0.0f;
+    m_Impl->ResetClock();
     m_Impl->overlaps.clear();
     m_Impl->pendingDestroy.clear();
     m_Impl->pendingEvents.clear();
@@ -2431,9 +2516,54 @@ void ScriptRuntime::Stop() {
     m_Impl->DestroyAll();
     m_Impl->overlaps.clear();
     m_Impl->pendingEvents.clear();
-    m_Impl->elapsedTime = 0.0f;
-    m_Impl->lastDt = 0.0f;
+    m_Impl->ResetClock();
     m_Impl->playing = false;
+}
+
+void ScriptRuntime::Impl::FixedStepBridge(void* user, float fixedDt) {
+    static_cast<Impl*>(user)->FixedTick(fixedDt);
+}
+
+float ScriptRuntime::ScaleDelta(float unscaledDt) {
+    if (!(unscaledDt >= 0.0f)) {
+        unscaledDt = 0.0f;
+    }
+    m_Impl->unscaledDt = unscaledDt;
+    return unscaledDt * m_Impl->timeScale;
+}
+
+float ScriptRuntime::TimeScale() const {
+    return m_Impl->timeScale;
+}
+
+void ScriptRuntime::SetTimeScale(float scale) {
+    m_Impl->SetTimeScale(scale);
+}
+
+void ScriptRuntime::StepFixed(float scaledDt, EventBus* events) {
+    if (!m_Impl->playing || m_Impl->services.scene == nullptr) {
+        return;
+    }
+    if (!(scaledDt >= 0.0f)) {
+        scaledDt = 0.0f;
+    }
+    PhysicsWorld* physics = m_Impl->services.physics;
+    if (physics != nullptr) {
+        physics->Step(*m_Impl->services.scene, scaledDt, events, &Impl::FixedStepBridge, m_Impl.get());
+        DispatchPhysics();
+        return;
+    }
+
+    m_Impl->fixedAccumulator += scaledDt;
+    int steps = 0;
+    while (m_Impl->fixedAccumulator >= PhysicsWorld::kFixedDeltaTime && steps < PhysicsWorld::kMaxFixedSteps) {
+        m_Impl->FixedTick(PhysicsWorld::kFixedDeltaTime);
+        m_Impl->fixedAccumulator -= PhysicsWorld::kFixedDeltaTime;
+        ++steps;
+    }
+    if (steps == PhysicsWorld::kMaxFixedSteps && m_Impl->fixedAccumulator > PhysicsWorld::kFixedDeltaTime) {
+        m_Impl->fixedAccumulator = PhysicsWorld::kFixedDeltaTime;
+    }
 }
 
 std::size_t ScriptRuntime::ApplySceneSwitches(std::size_t maxLoads, glm::vec4& clearColor) {

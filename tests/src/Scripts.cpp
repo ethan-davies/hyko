@@ -176,11 +176,49 @@ struct ApiTester : hyko::Behavior {
         // Emit custom event
         ctx.EmitEvent("score_changed", "10");
 
+        ctx.SetTimeScale(-2.0f);
+        ok = ok && ctx.TimeScale() == 0.0f;
+        ctx.SetTimeScale(1.0f);
+        ok = ok && std::abs(ctx.TimeScale() - 1.0f) < 1e-5f;
+
         passed = ok && std::abs(dt - lastDt) < 1e-5f;
     }
 };
 
+struct FixedDriver : hyko::Behavior {
+    int fixedSteps = 0;
+    int updates = 0;
+    float lastFixedDt = 0.0f;
+    float frameDt = 0.0f;
+    float unscaled = 0.0f;
+    float scale = 1.0f;
+    bool fixedDeltaMatches = false;
+
+    void OnUpdate(hyko::Context& ctx, float dt) override {
+        ++updates;
+        frameDt = dt;
+        unscaled = ctx.UnscaledDeltaTime();
+        scale = ctx.TimeScale();
+    }
+
+    void OnFixedUpdate(hyko::Context& ctx, float fixedDt) override {
+        ++fixedSteps;
+        lastFixedDt = fixedDt;
+        fixedDeltaMatches = std::abs(ctx.DeltaTime() - fixedDt) < 1e-6f;
+        ctx.SetVelocity(ctx.Entity(), {60.0f, 0.0f});
+    }
+};
+
 HYKO_BEHAVIOR(ApiTester, HYKO_FIELD(passed), HYKO_FIELD(elapsed), HYKO_FIELD(lastDt));
+HYKO_BEHAVIOR(
+    FixedDriver,
+    HYKO_FIELD(fixedSteps),
+    HYKO_FIELD(updates),
+    HYKO_FIELD(lastFixedDt),
+    HYKO_FIELD(frameDt),
+    HYKO_FIELD(unscaled),
+    HYKO_FIELD(scale),
+    HYKO_FIELD(fixedDeltaMatches));
 
 HYKO_EXPORT_BEHAVIORS()
 
@@ -465,6 +503,113 @@ void CheckExpandedApi() {
     runtime.Stop();
 }
 
+const hyko::ScriptField* Field(const hyko::Entity& entity, const char* behavior, const char* name) {
+    return FindField(entity, behavior, name);
+}
+
+void CheckFixedStep() {
+    constexpr float kStep = hyko::PhysicsWorld::kFixedDeltaTime;
+
+    hyko::Scene scene;
+    hyko::ScriptRuntime runtime;
+    hyko::ScriptRuntime::Services services;
+    services.scene = &scene;
+    runtime.Bind(std::move(services));
+    RegisterAll(runtime);
+
+    const hyko::EntityId id = scene.CreateEntity("Driver");
+    AddBehavior(scene, runtime, id, "FixedDriver");
+    runtime.Start();
+
+    const float twoSteps = runtime.ScaleDelta(kStep * 2.0f);
+    runtime.Tick(twoSteps);
+    runtime.StepFixed(twoSteps, nullptr);
+    runtime.PullFields(id);
+    const hyko::Entity& first = *scene.Find(id);
+    CHECK(Field(first, "FixedDriver", "updates")->integer == 1);
+    CHECK(Field(first, "FixedDriver", "fixedSteps")->integer == 2);
+    CHECK(std::abs(Field(first, "FixedDriver", "lastFixedDt")->number - kStep) < 1e-6f);
+    CHECK(Field(first, "FixedDriver", "fixedDeltaMatches")->boolean);
+    CHECK(std::abs(Field(first, "FixedDriver", "frameDt")->number - twoSteps) < 1e-5f);
+    CHECK(std::abs(Field(first, "FixedDriver", "unscaled")->number - kStep * 2.0f) < 1e-5f);
+    CHECK(std::abs(runtime.TimeScale() - 1.0f) < 1e-6f);
+
+    const float half = runtime.ScaleDelta(kStep * 0.5f);
+    runtime.Tick(half);
+    runtime.StepFixed(half, nullptr);
+    runtime.PullFields(id);
+    CHECK(Field(*scene.Find(id), "FixedDriver", "fixedSteps")->integer == 2);
+
+    const float rest = runtime.ScaleDelta(kStep * 0.5f);
+    runtime.Tick(rest);
+    runtime.StepFixed(rest, nullptr);
+    runtime.PullFields(id);
+    CHECK(Field(*scene.Find(id), "FixedDriver", "fixedSteps")->integer == 3);
+    CHECK(Field(*scene.Find(id), "FixedDriver", "updates")->integer == 3);
+
+    runtime.SetTimeScale(0.0f);
+    const float frozen = runtime.ScaleDelta(1.0f);
+    CHECK(frozen == 0.0f);
+    runtime.Tick(frozen);
+    runtime.StepFixed(frozen, nullptr);
+    runtime.PullFields(id);
+    const hyko::Entity& paused = *scene.Find(id);
+    CHECK(Field(paused, "FixedDriver", "fixedSteps")->integer == 3);
+    CHECK(Field(paused, "FixedDriver", "updates")->integer == 4);
+    CHECK(Field(paused, "FixedDriver", "frameDt")->number == 0.0f);
+    CHECK(std::abs(Field(paused, "FixedDriver", "unscaled")->number - 1.0f) < 1e-5f);
+    CHECK(Field(paused, "FixedDriver", "scale")->number == 0.0f);
+
+    scene.SetActive(id, false);
+    runtime.SetTimeScale(1.0f);
+    const float hidden = runtime.ScaleDelta(kStep);
+    runtime.Tick(hidden);
+    runtime.StepFixed(hidden, nullptr);
+    scene.SetActive(id, true);
+    runtime.PullFields(id);
+    CHECK(Field(*scene.Find(id), "FixedDriver", "fixedSteps")->integer == 3);
+    runtime.Stop();
+
+    hyko::Scene worldScene;
+    hyko::PhysicsWorld physics;
+    hyko::ScriptRuntime synced;
+    hyko::ScriptRuntime::Services worldServices;
+    worldServices.scene = &worldScene;
+    worldServices.physics = &physics;
+    synced.Bind(std::move(worldServices));
+    RegisterAll(synced);
+
+    const hyko::EntityId body = worldScene.CreateEntity("Body");
+    CHECK(worldScene.AddComponent(body, hyko::ComponentType::BoxCollider));
+    CHECK(worldScene.AddComponent(body, hyko::ComponentType::Rigidbody));
+    worldScene.Find(body)->rigidbody->gravityScale = 0.0f;
+    AddBehavior(worldScene, synced, body, "FixedDriver");
+    synced.Start();
+
+    const float shortFrame = synced.ScaleDelta(kStep * 0.5f);
+    synced.Tick(shortFrame);
+    synced.StepFixed(shortFrame, nullptr);
+    CHECK(std::abs(worldScene.Find(body)->transform->position.x) < 1e-4f);
+
+    const float fullFrame = synced.ScaleDelta(kStep * 0.5f);
+    synced.Tick(fullFrame);
+    synced.StepFixed(fullFrame, nullptr);
+    synced.PullFields(body);
+    const float moved = worldScene.Find(body)->transform->position.x;
+    CHECK(moved > 0.5f);
+    CHECK(moved < 1.5f);
+    CHECK(Field(*worldScene.Find(body), "FixedDriver", "fixedSteps")->integer == 1);
+
+    synced.SetTimeScale(2.0f);
+    const float fast = synced.ScaleDelta(kStep);
+    CHECK(std::abs(fast - kStep * 2.0f) < 1e-5f);
+    synced.Tick(fast);
+    synced.StepFixed(fast, nullptr);
+    synced.PullFields(body);
+    CHECK(Field(*worldScene.Find(body), "FixedDriver", "fixedSteps")->integer == 3);
+    synced.Stop();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -475,6 +620,7 @@ int main(int argc, char** argv) {
     CheckSpawn();
     CheckVec2Math();
     CheckExpandedApi();
+    CheckFixedStep();
     CheckLibrary(LibraryPath(argc > 0 ? argv[0] : "scripts"));
     if (g_Failures != 0) {
         std::cerr << g_Failures << " script checks failed\n";

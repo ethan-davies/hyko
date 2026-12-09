@@ -194,7 +194,8 @@ public:
     std::size_t ActiveParticleCount(EntityId emitter) const;
     std::vector<glm::vec2> ActiveParticlePositions(EntityId emitter) const;
 
-    // Advances animators and sprite clips, then UI. `view` anchors widgets. Actions and the bus
+    // Advances animators, sprite clips, and particles by `dt`, then UI. Pass scaled time so hit-stop
+    // freezes motion. UI input still runs when `dt` is 0. `view` anchors widgets. Actions and the bus
     // are used only for UI. A click stays set until the next Update so the following script tick can see it.
     void Update(
         float dt,

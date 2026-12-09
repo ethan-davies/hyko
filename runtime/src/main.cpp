@@ -190,7 +190,8 @@ protected:
         const hyko::OrthographicCamera gameView = GameCamera(fbW, fbH);
         const hyko::ViewportPointer pointer = CurrentPointer(gameView);
 
-        m_Scripts.Tick(dt);
+        const float scaledDt = m_Scripts.ScaleDelta(dt);
+        m_Scripts.Tick(scaledDt);
         if (m_Scripts.IsPlaying()) {
             glm::vec4 clearColor = m_ClearColor;
             if (m_Scripts.ApplySceneSwitches(4, clearColor) > 0) {
@@ -198,11 +199,8 @@ protected:
                 SetClearColor(clearColor.r, clearColor.g, clearColor.b, clearColor.a);
             }
         }
-        if (m_Physics) {
-            m_Physics->Step(m_Scene, dt, &Events());
-            m_Scripts.DispatchPhysics();
-        }
-        m_Scene.Update(dt, m_Resources, pointer, &Actions(), &gameView, &Events());
+        m_Scripts.StepFixed(scaledDt, &Events());
+        m_Scene.Update(scaledDt, m_Resources, pointer, &Actions(), &gameView, &Events());
     }
 
     void OnRender(float) override {

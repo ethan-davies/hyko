@@ -207,6 +207,8 @@ private:
     Checkpoint m_Capture;
     bool m_Capturing = false;
     bool m_Playing = false;
+    bool m_Paused = false;
+    bool m_StepFrame = false;
     hyko::Scene m_PlaySnapshot;
     hyko::EntityId m_PlaySelected = hyko::kNullEntity;
     std::filesystem::path m_ScenePath;

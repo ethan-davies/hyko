@@ -16,8 +16,6 @@
 namespace hyko {
 namespace {
 
-constexpr float kStep = 1.0f / 60.0f;
-constexpr int kMaxSteps = 5;
 constexpr int kSubSteps = 4;
 
 glm::vec2 Rotate(const glm::vec2& value, float radians) {
@@ -421,7 +419,7 @@ PhysicsWorld::PhysicsWorld()
 
 PhysicsWorld::~PhysicsWorld() = default;
 
-void PhysicsWorld::Step(Scene& scene, float dt, EventBus* events) {
+void PhysicsWorld::Step(Scene& scene, float dt, EventBus* events, FixedStepCallback beforeStep, void* user) {
     if (dt < 0.0f) {
         dt = 0.0f;
     }
@@ -429,14 +427,18 @@ void PhysicsWorld::Step(Scene& scene, float dt, EventBus* events) {
     m_Impl->Reconcile(scene);
     m_Impl->accumulator += dt;
     int steps = 0;
-    while (m_Impl->accumulator >= kStep && steps < kMaxSteps) {
-        b2World_Step(m_Impl->world, kStep, kSubSteps);
+    while (m_Impl->accumulator >= kFixedDeltaTime && steps < kMaxFixedSteps) {
+        if (beforeStep != nullptr) {
+            beforeStep(user, kFixedDeltaTime);
+            m_Impl->Reconcile(scene);
+        }
+        b2World_Step(m_Impl->world, kFixedDeltaTime, kSubSteps);
         m_Impl->CollectEvents(events);
-        m_Impl->accumulator -= kStep;
+        m_Impl->accumulator -= kFixedDeltaTime;
         ++steps;
     }
-    if (steps == kMaxSteps && m_Impl->accumulator > kStep) {
-        m_Impl->accumulator = kStep;
+    if (steps == kMaxFixedSteps && m_Impl->accumulator > kFixedDeltaTime) {
+        m_Impl->accumulator = kFixedDeltaTime;
     }
     m_Impl->WritePoses(scene);
 }

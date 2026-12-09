@@ -16,6 +16,7 @@ namespace hyko {
 
 class ActionMap;
 class AudioEngine;
+class EventBus;
 class PhysicsWorld;
 class ResourceManager;
 
@@ -56,6 +57,16 @@ public:
     bool IsPlaying() const;
     void Start();
     void Tick(float dt);
+    // Stores the wall-clock frame delta and returns it multiplied by TimeScale().
+    // Pass the result to Tick, StepFixed, and scene updates.
+    float ScaleDelta(float unscaledDt);
+    float TimeScale() const;
+    // Values below 0, and non-finite values, become 0.
+    void SetTimeScale(float scale);
+    // OnFixedUpdate once per 1/60s of `scaledDt`, immediately before each physics step.
+    // Uses the bound physics world when there is one, and dispatches contacts afterward.
+    // Without a physics world, the same clock still runs so gameplay code stays frame-rate independent.
+    void StepFixed(float scaledDt, EventBus* events);
     // OnCollisionEnter and OnCollisionExit from the last physics step. No-op without a physics world.
     void DispatchPhysics();
     void Stop();

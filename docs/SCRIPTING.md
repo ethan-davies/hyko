@@ -95,6 +95,7 @@ class Behavior {
 public:
     virtual void OnStart(Context& ctx);
     virtual void OnUpdate(Context& ctx, float dt);
+    virtual void OnFixedUpdate(Context& ctx, float fixedDt);
     virtual void OnDestroy(Context& ctx);
     virtual void OnCollisionEnter(Context& ctx, EntityId other);
     virtual void OnCollisionExit(Context& ctx, EntityId other);
@@ -103,7 +104,8 @@ public:
 ```
 
 - **`OnStart(ctx)`**: Called once when Play begins, when an entity/prefab with this behavior is spawned during Play, or after a live hot reload.
-- **`OnUpdate(ctx, dt)`**: Called every frame while playing. `dt` is the frame delta in seconds (clamped to `0.25s`).
+- **`OnUpdate(ctx, dt)`**: Called once per frame while playing. `dt` is the frame delta in seconds (clamped to `0.25s`) multiplied by `TimeScale()`. It is `0` during hit-stop. Menus that should keep moving read `ctx.UnscaledDeltaTime()` instead.
+- **`OnFixedUpdate(ctx, fixedDt)`**: Called once per physics step, immediately before that step. `fixedDt` is always `1/60` s. Scaled time controls how often it runs, so a scale of `0.5` steps half as often and a scale of `0` does not step. Apply forces and velocities here so movement stays frame-rate independent. Disabled entities are skipped.
 - **`OnDestroy(ctx)`**: Called before the behavior instance is destroyed (on entity destruction, `RemoveBehavior`, scene switch, hot reload, or Stop).
 - **`OnCollisionEnter(ctx, other)` / `OnCollisionExit(ctx, other)`**: Called when physics contacts (or AABB overlaps when no physics world is active) begin or end.
 - **`OnEvent(ctx, name, payload)`**: Called on all active behaviors when any script calls `ctx.EmitEvent(name, payload)`.
@@ -153,8 +155,12 @@ Formatted with `std::format` and printed to the Editor Console:
 - `void Error(fmt, args...)`
 
 ### Time
-- `float Time()` — elapsed play time in seconds since Play started.
-- `float DeltaTime()` — current frame's `dt` in seconds.
+- `float Time()` — elapsed scaled play time in seconds since Play started. Hit-stop and slow motion do not advance it.
+- `float DeltaTime()` — current callback's delta in seconds. During `OnUpdate` this is the scaled frame delta. During `OnFixedUpdate` it matches `fixedDt`.
+- `float UnscaledDeltaTime()` — wall-clock frame delta, ignoring time scale. Use this for pause menus and other UI that should stay responsive at time scale `0`.
+- `float TimeScale()` / `void SetTimeScale(float scale)` — `1` is normal speed, `0.5` is slow motion, and `0` freezes scaled simulation (physics, `OnFixedUpdate`, animators, particles) while `OnUpdate` still runs with `dt == 0`. Negative and non-finite values are clamped to `0`.
+
+The editor viewport toolbar can **Pause** play mode and **Step** a single `1/60` s frame. Editor pause freezes the whole simulation, including UI. `SetTimeScale(0)` does not: scripts still receive `OnUpdate` and can animate from `UnscaledDeltaTime()`.
 
 ### Entity & Hierarchy
 - `EntityId Entity()` — the entity this behavior is attached to.

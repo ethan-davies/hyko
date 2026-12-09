@@ -120,6 +120,26 @@ void DrawPauseIcon(ImDrawList* draw, ImVec2 min, ImVec2 max, ImU32 color) {
     draw->AddRectFilled(ImVec2(right, box.min.y), ImVec2(right + bar, box.max.y), color, rounding);
 }
 
+void DrawStopIcon(ImDrawList* draw, ImVec2 min, ImVec2 max, ImU32 color) {
+    const IconBox box = MakeIconBox(min, max);
+    const float rounding = box.size * 0.12f;
+    draw->AddRectFilled(box.min, box.max, color, rounding);
+}
+
+void DrawStepIcon(ImDrawList* draw, ImVec2 min, ImVec2 max, ImU32 color) {
+    const IconBox box = MakeIconBox(min, max);
+    const float bar = std::max(2.0f, box.size * 0.16f);
+    const float gap = box.size * 0.12f;
+    const float barX = box.max.x - bar;
+    draw->AddRectFilled(ImVec2(barX, box.min.y), ImVec2(box.max.x, box.max.y), color, bar * 0.25f);
+    const float triRight = barX - gap;
+    draw->AddTriangleFilled(
+        ImVec2(box.min.x, box.min.y),
+        ImVec2(box.min.x, box.max.y),
+        ImVec2(triRight, box.center.y),
+        color);
+}
+
 enum class ToolbarTone { Gray, Highlight };
 
 using IconDraw = void (*)(ImDrawList*, ImVec2, ImVec2, ImU32);
@@ -294,19 +314,46 @@ void Editor::DrawViewport() {
             ImGui::SetTooltip("Scale (R). Hold Shift to keep X and Y equal.");
         }
 
+        const int transportCount = m_Playing ? 3 : 1;
         const float playSize = ImGui::GetFrameHeight();
-        const float playX = (ImGui::GetWindowWidth() - playSize) * 0.5f;
+        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        const float groupWidth = transportCount * playSize + static_cast<float>(transportCount - 1) * spacing;
+        const float playX = (ImGui::GetWindowWidth() - groupWidth) * 0.5f;
         if (playX > ImGui::GetCursorPosX()) {
             ImGui::SameLine(playX);
         } else {
             ImGui::SameLine();
         }
         if (m_Playing) {
-            if (ToolbarIcon("stop", ToolbarTone::Gray, DrawPauseIcon)) {
+            if (ToolbarIcon("stop", ToolbarTone::Gray, DrawStopIcon)) {
                 StopPlay();
             }
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("Stop");
+            }
+            ImGui::SameLine();
+            const ToolbarTone pauseTone = m_Paused ? ToolbarTone::Highlight : ToolbarTone::Gray;
+            if (ToolbarIcon("pause", pauseTone, DrawPauseIcon)) {
+                m_Paused = !m_Paused;
+                if (!m_Paused) {
+                    m_StepFrame = false;
+                }
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip(m_Paused ? "Resume" : "Pause");
+            }
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!m_Paused);
+            if (ToolbarIcon("step", ToolbarTone::Gray, DrawStepIcon)) {
+                m_StepFrame = true;
+            }
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("Step one frame (1/60 s). Time scale still applies.");
+            }
+            if (m_Paused) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("Paused");
             }
         } else {
             if (ToolbarIcon("play", ToolbarTone::Gray, DrawPlayIcon)) {

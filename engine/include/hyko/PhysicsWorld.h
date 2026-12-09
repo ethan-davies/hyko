@@ -38,9 +38,24 @@ public:
     PhysicsWorld(const PhysicsWorld&) = delete;
     PhysicsWorld& operator=(const PhysicsWorld&) = delete;
 
+    // Seconds in one physics step. Script fixed updates use the same value.
+    static constexpr float kFixedDeltaTime = 1.0f / 60.0f;
+    // Wall-clock spikes never produce more than this many steps in one call.
+    static constexpr int kMaxFixedSteps = 5;
+
+    // Called immediately before each fixed step, with `kFixedDeltaTime`.
+    using FixedStepCallback = void (*)(void* user, float fixedDt);
+
     // Fixed 1/60 steps, at most five per call. Writes dynamic and kinematic poses back to the scene.
     // Contacts are the begin and end events from those steps. Also enqueues CollisionEvent when `events` is set.
-    void Step(Scene& scene, float dt, EventBus* events);
+    // `beforeStep` runs before each integration. The world is reconciled again afterward so kinematic
+    // poses, new bodies, and destroyed bodies from that callback take part in the step.
+    void Step(
+        Scene& scene,
+        float dt,
+        EventBus* events,
+        FixedStepCallback beforeStep = nullptr,
+        void* user = nullptr);
     const std::vector<Touch>& Contacts() const;
 
     void SetVelocity(EntityId id, glm::vec2 velocity);
