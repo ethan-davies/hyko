@@ -244,7 +244,15 @@ Actions are configured in `<project>/assets/input.json` (or the Editor's Input p
 - `void SetUiFill(EntityId id, Color color)` — bar fill color.
 
 ### Audio
-- `void PlaySound(std::string_view path, float volume = 1.0f)` — plays a sound asset (e.g., `"sounds/jump.wav"`).
+- `void PlaySound(std::string_view path, float volume = 1.0f)` — plays a sound effect (e.g., `"sounds/jump.wav"`) on the SFX bus.
+- `VoiceHandle PlayMusic(std::string_view path, float volume = 1.0f, bool loop = true)` — streams music from disk (e.g., `"music/theme.ogg"`). A null handle means playback did not start.
+- `VoiceHandle CrossfadeMusic(std::string_view path, float seconds, float volume = 1.0f)` — fades out the current music and fades the new stream in. A non-positive `seconds` cuts over immediately.
+- `void FadeOut(VoiceHandle voice, float seconds)` / `void StopVoice(VoiceHandle voice)` / `void PauseVoice` / `void ResumeVoice`
+- `void SetVoiceVolume(VoiceHandle voice, float volume)` / `void SetVoicePitch(VoiceHandle voice, float pitch)` / `void SetVoicePan(VoiceHandle voice, float pan)` — pan is `-1` (left) to `1` (right). Pitch is a factor, `1` is normal.
+- `void SetVoiceLooping(VoiceHandle voice, bool loop)`
+- `void SetAudioBusVolume(AudioBus bus, float volume)` / `float AudioBusVolume(AudioBus bus)` — `AudioBus::Master`, `AudioBus::Music`, and `AudioBus::Sfx`. Volume is linear gain. Values below `0` become `0`.
+- `void SetAudioBusMuted(AudioBus bus, bool muted)` / `bool AudioBusMuted(AudioBus bus)` — mute silences the bus and keeps the stored volume.
+- `bool SaveAudioSettings()` / `bool LoadAudioSettings()` — persist the three bus volumes and mutes for a settings menu. The file lives next to save slots (`audio-settings.json`). The runtime loads it on startup when it already exists.
 
 ### Prefabs & Scene Management
 - `EntityId Instantiate(std::string_view path, Vec2 position)` — spawns a prefab (e.g., `"prefabs/bullet.prefab"`) at `position`.

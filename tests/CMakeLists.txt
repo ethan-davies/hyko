@@ -94,6 +94,13 @@ hyko_set_warnings(text)
 hyko_set_sanitizers(text)
 hyko_copy_runtime_dlls(text)
 
+add_executable(audio src/Audio.cpp)
+target_link_libraries(audio PRIVATE hyko)
+target_compile_features(audio PRIVATE cxx_std_20)
+hyko_set_warnings(audio)
+hyko_set_sanitizers(audio)
+hyko_copy_runtime_dlls(audio)
+
 add_executable(scene_lifecycle src/SceneLifecycle.cpp)
 target_link_libraries(scene_lifecycle PRIVATE hyko)
 target_compile_features(scene_lifecycle PRIVATE cxx_std_20)

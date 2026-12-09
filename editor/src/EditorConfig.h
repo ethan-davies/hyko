@@ -20,7 +20,20 @@ public:
     const std::vector<std::filesystem::path>& RecentScenes() const { return m_RecentScenes; }
     void RememberScene(const std::filesystem::path& scenePath);
 
+    struct AudioMix {
+        float master = 1.0f;
+        float music = 1.0f;
+        float sfx = 1.0f;
+        bool masterMuted = false;
+        bool musicMuted = false;
+        bool sfxMuted = false;
+    };
+
+    const AudioMix& Mix() const { return m_Mix; }
+    void SetMix(const AudioMix& mix);
+
 private:
     std::filesystem::path m_LastProject;
     std::vector<std::filesystem::path> m_RecentScenes;
+    AudioMix m_Mix;
 };

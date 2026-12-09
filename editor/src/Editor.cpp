@@ -168,6 +168,7 @@ void Editor::Run() {
         FrameProfileSample profile{};
         const auto tInputStart = Clock::now();
         m_Window.PollEvents();
+        m_Audio.Update();
         // WantTextInput and the viewport rect still describe the previous frame.
         // NewFrame clears the text flag before this frame's widgets run.
         hyko::InputGate gate;
@@ -389,6 +390,7 @@ void Editor::RenderUi() {
         m_UiEditor.Draw(uiCtx);
     }
     m_InputEditor.Draw();
+    m_AudioManager.Draw(m_Audio, [this] { PersistEditorMix(); });
     m_Performance.Draw(m_Scene, m_Resources);
     DrawContentBrowser();
     DrawConsole();
@@ -515,6 +517,10 @@ void Editor::DrawDockspace() {
             if (ImGui::MenuItem("Input Map", nullptr, &inputEditor)) {
                 m_InputEditor.SetOpen(inputEditor);
             }
+            bool audioManager = m_AudioManager.IsOpen();
+            if (ImGui::MenuItem("Audio Manager", nullptr, &audioManager)) {
+                m_AudioManager.SetOpen(audioManager);
+            }
             ImGui::MenuItem("Layers", nullptr, &m_ShowLayers);
             ImGui::MenuItem("Viewport & Debug", nullptr, &m_ShowViewportSettings);
             ImGui::Separator();
@@ -558,6 +564,7 @@ void Editor::DrawDockspace() {
         ImGui::DockBuilderDockWindow("Hierarchy", left);
         ImGui::DockBuilderDockWindow("Console", bottom);
         ImGui::DockBuilderDockWindow("Content Browser", bottom);
+        ImGui::DockBuilderDockWindow("Audio Manager###HykoAudioManager", bottom);
         ImGui::DockBuilderDockWindow("Properties", right);
         ImGui::DockBuilderFinish(dockspaceId);
     }
@@ -887,6 +894,14 @@ void Editor::StartPlay() {
     if (m_Playing) {
         return;
     }
+    m_Audio.StopAll();
+    const std::filesystem::path audioSettings = AudioSettingsPath();
+    if (!audioSettings.empty()) {
+        std::error_code error;
+        if (std::filesystem::is_regular_file(audioSettings, error) && !error) {
+            m_Audio.LoadBuses(audioSettings);
+        }
+    }
     CloseGesture();
     EnsurePrimaryCamera();
     m_SavedClearColor = ClearColorVec();
@@ -914,6 +929,8 @@ void Editor::StopPlay() {
     if (!m_Playing) {
         return;
     }
+    m_Audio.StopAll();
+    ApplyEditorMix();
     m_Scripts.Stop();
     m_Physics.reset();
     BindScriptHost();

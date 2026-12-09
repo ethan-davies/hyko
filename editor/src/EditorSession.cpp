@@ -251,8 +251,45 @@ void Editor::RememberLastProject() {
     m_Config.SetLastProject(m_Project->Root());
 }
 
+void Editor::ApplyEditorMix() {
+    const EditorConfig::AudioMix& mix = m_Config.Mix();
+    m_Audio.SetBusVolume(hyko::AudioBus::Master, mix.master);
+    m_Audio.SetBusVolume(hyko::AudioBus::Music, mix.music);
+    m_Audio.SetBusVolume(hyko::AudioBus::Sfx, mix.sfx);
+    m_Audio.SetBusMuted(hyko::AudioBus::Master, mix.masterMuted);
+    m_Audio.SetBusMuted(hyko::AudioBus::Music, mix.musicMuted);
+    m_Audio.SetBusMuted(hyko::AudioBus::Sfx, mix.sfxMuted);
+}
+
+void Editor::PersistEditorMix() {
+    if (m_Playing) {
+        return;
+    }
+    EditorConfig::AudioMix mix;
+    mix.master = m_Audio.BusVolume(hyko::AudioBus::Master);
+    mix.music = m_Audio.BusVolume(hyko::AudioBus::Music);
+    mix.sfx = m_Audio.BusVolume(hyko::AudioBus::Sfx);
+    mix.masterMuted = m_Audio.BusMuted(hyko::AudioBus::Master);
+    mix.musicMuted = m_Audio.BusMuted(hyko::AudioBus::Music);
+    mix.sfxMuted = m_Audio.BusMuted(hyko::AudioBus::Sfx);
+    m_Config.SetMix(mix);
+}
+
+std::filesystem::path Editor::AudioSettingsPath() const {
+    if (!m_Project) {
+        return {};
+    }
+#if defined(_WIN32)
+    if (const char* appData = std::getenv("APPDATA"); appData != nullptr && appData[0] != '\0') {
+        return std::filesystem::path(appData) / "Hyko" / m_Project->Name() / "saves" / "audio-settings.json";
+    }
+#endif
+    return m_Project->Root() / "saves" / "audio-settings.json";
+}
+
 void Editor::TryRestoreProject() {
     m_Config.Load();
+    ApplyEditorMix();
     m_Recent = m_Config.RecentScenes();
 
     const std::filesystem::path& lastProject = m_Config.LastProject();
@@ -343,6 +380,7 @@ void Editor::BindScriptHost() {
         // Fallback when no user-data dir is available.
         return m_Project->Root() / "saves" / (slotName + ".save.json");
     };
+    services.audioSettingsPath = [this]() { return AudioSettingsPath(); };
     m_Scripts.Bind(std::move(services));
 }
 

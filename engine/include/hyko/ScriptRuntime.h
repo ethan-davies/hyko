@@ -35,6 +35,8 @@ public:
         std::function<SpriteHandle(std::string_view id)> spriteFromId;
         // Maps a save slot name to a full file path.
         std::function<std::filesystem::path(std::string_view slot)> saveSlotPath;
+        // Full path of the mix file used by settings menus. Empty skips save and load.
+        std::function<std::filesystem::path()> audioSettingsPath;
     };
 
     ScriptRuntime();

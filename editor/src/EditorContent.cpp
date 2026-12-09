@@ -296,7 +296,7 @@ void Editor::DrawContentBrowser() {
             } else if (IsSoundPath(entry.path)) {
                 const hyko::Sound* sound = m_Resources.Get(m_Resources.LoadSound(entry.path));
                 if (sound != nullptr) {
-                    m_Audio.Play(*sound);
+                    m_Audio.Play(*sound, 1.0f, entry.path.filename().string());
                 }
             } else if (LowerExtension(entry.path) == ".hyko") {
                 m_RecentTarget = entry.path;

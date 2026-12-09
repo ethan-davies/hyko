@@ -112,6 +112,16 @@ bool LoadManifest(const std::filesystem::path& root, RuntimeConfig& config) {
     return false;
 }
 
+std::filesystem::path AudioSettingsFile(const RuntimeConfig& config) {
+#if defined(_WIN32)
+    const char* appData = std::getenv("APPDATA");
+    if (appData != nullptr && appData[0] != '\0') {
+        return std::filesystem::path(appData) / "Hyko" / config.name / "saves" / "audio-settings.json";
+    }
+#endif
+    return config.projectRoot / "saves" / "audio-settings.json";
+}
+
 std::filesystem::path FindGameLibrary(const std::filesystem::path& root) {
     const char* names[] = {"game.dll", "libgame.dll", "game.so", "libgame.so", "game.dylib", "libgame.dylib"};
     std::error_code error;
@@ -138,6 +148,11 @@ public:
               hyko::AssetPath("shaders/quad.frag")))
         , m_Renderer(m_Resources, m_Shader) {
         std::error_code error;
+        const std::filesystem::path audioSettings = AudioSettingsFile(m_Config);
+        if (std::filesystem::is_regular_file(audioSettings, error) && !error) {
+            m_Audio.LoadBuses(audioSettings);
+        }
+        error.clear();
         const std::filesystem::path inputFile = m_Config.projectRoot / "input.json";
         if (std::filesystem::is_regular_file(inputFile, error) && !error) {
             Actions().Load(inputFile);
@@ -185,6 +200,7 @@ public:
 
 protected:
     void OnUpdate(float dt) override {
+        m_Audio.Update();
         const int fbW = GetWindow().FramebufferWidth();
         const int fbH = GetWindow().FramebufferHeight();
         const hyko::OrthographicCamera gameView = GameCamera(fbW, fbH);
@@ -290,6 +306,7 @@ private:
 #endif
             return m_Config.projectRoot / "saves" / (slotName + ".save.json");
         };
+        services.audioSettingsPath = [this]() { return AudioSettingsFile(m_Config); };
         m_Scripts.Bind(std::move(services));
     }
 

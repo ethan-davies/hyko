@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AudioManager.h"
 #include "EditorConfig.h"
 #include "Exporter.h"
 #include "History.h"
@@ -120,6 +121,9 @@ private:
     void StartPlay();
     void StopPlay();
     void BindScriptHost();
+    void ApplyEditorMix();
+    void PersistEditorMix();
+    std::filesystem::path AudioSettingsPath() const;
     void BuildScripts(bool forceConfigure = false);
     void CompileScriptsIfNeeded();
     void PollScriptBuild();
@@ -191,6 +195,7 @@ private:
     hyko::ResourceManager m_Resources;
     InputEditor m_InputEditor;
     PerformanceMonitor m_Performance;
+    AudioManager m_AudioManager;
     SpriteEditor m_SpriteEditor;
     SpritePicker m_SpritePicker;
     UiEditor m_UiEditor;

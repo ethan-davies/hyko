@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hyko/Audio.h"
 #include "hyko/EntityId.h"
 
 // Game code includes this header and nothing else from the engine. The game
@@ -302,6 +303,23 @@ struct HykoHost {
     float (*timeScale)(void* user) = nullptr;
     void (*setTimeScale)(void* user, float scale) = nullptr;
     float (*unscaledDeltaTime)(void* user) = nullptr;
+    // Audio. Voice ids are VoiceHandle::Pack(); 0 is null. Bus values match AudioBus.
+    std::uint64_t (*playMusic)(void* user, const char* path, float volume, int loop) = nullptr;
+    std::uint64_t (*crossfadeMusic)(void* user, const char* path, float seconds, float volume) = nullptr;
+    void (*fadeOutVoice)(void* user, std::uint64_t voice, float seconds) = nullptr;
+    void (*stopVoice)(void* user, std::uint64_t voice) = nullptr;
+    void (*pauseVoice)(void* user, std::uint64_t voice) = nullptr;
+    void (*resumeVoice)(void* user, std::uint64_t voice) = nullptr;
+    void (*setVoiceVolume)(void* user, std::uint64_t voice, float volume) = nullptr;
+    void (*setVoicePitch)(void* user, std::uint64_t voice, float pitch) = nullptr;
+    void (*setVoicePan)(void* user, std::uint64_t voice, float pan) = nullptr;
+    void (*setVoiceLooping)(void* user, std::uint64_t voice, int loop) = nullptr;
+    void (*setAudioBusVolume)(void* user, int bus, float volume) = nullptr;
+    float (*audioBusVolume)(void* user, int bus) = nullptr;
+    void (*setAudioBusMuted)(void* user, int bus, int muted) = nullptr;
+    int (*audioBusMuted)(void* user, int bus) = nullptr;
+    int (*saveAudioSettings)(void* user) = nullptr;
+    int (*loadAudioSettings)(void* user) = nullptr;
 };
 
 struct HykoFieldDesc {
@@ -424,6 +442,27 @@ public:
     bool LoadGame(std::string_view slot) const;
 
     void PlaySound(std::string_view path, float volume = 1.0f) const;
+    // Streams a music asset from disk. `path` is a project asset id such as "music/theme.ogg".
+    VoiceHandle PlayMusic(std::string_view path, float volume = 1.0f, bool loop = true) const;
+    // Fades out the current music and fades this stream in. A non-positive duration cuts over.
+    VoiceHandle CrossfadeMusic(std::string_view path, float seconds, float volume = 1.0f) const;
+    void FadeOut(VoiceHandle voice, float seconds) const;
+    void StopVoice(VoiceHandle voice) const;
+    void PauseVoice(VoiceHandle voice) const;
+    void ResumeVoice(VoiceHandle voice) const;
+    void SetVoiceVolume(VoiceHandle voice, float volume) const;
+    void SetVoicePitch(VoiceHandle voice, float pitch) const;
+    void SetVoicePan(VoiceHandle voice, float pan) const;
+    void SetVoiceLooping(VoiceHandle voice, bool loop) const;
+
+    // Bus volume is linear gain. Mute silences the bus without changing the stored volume.
+    void SetAudioBusVolume(AudioBus bus, float volume) const;
+    float AudioBusVolume(AudioBus bus) const;
+    void SetAudioBusMuted(AudioBus bus, bool muted) const;
+    bool AudioBusMuted(AudioBus bus) const;
+    // Writes or reads the mix used by settings menus. False when no settings path is bound.
+    bool SaveAudioSettings() const;
+    bool LoadAudioSettings() const;
 
     void SetBool(EntityId id, std::string_view name, bool value) const;
     void SetFloat(EntityId id, std::string_view name, float value) const;
@@ -1042,6 +1081,110 @@ inline void Context::PlaySound(std::string_view path, float volume) const {
     }
     const std::string text = Arg(path);
     m_Host->playSound(m_Host->user, text.c_str(), volume);
+}
+
+inline VoiceHandle Context::PlayMusic(std::string_view path, float volume, bool loop) const {
+    if (m_Host == nullptr || m_Host->playMusic == nullptr) {
+        return {};
+    }
+    const std::string text = Arg(path);
+    return VoiceHandle::Unpack(m_Host->playMusic(m_Host->user, text.c_str(), volume, loop ? 1 : 0));
+}
+
+inline VoiceHandle Context::CrossfadeMusic(std::string_view path, float seconds, float volume) const {
+    if (m_Host == nullptr || m_Host->crossfadeMusic == nullptr) {
+        return {};
+    }
+    const std::string text = Arg(path);
+    return VoiceHandle::Unpack(m_Host->crossfadeMusic(m_Host->user, text.c_str(), seconds, volume));
+}
+
+inline void Context::FadeOut(VoiceHandle voice, float seconds) const {
+    if (m_Host != nullptr && m_Host->fadeOutVoice != nullptr) {
+        m_Host->fadeOutVoice(m_Host->user, voice.Pack(), seconds);
+    }
+}
+
+inline void Context::StopVoice(VoiceHandle voice) const {
+    if (m_Host != nullptr && m_Host->stopVoice != nullptr) {
+        m_Host->stopVoice(m_Host->user, voice.Pack());
+    }
+}
+
+inline void Context::PauseVoice(VoiceHandle voice) const {
+    if (m_Host != nullptr && m_Host->pauseVoice != nullptr) {
+        m_Host->pauseVoice(m_Host->user, voice.Pack());
+    }
+}
+
+inline void Context::ResumeVoice(VoiceHandle voice) const {
+    if (m_Host != nullptr && m_Host->resumeVoice != nullptr) {
+        m_Host->resumeVoice(m_Host->user, voice.Pack());
+    }
+}
+
+inline void Context::SetVoiceVolume(VoiceHandle voice, float volume) const {
+    if (m_Host != nullptr && m_Host->setVoiceVolume != nullptr) {
+        m_Host->setVoiceVolume(m_Host->user, voice.Pack(), volume);
+    }
+}
+
+inline void Context::SetVoicePitch(VoiceHandle voice, float pitch) const {
+    if (m_Host != nullptr && m_Host->setVoicePitch != nullptr) {
+        m_Host->setVoicePitch(m_Host->user, voice.Pack(), pitch);
+    }
+}
+
+inline void Context::SetVoicePan(VoiceHandle voice, float pan) const {
+    if (m_Host != nullptr && m_Host->setVoicePan != nullptr) {
+        m_Host->setVoicePan(m_Host->user, voice.Pack(), pan);
+    }
+}
+
+inline void Context::SetVoiceLooping(VoiceHandle voice, bool loop) const {
+    if (m_Host != nullptr && m_Host->setVoiceLooping != nullptr) {
+        m_Host->setVoiceLooping(m_Host->user, voice.Pack(), loop ? 1 : 0);
+    }
+}
+
+inline void Context::SetAudioBusVolume(AudioBus bus, float volume) const {
+    if (m_Host != nullptr && m_Host->setAudioBusVolume != nullptr) {
+        m_Host->setAudioBusVolume(m_Host->user, static_cast<int>(bus), volume);
+    }
+}
+
+inline float Context::AudioBusVolume(AudioBus bus) const {
+    if (m_Host == nullptr || m_Host->audioBusVolume == nullptr) {
+        return 1.0f;
+    }
+    return m_Host->audioBusVolume(m_Host->user, static_cast<int>(bus));
+}
+
+inline void Context::SetAudioBusMuted(AudioBus bus, bool muted) const {
+    if (m_Host != nullptr && m_Host->setAudioBusMuted != nullptr) {
+        m_Host->setAudioBusMuted(m_Host->user, static_cast<int>(bus), muted ? 1 : 0);
+    }
+}
+
+inline bool Context::AudioBusMuted(AudioBus bus) const {
+    if (m_Host == nullptr || m_Host->audioBusMuted == nullptr) {
+        return false;
+    }
+    return m_Host->audioBusMuted(m_Host->user, static_cast<int>(bus)) != 0;
+}
+
+inline bool Context::SaveAudioSettings() const {
+    if (m_Host == nullptr || m_Host->saveAudioSettings == nullptr) {
+        return false;
+    }
+    return m_Host->saveAudioSettings(m_Host->user) != 0;
+}
+
+inline bool Context::LoadAudioSettings() const {
+    if (m_Host == nullptr || m_Host->loadAudioSettings == nullptr) {
+        return false;
+    }
+    return m_Host->loadAudioSettings(m_Host->user) != 0;
 }
 
 inline void Context::SetBool(EntityId id, std::string_view name, bool value) const {

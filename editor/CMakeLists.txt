@@ -1,5 +1,6 @@
 add_executable(editor
     src/main.cpp
+    src/AudioManager.cpp
     src/Editor.cpp
     src/EditorConfig.cpp
     src/EditorContent.cpp

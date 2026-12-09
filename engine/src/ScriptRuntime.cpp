@@ -343,7 +343,24 @@ struct ScriptRuntime::Impl {
     float ActionValue(const char* name) const;
     void ReadPointer(HykoPointer* out) const;
     EntityId Instantiate(const char* path, const HykoVec2* position);
+    std::filesystem::path ResolveAssetPath(const char* path) const;
     void PlaySound(const char* path, float volume);
+    std::uint64_t PlayMusic(const char* path, float volume, int loop);
+    std::uint64_t CrossfadeMusic(const char* path, float seconds, float volume);
+    void FadeOutVoice(std::uint64_t voice, float seconds);
+    void StopVoice(std::uint64_t voice);
+    void PauseVoice(std::uint64_t voice);
+    void ResumeVoice(std::uint64_t voice);
+    void SetVoiceVolume(std::uint64_t voice, float volume);
+    void SetVoicePitch(std::uint64_t voice, float pitch);
+    void SetVoicePan(std::uint64_t voice, float pan);
+    void SetVoiceLooping(std::uint64_t voice, int loop);
+    void SetAudioBusVolume(int bus, float volume);
+    float AudioBusVolume(int bus) const;
+    void SetAudioBusMuted(int bus, int muted);
+    int AudioBusMuted(int bus) const;
+    int SaveAudioSettings();
+    int LoadAudioSettings();
     void SetBool(EntityId id, const char* name, int value);
     void SetFloat(EntityId id, const char* name, float value);
     void SetTrigger(EntityId id, const char* name);
@@ -608,6 +625,36 @@ void ScriptRuntime::Impl::BuildHost() {
     host.findByTagAt = [](void* user, const char* tag, int index) {
         return static_cast<const Impl*>(user)->FindByTagAt(tag, index);
     };
+    host.playMusic = [](void* user, const char* path, float volume, int loop) {
+        return static_cast<Impl*>(user)->PlayMusic(path, volume, loop);
+    };
+    host.crossfadeMusic = [](void* user, const char* path, float seconds, float volume) {
+        return static_cast<Impl*>(user)->CrossfadeMusic(path, seconds, volume);
+    };
+    host.fadeOutVoice = [](void* user, std::uint64_t voice, float seconds) {
+        static_cast<Impl*>(user)->FadeOutVoice(voice, seconds);
+    };
+    host.stopVoice = [](void* user, std::uint64_t voice) { static_cast<Impl*>(user)->StopVoice(voice); };
+    host.pauseVoice = [](void* user, std::uint64_t voice) { static_cast<Impl*>(user)->PauseVoice(voice); };
+    host.resumeVoice = [](void* user, std::uint64_t voice) { static_cast<Impl*>(user)->ResumeVoice(voice); };
+    host.setVoiceVolume = [](void* user, std::uint64_t voice, float volume) {
+        static_cast<Impl*>(user)->SetVoiceVolume(voice, volume);
+    };
+    host.setVoicePitch = [](void* user, std::uint64_t voice, float pitch) {
+        static_cast<Impl*>(user)->SetVoicePitch(voice, pitch);
+    };
+    host.setVoicePan = [](void* user, std::uint64_t voice, float pan) { static_cast<Impl*>(user)->SetVoicePan(voice, pan); };
+    host.setVoiceLooping = [](void* user, std::uint64_t voice, int loop) {
+        static_cast<Impl*>(user)->SetVoiceLooping(voice, loop);
+    };
+    host.setAudioBusVolume = [](void* user, int bus, float volume) {
+        static_cast<Impl*>(user)->SetAudioBusVolume(bus, volume);
+    };
+    host.audioBusVolume = [](void* user, int bus) { return static_cast<const Impl*>(user)->AudioBusVolume(bus); };
+    host.setAudioBusMuted = [](void* user, int bus, int muted) { static_cast<Impl*>(user)->SetAudioBusMuted(bus, muted); };
+    host.audioBusMuted = [](void* user, int bus) { return static_cast<const Impl*>(user)->AudioBusMuted(bus); };
+    host.saveAudioSettings = [](void* user) { return static_cast<Impl*>(user)->SaveAudioSettings(); };
+    host.loadAudioSettings = [](void* user) { return static_cast<Impl*>(user)->LoadAudioSettings(); };
 }
 
 void ScriptRuntime::Impl::RebuildNames() {
@@ -1549,19 +1596,171 @@ EntityId ScriptRuntime::Impl::Instantiate(const char* path, const HykoVec2* posi
     return id;
 }
 
+std::filesystem::path ScriptRuntime::Impl::ResolveAssetPath(const char* path) const {
+    if (path == nullptr || path[0] == '\0') {
+        return {};
+    }
+    if (services.resolve) {
+        return services.resolve(path);
+    }
+    return std::filesystem::path(path);
+}
+
+namespace {
+
+bool BusFromScript(int bus, AudioBus& out) {
+    switch (bus) {
+    case static_cast<int>(AudioBus::Master):
+        out = AudioBus::Master;
+        return true;
+    case static_cast<int>(AudioBus::Music):
+        out = AudioBus::Music;
+        return true;
+    case static_cast<int>(AudioBus::Sfx):
+        out = AudioBus::Sfx;
+        return true;
+    default:
+        return false;
+    }
+}
+
+}  // namespace
+
 void ScriptRuntime::Impl::PlaySound(const char* path, float volume) {
-    if (path == nullptr || path[0] == '\0' || services.resources == nullptr || services.audio == nullptr) {
+    if (services.resources == nullptr || services.audio == nullptr) {
         return;
     }
-    std::filesystem::path file(path);
-    if (services.resolve) {
-        file = services.resolve(path);
+    const std::filesystem::path file = ResolveAssetPath(path);
+    if (file.empty()) {
+        return;
     }
     const SoundHandle handle = services.resources->LoadSound(file);
     const Sound* sound = services.resources->Get(handle);
     if (sound != nullptr) {
-        services.audio->Play(*sound, volume);
+        services.audio->Play(*sound, volume, path);
     }
+}
+
+std::uint64_t ScriptRuntime::Impl::PlayMusic(const char* path, float volume, int loop) {
+    if (services.audio == nullptr) {
+        return 0;
+    }
+    const std::filesystem::path file = ResolveAssetPath(path);
+    if (file.empty()) {
+        return 0;
+    }
+    return services.audio->PlayStream(file, volume, loop != 0).Pack();
+}
+
+std::uint64_t ScriptRuntime::Impl::CrossfadeMusic(const char* path, float seconds, float volume) {
+    if (services.audio == nullptr) {
+        return 0;
+    }
+    const std::filesystem::path file = ResolveAssetPath(path);
+    if (file.empty()) {
+        return 0;
+    }
+    return services.audio->CrossfadeMusic(file, seconds, volume).Pack();
+}
+
+void ScriptRuntime::Impl::FadeOutVoice(std::uint64_t voice, float seconds) {
+    if (services.audio != nullptr) {
+        services.audio->FadeOut(VoiceHandle::Unpack(voice), seconds);
+    }
+}
+
+void ScriptRuntime::Impl::StopVoice(std::uint64_t voice) {
+    if (services.audio != nullptr) {
+        services.audio->Stop(VoiceHandle::Unpack(voice));
+    }
+}
+
+void ScriptRuntime::Impl::PauseVoice(std::uint64_t voice) {
+    if (services.audio != nullptr) {
+        services.audio->Pause(VoiceHandle::Unpack(voice));
+    }
+}
+
+void ScriptRuntime::Impl::ResumeVoice(std::uint64_t voice) {
+    if (services.audio != nullptr) {
+        services.audio->Resume(VoiceHandle::Unpack(voice));
+    }
+}
+
+void ScriptRuntime::Impl::SetVoiceVolume(std::uint64_t voice, float volume) {
+    if (services.audio != nullptr) {
+        services.audio->SetVolume(VoiceHandle::Unpack(voice), volume);
+    }
+}
+
+void ScriptRuntime::Impl::SetVoicePitch(std::uint64_t voice, float pitch) {
+    if (services.audio != nullptr) {
+        services.audio->SetPitch(VoiceHandle::Unpack(voice), pitch);
+    }
+}
+
+void ScriptRuntime::Impl::SetVoicePan(std::uint64_t voice, float pan) {
+    if (services.audio != nullptr) {
+        services.audio->SetPan(VoiceHandle::Unpack(voice), pan);
+    }
+}
+
+void ScriptRuntime::Impl::SetVoiceLooping(std::uint64_t voice, int loop) {
+    if (services.audio != nullptr) {
+        services.audio->SetLooping(VoiceHandle::Unpack(voice), loop != 0);
+    }
+}
+
+void ScriptRuntime::Impl::SetAudioBusVolume(int bus, float volume) {
+    AudioBus decoded;
+    if (services.audio != nullptr && BusFromScript(bus, decoded)) {
+        services.audio->SetBusVolume(decoded, volume);
+    }
+}
+
+float ScriptRuntime::Impl::AudioBusVolume(int bus) const {
+    AudioBus decoded;
+    if (services.audio == nullptr || !BusFromScript(bus, decoded)) {
+        return 1.0f;
+    }
+    return services.audio->BusVolume(decoded);
+}
+
+void ScriptRuntime::Impl::SetAudioBusMuted(int bus, int muted) {
+    AudioBus decoded;
+    if (services.audio != nullptr && BusFromScript(bus, decoded)) {
+        services.audio->SetBusMuted(decoded, muted != 0);
+    }
+}
+
+int ScriptRuntime::Impl::AudioBusMuted(int bus) const {
+    AudioBus decoded;
+    if (services.audio == nullptr || !BusFromScript(bus, decoded)) {
+        return 0;
+    }
+    return services.audio->BusMuted(decoded) ? 1 : 0;
+}
+
+int ScriptRuntime::Impl::SaveAudioSettings() {
+    if (services.audio == nullptr || !services.audioSettingsPath) {
+        return 0;
+    }
+    const std::filesystem::path path = services.audioSettingsPath();
+    if (path.empty()) {
+        return 0;
+    }
+    return services.audio->SaveBuses(path) ? 1 : 0;
+}
+
+int ScriptRuntime::Impl::LoadAudioSettings() {
+    if (services.audio == nullptr || !services.audioSettingsPath) {
+        return 0;
+    }
+    const std::filesystem::path path = services.audioSettingsPath();
+    if (path.empty()) {
+        return 0;
+    }
+    return services.audio->LoadBuses(path) ? 1 : 0;
 }
 
 static AnimatorParameter* FindAnimatorParameter(Entity* entity, const char* name) {
