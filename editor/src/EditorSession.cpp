@@ -59,6 +59,12 @@ hyko::SceneAssetLookup Editor::AssetLookup() {
         }
         return m_Resources.LoadShader(ResolveAsset(vertex), ResolveAsset(fragment));
     };
+    lookup.soundFromId = [this](std::string_view id) -> hyko::SoundHandle {
+        if (id.empty()) {
+            return {};
+        }
+        return m_Resources.LoadSound(ResolveAsset(id));
+    };
     return lookup;
 }
 

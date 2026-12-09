@@ -2212,6 +2212,8 @@ int ScriptRuntime::Impl::HasComponent(EntityId id, int type) const {
         return entity->mesh.has_value() ? 1 : 0;
     case ComponentType::Material:
         return entity->material.has_value() ? 1 : 0;
+    case ComponentType::AudioSource:
+        return entity->audioSource.has_value() ? 1 : 0;
     }
     return 0;
 }

@@ -1,5 +1,12 @@
 #include "hyko/AudioEngine.h"
+#include "hyko/Camera.h"
+#include "hyko/ResourceManager.h"
+#include "hyko/Scene.h"
+#include "hyko/SceneSerializer.h"
 #include "hyko/Sound.h"
+
+#include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 
 #include <cstdint>
 #include <filesystem>
@@ -164,6 +171,114 @@ void CheckBuses(const std::filesystem::path& settings, const std::filesystem::pa
     CHECK(!loaded.BusMuted(hyko::AudioBus::Music));
 }
 
+void CheckSpatialAndScene(const std::filesystem::path& wav, const std::filesystem::path& scenePath) {
+    hyko::ResourceManager resources;
+    const hyko::SoundHandle clip = resources.LoadSound(wav);
+    CHECK(!clip.IsNull());
+    const hyko::Sound* sound = resources.Get(clip);
+    CHECK(sound != nullptr);
+
+    hyko::AudioEngine engine;
+    engine.SetListener({0.0f, 0.0f, 5.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 1.0f, 0.0f});
+    engine.SetSpatializationEnabled({}, true);
+    engine.SetPosition({}, {1.0f, 2.0f, 3.0f});
+    engine.SetDistanceAttenuation({}, 1.0f, 20.0f, 1.0f, hyko::AudioRolloff::Linear);
+
+    if (engine.IsReady() && sound != nullptr) {
+        hyko::SpatialAudioParams spatial;
+        spatial.position = {3.0f, 0.0f, 0.0f};
+        spatial.minDistance = 2.0f;
+        spatial.maxDistance = 30.0f;
+        spatial.rolloff = 1.5f;
+        spatial.model = hyko::AudioRolloff::Linear;
+        spatial.enabled = true;
+
+        const hyko::VoiceHandle voice =
+            engine.PlaySpatial(*sound, 0.8f, true, hyko::AudioBus::Sfx, spatial, "emitter");
+        CHECK(!voice.IsNull());
+
+        engine.SetPosition(voice, {4.0f, 5.0f, 0.0f});
+        engine.SetDistanceAttenuation(voice, 1.0f, 40.0f, 1.0f, hyko::AudioRolloff::Exponential);
+
+        bool found = false;
+        for (const hyko::VoiceInfo& info : engine.ActiveVoices()) {
+            if (info.handle == voice) {
+                found = true;
+                CHECK(info.spatialized);
+                CHECK(info.looping);
+                CHECK(info.position == glm::vec3(4.0f, 5.0f, 0.0f));
+            }
+        }
+        CHECK(found);
+
+        engine.SetSpatializationEnabled(voice, false);
+        engine.Stop(voice);
+    }
+
+    hyko::Scene scene;
+    const hyko::EntityId id = scene.CreateEntity("Radio");
+    CHECK(scene.AddComponent(id, hyko::ComponentType::AudioSource));
+    hyko::Entity* entity = scene.Find(id);
+    CHECK(entity != nullptr && entity->audioSource.has_value());
+    if (entity != nullptr && entity->audioSource.has_value()) {
+        entity->transform->position = {6.0f, 2.0f, 0.0f};
+        entity->audioSource->soundPath = "tone.wav";
+        entity->audioSource->sound = clip;
+        entity->audioSource->bus = hyko::AudioBus::Music;
+        entity->audioSource->volume = 0.75f;
+        entity->audioSource->pitch = 1.1f;
+        entity->audioSource->loop = true;
+        entity->audioSource->playOnStart = true;
+        entity->audioSource->spatial = true;
+        entity->audioSource->rolloffModel = hyko::AudioRolloff::Linear;
+        entity->audioSource->minDistance = 2.0f;
+        entity->audioSource->maxDistance = 40.0f;
+        entity->audioSource->rolloff = 1.25f;
+    }
+
+    hyko::Camera listener;
+    listener.SetPosition(glm::vec3(0.0f, 0.0f, 0.0f));
+    scene.BeginPlay();
+    scene.UpdateAudio(engine, resources, listener);
+    if (engine.IsReady() && entity != nullptr && entity->audioSource.has_value()) {
+        CHECK(!entity->audioSource->voice.IsNull());
+        CHECK(engine.IsPlaying(entity->audioSource->voice));
+
+        scene.SetActive(id, false);
+        scene.UpdateAudio(engine, resources, listener);
+        CHECK(entity->audioSource->voice.IsNull());
+    }
+
+    hyko::SceneAssetLookup lookup;
+    lookup.soundFromId = [&](std::string_view) { return clip; };
+    const glm::vec4 clearColor(0.1f, 0.2f, 0.3f, 1.0f);
+    CHECK(hyko::SaveScene(scene, scenePath, lookup, clearColor));
+
+    hyko::Scene loaded;
+    glm::vec4 loadedClear(0.0f);
+    CHECK(hyko::LoadScene(loaded, scenePath, lookup, loadedClear));
+    const hyko::Entity* loadedEntity = loaded.Find(id);
+    CHECK(loadedEntity != nullptr && loadedEntity->audioSource.has_value());
+    if (loadedEntity != nullptr && loadedEntity->audioSource.has_value()) {
+        const hyko::AudioSourceComponent& s = *loadedEntity->audioSource;
+        CHECK(s.soundPath == "tone.wav");
+        CHECK(s.sound == clip);
+        CHECK(s.bus == hyko::AudioBus::Music);
+        CHECK(s.volume == 0.75f);
+        CHECK(s.pitch == 1.1f);
+        CHECK(s.loop);
+        CHECK(s.playOnStart);
+        CHECK(s.spatial);
+        CHECK(s.rolloffModel == hyko::AudioRolloff::Linear);
+        CHECK(s.minDistance == 2.0f);
+        CHECK(s.maxDistance == 40.0f);
+        CHECK(s.rolloff == 1.25f);
+    }
+
+    CHECK(scene.RemoveComponent(id, hyko::ComponentType::AudioSource));
+    CHECK(!scene.Find(id)->audioSource.has_value());
+}
+
 }  // namespace
 
 int main() {
@@ -173,10 +288,12 @@ int main() {
     const std::filesystem::path wav = root / "tone.wav";
     const std::filesystem::path settings = root / "buses.json";
     const std::filesystem::path garbage = root / "broken.json";
+    const std::filesystem::path scenePath = root / "spatial.hyko";
     WriteWav(wav);
 
     CheckClip(wav);
     CheckBuses(settings, garbage);
+    CheckSpatialAndScene(wav, scenePath);
 
     std::filesystem::remove_all(root, error);
     if (g_Failures != 0) {

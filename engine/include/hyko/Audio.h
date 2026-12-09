@@ -11,6 +11,12 @@ enum class AudioBus : int {
     Sfx = 2,
 };
 
+enum class AudioRolloff : int {
+    Inverse = 0,
+    Linear = 1,
+    Exponential = 2,
+};
+
 // Index plus generation. Index 0 is null. A stopped voice bumps its generation
 // so a stale handle no longer changes that slot.
 struct VoiceHandle {

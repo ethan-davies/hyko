@@ -38,11 +38,13 @@ struct Voice {
     float volume = 1.0f;
     float pitch = 1.0f;
     float pan = 0.0f;
+    glm::vec3 position{0.0f};
     AudioBus bus = AudioBus::Sfx;
     bool active = false;
     bool paused = false;
     bool looping = false;
     bool streaming = false;
+    bool spatialized = false;
     bool bufferReady = false;
 };
 
@@ -76,6 +78,37 @@ float SanitizeVolume(float volume) {
     return volume;
 }
 
+ma_attenuation_model ToMiniaudioAttenuation(AudioRolloff model) {
+    switch (model) {
+    case AudioRolloff::Inverse:
+        return ma_attenuation_model_inverse;
+    case AudioRolloff::Linear:
+        return ma_attenuation_model_linear;
+    case AudioRolloff::Exponential:
+        return ma_attenuation_model_exponential;
+    }
+    return ma_attenuation_model_inverse;
+}
+
+bool FiniteVec3(const glm::vec3& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+void ApplyDistanceAttenuation(
+    ma_sound& sound,
+    float minDistance,
+    float maxDistance,
+    float rolloff,
+    AudioRolloff model) {
+    const float minD = (std::isfinite(minDistance) && minDistance > 0.0f) ? minDistance : 0.01f;
+    const float maxD = (std::isfinite(maxDistance) && maxDistance >= minD) ? maxDistance : minD;
+    const float rf = (std::isfinite(rolloff) && rolloff >= 0.0f) ? rolloff : 1.0f;
+    ma_sound_set_attenuation_model(&sound, ToMiniaudioAttenuation(model));
+    ma_sound_set_min_distance(&sound, minD);
+    ma_sound_set_max_distance(&sound, maxD);
+    ma_sound_set_rolloff(&sound, rf);
+}
+
 bool PositiveSeconds(float seconds) {
     return std::isfinite(seconds) && seconds > 0.0f;
 }
@@ -103,6 +136,8 @@ void ReleaseVoice(Voice& voice) {
     voice.paused = false;
     voice.looping = false;
     voice.streaming = false;
+    voice.spatialized = false;
+    voice.position = glm::vec3(0.0f);
     voice.volume = 1.0f;
     voice.pitch = 1.0f;
     voice.pan = 0.0f;
@@ -197,6 +232,8 @@ VoiceInfo Describe(const Voice& voice, std::uint32_t index) {
     info.paused = voice.paused;
     info.playing = !voice.paused && ma_sound_is_playing(&voice.sound) == MA_TRUE;
     info.streaming = voice.streaming;
+    info.spatialized = voice.spatialized;
+    info.position = voice.position;
     return info;
 }
 
@@ -287,7 +324,14 @@ struct AudioEngineDetail {
         }
     }
 
-    static VoiceHandle StartDecoded(AudioEngine::Impl& impl, const Sound& sound, float volume, std::string_view label) {
+    static VoiceHandle StartDecoded(
+        AudioEngine::Impl& impl,
+        const Sound& sound,
+        float volume,
+        bool loop,
+        AudioBus bus,
+        const SpatialAudioParams* spatial,
+        std::string_view label) {
         const std::shared_ptr<const PcmData> pcm = sound.Shared();
         if (!impl.ready || pcm == nullptr || pcm->samples.empty() || pcm->channels <= 0 || pcm->sampleRate <= 0 ||
             pcm->frameCount == 0) {
@@ -297,7 +341,7 @@ struct AudioEngineDetail {
         Voice* voice = Acquire(impl.sfxVoices, impl.sfxSteal);
         ReleaseVoice(*voice);
         voice->pcm = pcm;
-        voice->bus = AudioBus::Sfx;
+        voice->bus = bus;
         voice->streaming = false;
         voice->label = std::string(label);
 
@@ -316,14 +360,34 @@ struct AudioEngineDetail {
         }
         voice->bufferReady = true;
 
-        // Pitch stays enabled. World spatialization is a separate feature.
-        const ma_uint32 flags = MA_SOUND_FLAG_NO_SPATIALIZATION;
-        if (ma_sound_init_from_data_source(&impl.engine, &voice->buffer, flags, &impl.sfxGroup, &voice->sound) != MA_SUCCESS) {
+        ma_sound_group* group = GroupFor(impl, bus);
+        if (group == nullptr) {
+            group = &impl.sfxGroup;
+        }
+
+        const bool allowSpatial = spatial != nullptr;
+        const ma_uint32 flags = allowSpatial ? 0u : static_cast<ma_uint32>(MA_SOUND_FLAG_NO_SPATIALIZATION);
+        if (ma_sound_init_from_data_source(&impl.engine, &voice->buffer, flags, group, &voice->sound) != MA_SUCCESS) {
             Abandon(*voice, false);
             Error("Failed to start sound");
             return {};
         }
-        if (!StartCommon(*voice, volume, false)) {
+
+        if (spatial != nullptr) {
+            ma_sound_set_spatialization_enabled(&voice->sound, spatial->enabled ? MA_TRUE : MA_FALSE);
+            const glm::vec3 pos = FiniteVec3(spatial->position) ? spatial->position : glm::vec3(0.0f);
+            ma_sound_set_position(&voice->sound, pos.x, pos.y, pos.z);
+            ApplyDistanceAttenuation(
+                voice->sound,
+                spatial->minDistance,
+                spatial->maxDistance,
+                spatial->rolloff,
+                spatial->model);
+            voice->spatialized = spatial->enabled;
+            voice->position = pos;
+        }
+
+        if (!StartCommon(*voice, volume, loop)) {
             Abandon(*voice, true);
             Error("Failed to start sound");
             return {};
@@ -510,7 +574,20 @@ VoiceHandle AudioEngine::Play(const Sound& sound, float volume, std::string_view
     if (m_Impl == nullptr) {
         return {};
     }
-    return AudioEngineDetail::StartDecoded(*m_Impl, sound, volume, label);
+    return AudioEngineDetail::StartDecoded(*m_Impl, sound, volume, false, AudioBus::Sfx, nullptr, label);
+}
+
+VoiceHandle AudioEngine::PlaySpatial(
+    const Sound& sound,
+    float volume,
+    bool loop,
+    AudioBus bus,
+    const SpatialAudioParams& spatial,
+    std::string_view label) {
+    if (m_Impl == nullptr) {
+        return {};
+    }
+    return AudioEngineDetail::StartDecoded(*m_Impl, sound, volume, loop, bus, &spatial, label);
 }
 
 VoiceHandle AudioEngine::PlayStream(const std::filesystem::path& path, float volume, bool loop) {
@@ -557,6 +634,21 @@ VoiceHandle AudioEngine::CrossfadeMusic(const std::filesystem::path& path, float
         FadeOut(handle, seconds);
     }
     return next;
+}
+
+void AudioEngine::SetListener(const glm::vec3& position, const glm::vec3& forward, const glm::vec3& up) {
+    if (m_Impl == nullptr || !m_Impl->ready) {
+        return;
+    }
+    if (FiniteVec3(position)) {
+        ma_engine_listener_set_position(&m_Impl->engine, 0, position.x, position.y, position.z);
+    }
+    if (FiniteVec3(forward)) {
+        ma_engine_listener_set_direction(&m_Impl->engine, 0, forward.x, forward.y, forward.z);
+    }
+    if (FiniteVec3(up)) {
+        ma_engine_listener_set_world_up(&m_Impl->engine, 0, up.x, up.y, up.z);
+    }
 }
 
 void AudioEngine::Stop(VoiceHandle handle) {
@@ -648,6 +740,46 @@ void AudioEngine::SetLooping(VoiceHandle handle, bool loop) {
     }
     voice->looping = loop;
     ma_sound_set_looping(&voice->sound, loop ? MA_TRUE : MA_FALSE);
+}
+
+void AudioEngine::SetSpatializationEnabled(VoiceHandle handle, bool enabled) {
+    if (m_Impl == nullptr) {
+        return;
+    }
+    Voice* voice = AudioEngineDetail::FindVoice(*m_Impl, handle);
+    if (voice == nullptr) {
+        return;
+    }
+    voice->spatialized = enabled;
+    ma_sound_set_spatialization_enabled(&voice->sound, enabled ? MA_TRUE : MA_FALSE);
+}
+
+void AudioEngine::SetPosition(VoiceHandle handle, const glm::vec3& position) {
+    if (m_Impl == nullptr || !FiniteVec3(position)) {
+        return;
+    }
+    Voice* voice = AudioEngineDetail::FindVoice(*m_Impl, handle);
+    if (voice == nullptr) {
+        return;
+    }
+    voice->position = position;
+    ma_sound_set_position(&voice->sound, position.x, position.y, position.z);
+}
+
+void AudioEngine::SetDistanceAttenuation(
+    VoiceHandle handle,
+    float minDistance,
+    float maxDistance,
+    float rolloff,
+    AudioRolloff model) {
+    if (m_Impl == nullptr) {
+        return;
+    }
+    Voice* voice = AudioEngineDetail::FindVoice(*m_Impl, handle);
+    if (voice == nullptr) {
+        return;
+    }
+    ApplyDistanceAttenuation(voice->sound, minDistance, maxDistance, rolloff, model);
 }
 
 void AudioEngine::FadeOut(VoiceHandle handle, float seconds) {

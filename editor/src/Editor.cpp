@@ -282,6 +282,7 @@ void Editor::Run() {
             profile.physicsMs = elapsedMs(tPhysStart, Clock::now());
             const auto tSceneStart = Clock::now();
             m_Scene.Update(scaledDt, m_Resources, pointer, &m_Actions, &gameView, &m_Events);
+            m_Scene.UpdateAudio(m_Audio, m_Resources, gameView);
             profile.sceneUpdateMs = elapsedMs(tSceneStart, Clock::now());
         }
         if (!m_Playing) {

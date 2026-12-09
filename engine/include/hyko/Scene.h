@@ -21,6 +21,7 @@
 namespace hyko {
 
 class ActionMap;
+class AudioEngine;
 class EventBus;
 class Font;
 class Renderer2D;
@@ -61,6 +62,7 @@ enum class ComponentType {
     Shape,
     Mesh,
     Material,
+    AudioSource,
 };
 
 // Pointer state for the frame, filled by the editor while playing.
@@ -94,6 +96,7 @@ struct Entity {
     std::optional<CameraComponent> camera;
     std::optional<MeshComponent> mesh;
     std::optional<MaterialComponent> material;
+    std::optional<AudioSourceComponent> audioSource;
     std::optional<ParticleEmitterComponent> particles;
     std::vector<ScriptComponent> scripts;
 };
@@ -217,6 +220,9 @@ public:
     // Clears animator playback, UI clicks, and focus so a play session starts from the saved scene.
     void BeginPlay();
 
+    // Syncs the audio listener to `listener` and updates AudioSourceComponent playback.
+    void UpdateAudio(AudioEngine& audio, const ResourceManager& resources, const Camera& listener);
+
     // Active cameras, largest viewport first. A scene with none gets one default
     // orthographic pass covering the whole target.
     std::vector<CameraPass> CameraPasses(int framebufferWidth, int framebufferHeight) const;
@@ -304,6 +310,7 @@ private:
     bool m_UiHoldClick = false;
 
     std::unordered_map<EntityId, ParticlePool> m_ParticlePools;
+    std::unordered_map<EntityId, VoiceHandle> m_AudioVoices;
 };
 
 // Widget rectangle in world space for `view` or within explicit `parentBounds`.

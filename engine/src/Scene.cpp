@@ -1,6 +1,7 @@
 #include "hyko/Scene.h"
 
 #include "hyko/ActionMap.h"
+#include "hyko/AudioEngine.h"
 #include "hyko/EventBus.h"
 #include "hyko/Events.h"
 #include "hyko/Font.h"
@@ -9,6 +10,7 @@
 #include "hyko/Renderer2D.h"
 #include "hyko/Renderer3D.h"
 #include "hyko/ResourceManager.h"
+#include "hyko/Sound.h"
 #include "hyko/SpriteAsset.h"
 
 #include <glm/common.hpp>
@@ -448,6 +450,12 @@ bool Scene::AddComponent(EntityId id, ComponentType type) {
         }
         entity->material = MaterialComponent{};
         return true;
+    case ComponentType::AudioSource:
+        if (entity->audioSource) {
+            return false;
+        }
+        entity->audioSource = AudioSourceComponent{};
+        return true;
     }
     return false;
 }
@@ -531,6 +539,12 @@ bool Scene::RemoveComponent(EntityId id, ComponentType type) {
             return false;
         }
         entity->material.reset();
+        return true;
+    case ComponentType::AudioSource:
+        if (!entity->audioSource) {
+            return false;
+        }
+        entity->audioSource.reset();
         return true;
     }
     return false;
@@ -898,7 +912,7 @@ bool SameEntity(const Entity& a, const Entity& b) {
     if (a.particles.has_value() != b.particles.has_value() || (a.particles && !(*a.particles == *b.particles))) {
         return false;
     }
-    if (a.mesh != b.mesh || a.material != b.material) {
+    if (a.mesh != b.mesh || a.material != b.material || a.audioSource != b.audioSource) {
         return false;
     }
     return a.scripts == b.scripts;
@@ -1876,6 +1890,7 @@ void Scene::BeginPlay() {
     m_UiHoldSubmit = false;
     m_UiHoldClick = false;
     m_ParticlePools.clear();
+    m_AudioVoices.clear();
     for (Entity& entity : m_Entities) {
         if (entity.animator) {
             entity.animator->current.clear();
@@ -1887,6 +1902,82 @@ void Scene::BeginPlay() {
             entity.ui->hovered = false;
             entity.ui->focused = false;
             entity.ui->clicked = false;
+        }
+        if (entity.audioSource) {
+            entity.audioSource->voice = {};
+            entity.audioSource->started = false;
+        }
+    }
+}
+
+void Scene::UpdateAudio(AudioEngine& audio, const ResourceManager& resources, const Camera& listener) {
+    audio.SetListener(listener.Position(), listener.Forward(), listener.Up());
+
+    for (auto it = m_AudioVoices.begin(); it != m_AudioVoices.end();) {
+        const Entity* entity = Find(it->first);
+        if (entity == nullptr || !entity->audioSource || !IsActiveInHierarchy(entity->id)) {
+            audio.Stop(it->second);
+            it = m_AudioVoices.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    for (Entity& entity : m_Entities) {
+        if (!entity.audioSource) {
+            continue;
+        }
+        AudioSourceComponent& source = *entity.audioSource;
+        if (!IsActiveInHierarchy(entity.id)) {
+            if (!source.voice.IsNull()) {
+                audio.Stop(source.voice);
+                source.voice = {};
+            }
+            m_AudioVoices.erase(entity.id);
+            continue;
+        }
+
+        const glm::vec3 worldPos = GetWorldTransform(entity.id).position;
+        if (source.playOnStart && !source.started && source.voice.IsNull()) {
+            const Sound* clip = resources.Get(source.sound);
+            if (clip != nullptr) {
+                SpatialAudioParams spatial;
+                spatial.position = worldPos;
+                spatial.minDistance = source.minDistance;
+                spatial.maxDistance = source.maxDistance;
+                spatial.rolloff = source.rolloff;
+                spatial.model = source.rolloffModel;
+                spatial.enabled = source.spatial;
+
+                const std::string_view label = entity.name.empty() ? std::string_view("AudioSource") : std::string_view(entity.name);
+                source.voice = audio.PlaySpatial(*clip, source.volume, source.loop, source.bus, spatial, label);
+                if (!source.voice.IsNull()) {
+                    audio.SetPitch(source.voice, source.pitch);
+                    m_AudioVoices[entity.id] = source.voice;
+                }
+            }
+            source.started = true;
+            continue;
+        }
+
+        if (!source.voice.IsNull()) {
+            if (!audio.IsPlaying(source.voice)) {
+                source.voice = {};
+                m_AudioVoices.erase(entity.id);
+            } else {
+                audio.SetVolume(source.voice, source.volume);
+                audio.SetPitch(source.voice, source.pitch);
+                audio.SetLooping(source.voice, source.loop);
+                audio.SetSpatializationEnabled(source.voice, source.spatial);
+                audio.SetPosition(source.voice, worldPos);
+                audio.SetDistanceAttenuation(
+                    source.voice,
+                    source.minDistance,
+                    source.maxDistance,
+                    source.rolloff,
+                    source.rolloffModel);
+                m_AudioVoices[entity.id] = source.voice;
+            }
         }
     }
 }

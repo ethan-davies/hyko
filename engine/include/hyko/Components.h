@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hyko/Audio.h"
 #include "hyko/EntityId.h"
 #include "hyko/Font.h"
 #include "hyko/Handle.h"
@@ -277,6 +278,34 @@ struct MaterialComponent {
     ShaderHandle shader;
 
     friend bool operator==(const MaterialComponent&, const MaterialComponent&) = default;
+};
+
+// Positional or non-positional audio source attached to an entity.
+// `voice` and `started` are runtime state and are not saved.
+struct AudioSourceComponent {
+    std::string soundPath;
+    SoundHandle sound;
+    AudioBus bus = AudioBus::Sfx;
+    float volume = 1.0f;
+    float pitch = 1.0f;
+    bool loop = false;
+    bool playOnStart = true;
+    bool spatial = true;
+    AudioRolloff rolloffModel = AudioRolloff::Inverse;
+    float minDistance = 1.0f;
+    float maxDistance = 50.0f;
+    float rolloff = 1.0f;
+
+    VoiceHandle voice;
+    bool started = false;
+
+    bool operator==(const AudioSourceComponent& other) const {
+        return soundPath == other.soundPath && sound == other.sound && bus == other.bus &&
+            volume == other.volume && pitch == other.pitch && loop == other.loop &&
+            playOnStart == other.playOnStart && spatial == other.spatial &&
+            rolloffModel == other.rolloffModel && minDistance == other.minDistance &&
+            maxDistance == other.maxDistance && rolloff == other.rolloff;
+    }
 };
 
 struct CameraComponent {

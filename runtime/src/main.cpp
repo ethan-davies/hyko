@@ -236,6 +236,7 @@ protected:
         }
         m_Scripts.StepFixed(scaledDt, &Events());
         m_Scene.Update(scaledDt, m_Resources, pointer, &Actions(), &gameView, &Events());
+        m_Scene.UpdateAudio(m_Audio, m_Resources, gameView);
     }
 
     void OnRender(float) override {
@@ -320,6 +321,12 @@ private:
                 return hyko::ShaderHandle{};
             }
             return m_Resources.LoadShader(ResolveAsset(vertex), ResolveAsset(fragment));
+        };
+        lookup.soundFromId = [this](std::string_view id) {
+            if (id.empty()) {
+                return hyko::SoundHandle{};
+            }
+            return m_Resources.LoadSound(ResolveAsset(id));
         };
         return lookup;
     }

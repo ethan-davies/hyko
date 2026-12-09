@@ -226,7 +226,8 @@ void Editor::DrawContentBrowser() {
         const bool doubleClicked = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
         const ImVec2 rectMin = ImGui::GetItemRectMin();
         const ImVec2 rectMax = ImGui::GetItemRectMax();
-        if (!entry.directory && (IsSpritePath(entry.path) || IsModelPath(entry.path) || IsImagePath(entry.path)) &&
+        if (!entry.directory &&
+            (IsSpritePath(entry.path) || IsModelPath(entry.path) || IsImagePath(entry.path) || IsSoundPath(entry.path)) &&
             ImGui::BeginDragDropSource()) {
             const std::string payload = entry.path.string();
             ImGui::SetDragDropPayload(kAssetPayload, payload.c_str(), payload.size() + 1);
