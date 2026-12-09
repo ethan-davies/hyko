@@ -1,3 +1,5 @@
+enable_testing()
+
 add_executable(lifetime src/Lifetime.cpp)
 target_link_libraries(lifetime PRIVATE hyko)
 target_compile_features(lifetime PRIVATE cxx_std_20)
@@ -108,3 +110,24 @@ target_compile_features(scene_lifecycle PRIVATE cxx_std_20)
 hyko_set_warnings(scene_lifecycle)
 hyko_set_sanitizers(scene_lifecycle)
 hyko_copy_runtime_dlls(scene_lifecycle)
+
+# sample_behaviors is a script library loaded by the scripts test, not a test itself.
+set(HYKO_ENGINE_TESTS
+    lifetime
+    camera
+    sorting
+    events
+    prefabs
+    scripts
+    animator
+    physics
+    stage_g
+    ui
+    text
+    audio
+    scene_lifecycle
+)
+
+foreach(hyko_test IN LISTS HYKO_ENGINE_TESTS)
+    add_test(NAME ${hyko_test} COMMAND ${hyko_test})
+endforeach()

@@ -126,4 +126,8 @@ add_subdirectory(third_party/glad)
 add_subdirectory(engine)
 add_subdirectory(runtime)
 add_subdirectory(editor)
+
+# CTest reads the build root. Enabling testing here is what makes
+# `ctest --test-dir build` pick up the suite registered in tests/.
+enable_testing()
 add_subdirectory(tests)
