@@ -1,0 +1,265 @@
+#pragma once
+
+#include "hyko/Aabb.h"
+#include "hyko/Components.h"
+#include "hyko/EntityId.h"
+
+#include <glm/vec2.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <random>
+#include <vector>
+
+namespace hyko {
+
+class ActionMap;
+class EventBus;
+class Font;
+class OrthographicCamera;
+class Renderer2D;
+class ResourceManager;
+
+// Ids start at 1 and are never reused. Store an EntityId, not an Entity*.
+// Find returns null after DestroyEntity. A pointer from Find is valid only
+// until the next call that adds, removes, or reorders entities.
+
+enum class ComponentType {
+    Transform,
+    Sprite,
+    Tilemap,
+    BoxCollider,
+    Rigidbody,
+    Animator,
+    Ui,
+    Camera,
+    ParticleEmitter,
+    Shape,
+};
+
+// Pointer state for the frame, filled by the editor while playing.
+// Buttons and scroll are set only while the cursor is over the game view.
+struct ViewportPointer {
+    bool over = false;
+    glm::vec2 world{0.0f, 0.0f};
+    bool left = false;
+    bool right = false;
+    bool middle = false;
+    float scrollY = 0.0f;
+};
+
+struct Entity {
+    EntityId id = kNullEntity;
+    EntityId parent = kNullEntity;
+    std::string name;
+    // When true, this entity and all of its descendants persist across
+    // runtime scene switches.
+    bool persistent = false;
+    std::optional<TransformComponent> transform;
+    std::optional<SpriteComponent> sprite;
+    std::optional<ShapeComponent> shape;
+    std::optional<TilemapComponent> tilemap;
+    std::optional<BoxColliderComponent> collider;
+    std::optional<RigidbodyComponent> rigidbody;
+    std::optional<AnimatorComponent> animator;
+    std::optional<UiComponent> ui;
+    std::optional<CameraComponent> camera;
+    std::optional<ParticleEmitterComponent> particles;
+    std::vector<ScriptComponent> scripts;
+};
+
+struct Drawable {
+    EntityId id = kNullEntity;
+    bool tilemap = false;
+    bool particles = false;
+    bool shape = false;
+};
+
+struct Contact {
+    EntityId a = kNullEntity;
+    EntityId b = kNullEntity;
+    // Unit direction to move `a` so the boxes separate.
+    glm::vec2 normal{1.0f, 0.0f};
+    float penetration = 0.0f;
+};
+
+// Draw order is the vector order, back to front. `ySort` only breaks ties
+// between sprites that share an order: a higher world Y is drawn first, so a
+// sprite lower on the screen paints in front.
+struct SortingLayer {
+    std::string name;
+    bool ySort = false;
+
+    friend bool operator==(const SortingLayer&, const SortingLayer&) = default;
+};
+
+// Flat list of entities. Each one owns at most one of each built-in component.
+// Scripts are a list: several behaviors, and at most one of each behavior name.
+// World rotation and scale are summed and multiplied down the parent chain,
+// which matches DrawQuad's single translate/rotate/scale and does not shear.
+class Scene {
+public:
+    struct WorldTransform {
+        glm::vec2 position{0.0f, 0.0f};
+        float rotation = 0.0f;
+        glm::vec2 scale{1.0f, 1.0f};
+    };
+
+    EntityId CreateEntity(std::string name, EntityId parent = kNullEntity);
+    void DestroyEntity(EntityId id);
+    bool Rename(EntityId id, std::string name);
+    // False when the entity is missing or the new parent is in its subtree.
+    bool Reparent(EntityId id, EntityId newParent);
+    // Same parent as sibling, placed immediately before it in the list.
+    bool MoveBefore(EntityId id, EntityId sibling);
+    // Same parent as sibling, placed immediately after it in the list.
+    bool MoveAfter(EntityId id, EntityId sibling);
+    // `parent` may be kNullEntity. Placed after that parent's current last child.
+    bool MoveToEnd(EntityId id, EntityId parent);
+
+    bool AddComponent(EntityId id, ComponentType type);
+    bool RemoveComponent(EntityId id, ComponentType type);
+    // False when the entity is missing, the name is empty, or that behavior is already on it.
+    bool AddScript(EntityId id, ScriptComponent script);
+    bool RemoveScript(EntityId id, std::string_view behavior);
+
+    // Null when `id` was never created or has been destroyed.
+    Entity* Find(EntityId id);
+    const Entity* Find(EntityId id) const;
+    // First camera flagged primary, or null when the scene has none.
+    const Entity* PrimaryCamera() const;
+    // Sibling order. Pass kNullEntity for roots.
+    std::vector<EntityId> Children(EntityId parent) const;
+    const std::vector<Entity>& Entities() const { return m_Entities; }
+    EntityId NextId() const { return m_NextId; }
+
+    const std::vector<SortingLayer>& Layers() const { return m_Layers; }
+    void SetLayers(std::vector<SortingLayer> layers);
+    bool AddLayer(const std::string& name);
+    bool RenameLayer(const std::string& from, const std::string& to);
+    bool RemoveLayer(const std::string& name);
+    bool MoveLayer(int fromIndex, int toIndex);
+    bool SetLayerYSort(const std::string& name, bool ySort);
+    bool LayerYSort(const std::string& name) const;
+    // Index in Layers(), or 0 when the name is missing.
+    int LayerIndex(const std::string& name) const;
+    bool LayerInUse(const std::string& name) const;
+    // Sprites and tilemaps, back to front. Names in `hidden` are skipped.
+    std::vector<Drawable> Drawables(std::span<const std::string> hidden = {}) const;
+    // Replaces every entity. `nextId` is raised when it would collide with an existing id.
+    void Reset(std::vector<Entity> entities, EntityId nextId);
+    // Replaces this scene with `incoming`, while preserving every entity
+    // marked `persistent` in the current scene and all of their descendants.
+    //
+    // Ids from `incoming` are remapped to avoid collisions above the kept ids.
+    // Parents are kept when possible; if a kept entity's parent is not kept,
+    // its parent is set to the root (`kNullEntity`).
+    void ReplaceKeepingPersistent(Scene incoming);
+
+    // Marks an entity (and its descendants) to persist across scene switches.
+    bool SetPersistent(EntityId id, bool persistent);
+
+    bool operator==(const Scene& other) const;
+    bool operator!=(const Scene& other) const { return !(*this == other); }
+
+    WorldTransform GetWorldTransform(EntityId id) const;
+    // Inverse of GetWorldTransform, mapping a world point into the entity's local space.
+    glm::vec2 WorldToLocal(EntityId id, const glm::vec2& world) const;
+
+    // Axis-aligned bounds of the collider after the world transform. Empty when
+    // the entity is missing or has no box collider.
+    std::optional<Aabb> ColliderBounds(EntityId id) const;
+    // Each overlapping pair once. The scene does not move the entities.
+    std::vector<Contact> OverlapContacts() const;
+
+    // Clears animator playback, UI clicks, and focus so a play session starts from the saved scene.
+    void BeginPlay();
+
+    // Advances particle emitters.
+    // Called by the editor for preview (not playing) and by play mode updates.
+    void SimulateParticles(float dt);
+    // Read-only helpers for debugging and console tests.
+    // Active means `Particle::age >= 0`.
+    std::size_t ActiveParticleCount(EntityId emitter) const;
+    std::vector<glm::vec2> ActiveParticlePositions(EntityId emitter) const;
+
+    // Advances animators and sprite clips, then UI. `view` anchors widgets. Actions and the bus
+    // are used only for UI. A click stays set until the next Update so the following script tick can see it.
+    void Update(
+        float dt,
+        const ResourceManager& resources,
+        const ViewportPointer& pointer = {},
+        const ActionMap* actions = nullptr,
+        const OrthographicCamera* view = nullptr,
+        EventBus* events = nullptr);
+    // Pointer passed to the latest Update. Empty until then.
+    const ViewportPointer& Pointer() const { return m_Pointer; }
+    void Render(
+        Renderer2D& renderer,
+        const ResourceManager& resources,
+        std::span<const std::string> hidden = {}) const;
+    void RenderUi(
+        Renderer2D& renderer,
+        const Font& font,
+        const OrthographicCamera& view,
+        const ResourceManager* resources = nullptr) const;
+    // Resolved world-space rectangle for a UI entity, honoring parent UI bounds if any.
+    Aabb UiEntityRect(EntityId id, const OrthographicCamera& view) const;
+    // False when the entity has no UI component or any UI ancestor is hidden.
+    bool IsUiVisible(EntityId id) const;
+    // Visible UI entity IDs ordered back-to-front by (zOrder, hierarchy depth, entity order).
+    std::vector<EntityId> SortedUiEntities() const;
+
+private:
+    bool CanReparent(EntityId id, EntityId newParent) const;
+    bool IsInSubtree(EntityId id, EntityId root) const;
+    void CollectDescendants(EntityId id, std::vector<EntityId>& out) const;
+    void AppendDepthFirst(EntityId parent, std::vector<EntityId>& out) const;
+    void DrawTilemap(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const;
+    void DrawSprite(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const;
+    void DrawShape(const Entity& entity, Renderer2D& renderer) const;
+    void DrawParticles(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const;
+    void AdvanceAnimators();
+    void UpdateUi(const ActionMap* actions, const OrthographicCamera* view, EventBus* events);
+
+    struct Particle {
+        glm::vec2 position{0.0f, 0.0f};
+        glm::vec2 velocity{0.0f, 0.0f};
+        float age = -1.0f;  // negative means dead/inactive
+        float lifetime = 0.0f;
+        glm::vec4 colorStart{1.0f, 1.0f, 1.0f, 1.0f};
+        glm::vec4 colorEnd{1.0f, 1.0f, 1.0f, 0.0f};
+        float sizeStart = 1.0f;
+        float sizeEnd = 1.0f;
+    };
+
+    struct ParticlePool {
+        float spawnAccumulator = 0.0f;
+        std::vector<Particle> particles;
+        std::mt19937 rng{};
+    };
+
+    std::vector<Entity> m_Entities;
+    std::vector<SortingLayer> m_Layers{SortingLayer{"Default"}};
+    EntityId m_NextId = 1;
+    ViewportPointer m_Pointer;
+    EntityId m_UiFocus = kNullEntity;
+    bool m_UiHoldLeft = false;
+    bool m_UiHoldRight = false;
+    bool m_UiHoldUp = false;
+    bool m_UiHoldDown = false;
+    bool m_UiHoldSubmit = false;
+    bool m_UiHoldClick = false;
+
+    std::unordered_map<EntityId, ParticlePool> m_ParticlePools;
+};
+
+// Widget rectangle in world space for `view` or within explicit `parentBounds`.
+Aabb UiRectInBounds(const UiComponent& widget, const Aabb& parentBounds);
+Aabb UiRect(const UiComponent& widget, const OrthographicCamera& view);
+
+}  // namespace hyko

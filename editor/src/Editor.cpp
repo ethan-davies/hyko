@@ -1,0 +1,935 @@
+#include "Editor.h"
+
+#include "EditorUtil.h"
+#include "NativeFileDialog.h"
+
+#include "hyko/AssetPath.h"
+#include "hyko/Events.h"
+
+#include <glad/gl.h>
+
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include <GLFW/glfw3native.h>
+#endif
+
+#include <imgui.h>
+#include <imgui_impl_glfw.h>
+#include <imgui_impl_opengl3.h>
+#include <imgui_internal.h>
+
+#include <glm/vec2.hpp>
+#include <glm/vec4.hpp>
+
+#include <chrono>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+constexpr std::size_t kMaxLogLines = 1000;
+
+void RegisterConsoleSink(const std::shared_ptr<std::vector<hyko::LogMessage>>& lines) {
+    hyko::AddLogSink([lines](const hyko::LogMessage& message) {
+        lines->push_back(message);
+        if (lines->size() > kMaxLogLines) {
+            lines->erase(lines->begin());
+        }
+    });
+}
+
+const char* LevelLabel(hyko::LogLevel level) {
+    switch (level) {
+    case hyko::LogLevel::Trace:
+        return "trace";
+    case hyko::LogLevel::Info:
+        return "info";
+    case hyko::LogLevel::Warn:
+        return "warn";
+    case hyko::LogLevel::Error:
+        return "error";
+    }
+    return "info";
+}
+
+ImVec4 LevelColor(hyko::LogLevel level) {
+    switch (level) {
+    case hyko::LogLevel::Trace:
+        return ImVec4(0.60f, 0.60f, 0.60f, 1.0f);
+    case hyko::LogLevel::Info:
+        return ImVec4(0.90f, 0.90f, 0.90f, 1.0f);
+    case hyko::LogLevel::Warn:
+        return ImVec4(0.95f, 0.80f, 0.30f, 1.0f);
+    case hyko::LogLevel::Error:
+        return ImVec4(0.95f, 0.40f, 0.40f, 1.0f);
+    }
+    return ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+}
+
+}  // namespace
+
+Editor::Editor(bool smoke)
+    : m_Smoke(smoke)
+    , m_Lines(std::make_shared<std::vector<hyko::LogMessage>>())
+    , m_Window((
+          RegisterConsoleSink(m_Lines),
+          hyko::InstallDefaultLogSink(),
+          hyko::WindowProps{1280, 720, "Hyko Editor"}))
+    , m_InputEditor(m_Actions, m_Window.GetInput())
+    , m_SpriteEditor(m_Resources)
+    , m_SpritePicker(m_Resources)
+    , m_Framebuffer(m_Window.FramebufferWidth(), m_Window.FramebufferHeight())
+    , m_Renderer(
+          m_Resources,
+          m_Resources.LoadShader(hyko::AssetPath("shaders/quad.vert"), hyko::AssetPath("shaders/quad.frag"))) {
+    m_Window.SetEventBus(&m_Events);
+    m_WindowFocusSub = m_Events.Subscribe<hyko::WindowFocusEvent>([this](const hyko::WindowFocusEvent& event) {
+        if (event.focused) {
+            m_ScriptPoll = 0.0f;
+            CompileScriptsIfNeeded();
+        }
+    });
+    m_Camera.SetOrthographicSize(10.0f);
+    LoadUiFont(hyko::AssetPath("fonts/Roboto-Regular.ttf"));
+    StoreCheckpoint();
+    InitImGui();
+    BindScriptHost();
+    if (!m_Smoke) {
+        TryRestoreProject();
+    }
+}
+
+Editor::~Editor() {
+    if (m_ExportThread.joinable()) {
+        m_ExportThread.join();
+    }
+    if (!m_ImGuiReady) {
+        return;
+    }
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplGlfw_Shutdown();
+    ImGui::DestroyContext();
+    m_ImGuiReady = false;
+}
+
+void Editor::InitImGui() {
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_ViewportsEnable;
+    io.ConfigDpiScaleFonts = true;
+    io.ConfigDpiScaleViewports = true;
+    // Dragging a panel only starts from its tab or title bar, so a slider drag
+    // or an empty area in the inspector does not undock the window.
+    io.ConfigWindowsMoveFromTitleBarOnly = true;
+    io.ConfigDockingTransparentPayload = true;
+    io.IniFilename = "imgui.ini";
+
+    ImGui::StyleColorsDark();
+    ImGuiStyle& style = ImGui::GetStyle();
+
+    float scale = 1.0f;
+    if (GLFWmonitor* monitor = glfwGetPrimaryMonitor()) {
+        scale = ImGui_ImplGlfw_GetContentScaleForMonitor(monitor);
+    }
+    if (scale <= 0.0f) {
+        scale = 1.0f;
+    }
+    style.ScaleAllSizes(scale);
+    style.FontScaleDpi = scale;
+    // Platform windows show the desktop through rounded corners.
+    style.WindowRounding = 0.0f;
+    style.Colors[ImGuiCol_WindowBg].w = 1.0f;
+
+    ImGui_ImplGlfw_InitForOpenGL(m_Window.NativeHandle(), true);
+    ImGui_ImplOpenGL3_Init("#version 330 core");
+#if defined(_WIN32)
+    hyko::SetNativeDialogOwner(glfwGetWin32Window(m_Window.NativeHandle()));
+#endif
+    m_ImGuiReady = true;
+}
+
+void Editor::Run() {
+    using Clock = std::chrono::steady_clock;
+    const auto elapsedMs = [](Clock::time_point start, Clock::time_point end) -> float {
+        return std::chrono::duration<float, std::milli>(end - start).count();
+    };
+    int frames = 0;
+    while (true) {
+        FrameProfileSample profile{};
+        const auto tInputStart = Clock::now();
+        m_Window.PollEvents();
+        // WantTextInput and the viewport rect still describe the previous frame.
+        // NewFrame clears the text flag before this frame's widgets run.
+        hyko::InputGate gate;
+        if (!m_Playing) {
+            gate.keyboard = false;
+            gate.mouseButtons = false;
+            gate.gamepad = false;
+        } else {
+            gate.keyboard = !ImGui::GetIO().WantTextInput;
+            gate.mouseButtons = MouseInViewport();
+            gate.gamepad = true;
+        }
+        hyko::PumpInput(m_Window.GetInput(), m_Actions, m_Events, gate);
+        profile.inputMs = elapsedMs(tInputStart, Clock::now());
+        if (m_Window.ShouldClose()) {
+            if (m_Smoke || m_CloseConfirmed || (!m_History.Dirty() && !m_SpriteEditor.HasUnsavedChanges())) {
+                break;
+            }
+            m_Window.CancelClose();
+            if (m_Playing) {
+                StopPlay();
+            }
+            m_SpriteEditor.ConfirmClose([this] {
+                if (m_History.Dirty()) {
+                    m_Pending = PendingAction::Exit;
+                    m_OpenUnsaved = true;
+                } else {
+                    m_CloseConfirmed = true;
+                    m_Window.RequestClose();
+                }
+            });
+        }
+
+        const int windowWidth = m_Window.FramebufferWidth();
+        const int windowHeight = m_Window.FramebufferHeight();
+        if (windowWidth == 0 || windowHeight == 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
+
+        const double now = hyko::Window::GetTime();
+        float dt = 0.0f;
+        if (m_HasLastTime) {
+            dt = static_cast<float>(now - m_LastTime);
+        }
+        m_LastTime = now;
+        m_HasLastTime = true;
+        const float rawDt = dt;
+        if (dt > 0.25f) {
+            dt = 0.25f;
+        }
+        m_FrameSeconds = dt;
+        profile.frameMs = rawDt * 1000.0f;
+        profile.fps = rawDt > 0.0f ? 1.0f / rawDt : 0.0f;
+
+        m_SpriteEditor.ServiceDialogs();
+        ServiceFileDialog();
+        ServicePrefabDialog();
+        ServiceFolderPicker();
+        PollScriptBuild();
+        if (!m_Smoke) {
+            m_ScriptPoll += dt;
+            if (m_ScriptPoll >= 0.5f) {
+                m_ScriptPoll = 0.0f;
+                CompileScriptsIfNeeded();
+            }
+        }
+
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplGlfw_NewFrame();
+        ImGui::NewFrame();
+
+        UpdateTitle();
+        UpdateEditorCamera();
+        UpdateGizmos();
+        PaintTilemap();
+        if (m_Playing) {
+            const hyko::ViewportPointer pointer = PlayPointer();
+            int width = m_ViewportWidth;
+            int height = m_ViewportHeight;
+            if (width <= 0 || height <= 0) {
+                width = m_Framebuffer.Width();
+                height = m_Framebuffer.Height();
+            }
+            const hyko::OrthographicCamera gameView = GameCamera(width, height);
+            const auto tScriptsStart = Clock::now();
+            m_Scripts.Tick(dt);
+            if (m_Scripts.IsPlaying()) {
+                glm::vec4 clearColor = ClearColorVec();
+                if (m_Scripts.ApplySceneSwitches(4, clearColor) > 0) {
+                    ApplyClearColor(clearColor);
+                }
+            }
+            profile.scriptsMs = elapsedMs(tScriptsStart, Clock::now());
+            if (m_Physics) {
+                const auto tPhysStart = Clock::now();
+                m_Physics->Step(m_Scene, dt, &m_Events);
+                m_Scripts.DispatchPhysics();
+                profile.physicsMs = elapsedMs(tPhysStart, Clock::now());
+            }
+            const auto tSceneStart = Clock::now();
+            m_Scene.Update(dt, m_Resources, pointer, &m_Actions, &gameView, &m_Events);
+            profile.sceneUpdateMs = elapsedMs(tSceneStart, Clock::now());
+        }
+        if (!m_Playing) {
+            const auto tSceneStart = Clock::now();
+            m_Scene.SimulateParticles(dt);
+            profile.sceneUpdateMs = elapsedMs(tSceneStart, Clock::now());
+        }
+        const hyko::SpriteHandle skip =
+            m_SpriteEditor.HasUnsavedChanges() ? m_SpriteEditor.Current() : hyko::SpriteHandle{};
+        for (const hyko::SpriteHandle handle : m_Resources.ReloadChanged(skip)) {
+            m_SpriteEditor.NoteReloaded(handle);
+        }
+        const auto tRenderStart = Clock::now();
+        RenderScene();
+        profile.renderMs = elapsedMs(tRenderStart, Clock::now());
+
+        const auto tUiStart = Clock::now();
+        RenderUi();
+        profile.uiMs = elapsedMs(tUiStart, Clock::now());
+
+        const auto tSwapStart = Clock::now();
+        m_Window.SwapBuffers();
+        profile.swapMs = elapsedMs(tSwapStart, Clock::now());
+
+        const hyko::Renderer2D::Statistics renderStats = m_Renderer.Stats();
+        profile.drawCalls = renderStats.drawCalls;
+        profile.quads = renderStats.quadCount;
+        m_Performance.Record(profile);
+
+        if (m_Smoke && ++frames >= 3) {
+            m_Window.RequestClose();
+        }
+    }
+}
+
+void Editor::RenderScene() {
+    if (m_ViewportWidth > 0 && m_ViewportHeight > 0 &&
+        (m_ViewportWidth != m_Framebuffer.Width() || m_ViewportHeight != m_Framebuffer.Height())) {
+        m_Framebuffer.Resize(m_ViewportWidth, m_ViewportHeight);
+    }
+
+    const int width = m_Framebuffer.Width();
+    const int height = m_Framebuffer.Height();
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+
+    hyko::OrthographicCamera view = m_Camera;
+    if (m_Playing) {
+        view = GameCamera(width, height);
+        if (m_Scene.PrimaryCamera() == nullptr && !m_WarnedMissingCamera) {
+            hyko::Warn("No primary camera. Using a camera at the origin.");
+            m_WarnedMissingCamera = true;
+        }
+    } else {
+        m_Camera.SetViewport(width, height);
+        view = m_Camera;
+    }
+
+    m_Framebuffer.Bind();
+    glClearColor(m_ClearColor[0], m_ClearColor[1], m_ClearColor[2], m_ClearColor[3]);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    if (m_Wireframe) {
+        glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+    }
+
+    m_Renderer.Begin(view);
+    if (!m_Playing) {
+        DrawGrid();
+    }
+    m_Scene.Render(m_Renderer, m_Resources, m_HiddenLayers);
+    if (m_Playing && m_Font) {
+        m_Scene.RenderUi(m_Renderer, *m_Font, view, &m_Resources);
+    }
+    DrawColliderOverlay(view);
+    DrawAnimatorLabels(view);
+    m_Renderer.End();
+
+    if (!m_Playing && m_ShowUiInViewport && m_Font) {
+        const hyko::OrthographicCamera gameView = GameCamera(width, height);
+        m_Renderer.Begin(gameView, false);
+        m_Scene.RenderUi(m_Renderer, *m_Font, gameView, &m_Resources);
+        m_Renderer.End();
+    }
+
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    m_Framebuffer.Unbind();
+}
+
+void Editor::RenderUi() {
+    DrawDockspace();
+    DrawViewport();
+    DrawHierarchy();
+    DrawProperties();
+    DrawLayers();
+    DrawViewportSettings();
+    m_SpriteEditor.Draw();
+    m_SpritePicker.Draw();
+    {
+        const int fbW = m_Framebuffer.Width() > 0 ? m_Framebuffer.Width() : 1280;
+        const int fbH = m_Framebuffer.Height() > 0 ? m_Framebuffer.Height() : 720;
+        UiEditor::Context uiCtx{
+            m_Scene,
+            m_Resources,
+            m_Renderer,
+            m_Font.get(),
+            m_Selected,
+            GameCamera(fbW, fbH),
+            m_HiddenLayers,
+            ClearColorVec(),
+            m_Playing,
+            [this](hyko::EntityId id) { OpenSpritePickerForUi(id); },
+            m_FontPath.filename().string(),
+            [this]() { BrowseUiFont(); },
+        };
+        m_UiEditor.Draw(uiCtx);
+    }
+    m_InputEditor.Draw();
+    m_Performance.Draw(m_Scene, m_Resources);
+    DrawContentBrowser();
+    DrawConsole();
+    DrawDocumentPopups();
+    DrawProjectUi();
+    RecordHistory();
+
+    ImGui::Render();
+
+    const int width = m_Window.FramebufferWidth();
+    const int height = m_Window.FramebufferHeight();
+    glViewport(0, 0, width, height);
+    glClearColor(0.10f, 0.10f, 0.10f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+    if ((ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable) != 0) {
+        GLFWwindow* backup = glfwGetCurrentContext();
+        ImGui::UpdatePlatformWindows();
+        ImGui::RenderPlatformWindowsDefault();
+        glfwMakeContextCurrent(backup);
+    }
+}
+
+void Editor::DrawDockspace() {
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->WorkPos);
+    ImGui::SetNextWindowSize(viewport->WorkSize);
+    ImGui::SetNextWindowViewport(viewport->ID);
+
+    ImGuiWindowFlags windowFlags = ImGuiWindowFlags_MenuBar | ImGuiWindowFlags_NoDocking;
+    windowFlags |= ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse;
+    windowFlags |= ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove;
+    windowFlags |= ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::Begin("Dockspace", nullptr, windowFlags);
+    ImGui::PopStyleVar(3);
+
+    if (ImGui::BeginMenuBar()) {
+        HandleShortcuts();
+        if (ImGui::BeginMenu("File")) {
+            if (ImGui::MenuItem("New Project...")) {
+                Request(PendingAction::NewProject);
+            }
+            if (ImGui::MenuItem("Open Project...")) {
+                Request(PendingAction::OpenProject);
+            }
+            ImGui::Separator();
+            const bool hasProject = m_Project.has_value();
+            if (ImGui::MenuItem("New Scene", "Ctrl+N", false, hasProject)) {
+                Request(PendingAction::NewScene);
+            }
+            if (ImGui::MenuItem("Open Scene...", "Ctrl+O", false, hasProject)) {
+                Request(PendingAction::Open);
+            }
+            if (ImGui::BeginMenu("Open Recent", hasProject && !m_Recent.empty())) {
+                bool any = false;
+                for (const std::filesystem::path& path : m_Recent) {
+                    std::error_code error;
+                    if (!std::filesystem::exists(path, error) || error) {
+                        continue;
+                    }
+                    any = true;
+                    if (ImGui::MenuItem(DisplayPath(path).c_str())) {
+                        m_RecentTarget = path;
+                        Request(PendingAction::OpenRecent);
+                    }
+                }
+                if (!any) {
+                    ImGui::TextDisabled("No recent scenes");
+                }
+                ImGui::EndMenu();
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Save", "Ctrl+S", false, hasProject)) {
+                Save();
+            }
+            if (ImGui::MenuItem("Save As...", nullptr, false, hasProject)) {
+                BeginFileDialog(FileDialog::Save);
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Export Game...", nullptr, false, hasProject && !m_Playing)) {
+                OpenExportDialog();
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Exit")) {
+                Request(PendingAction::Exit);
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Edit")) {
+            if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !m_Playing && m_History.CanUndo())) {
+                Undo();
+            }
+            if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !m_Playing && m_History.CanRedo())) {
+                Redo();
+            }
+            ImGui::Separator();
+            const bool hasSelection = !m_Playing && m_Selected != hyko::kNullEntity && m_Scene.Find(m_Selected) != nullptr;
+            if (ImGui::MenuItem("Copy", "Ctrl+C", false, hasSelection)) {
+                CopyEntity(m_Selected);
+            }
+            if (ImGui::MenuItem("Paste", "Ctrl+V", false, !m_Playing && HasEntityClipboard())) {
+                PasteEntity();
+            }
+            if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, hasSelection)) {
+                DuplicateEntity(m_Selected);
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Window")) {
+            bool spriteEditor = m_SpriteEditor.IsOpen();
+            if (ImGui::MenuItem("Sprite Editor", nullptr, &spriteEditor)) {
+                m_SpriteEditor.SetOpen(spriteEditor);
+            }
+            bool uiEditor = m_UiEditor.IsOpen();
+            if (ImGui::MenuItem("UI Editor", nullptr, &uiEditor)) {
+                m_UiEditor.SetOpen(uiEditor);
+            }
+            bool inputEditor = m_InputEditor.IsOpen();
+            if (ImGui::MenuItem("Input Map", nullptr, &inputEditor)) {
+                m_InputEditor.SetOpen(inputEditor);
+            }
+            ImGui::MenuItem("Layers", nullptr, &m_ShowLayers);
+            ImGui::MenuItem("Viewport & Debug", nullptr, &m_ShowViewportSettings);
+            ImGui::Separator();
+            if (ImGui::BeginMenu("Performance")) {
+                bool timing = m_Performance.IsTimingOpen();
+                if (ImGui::MenuItem("Frame & Timing Monitor", nullptr, &timing)) {
+                    m_Performance.SetTimingOpen(timing);
+                }
+                bool renderer = m_Performance.IsRendererOpen();
+                if (ImGui::MenuItem("Renderer & Scene Monitor", nullptr, &renderer)) {
+                    m_Performance.SetRendererOpen(renderer);
+                }
+                ImGui::EndMenu();
+            }
+            ImGui::EndMenu();
+        }
+        const std::string documentLabel = DocumentLabel();
+        const float labelWidth = ImGui::CalcTextSize(documentLabel.c_str()).x;
+        const float right = ImGui::GetWindowWidth() - labelWidth - ImGui::GetStyle().FramePadding.x * 2.0f;
+        if (right > ImGui::GetCursorPosX()) {
+            ImGui::SameLine(right);
+        }
+        ImGui::TextUnformatted(documentLabel.c_str());
+        ImGui::EndMenuBar();
+    }
+
+    const ImGuiID dockspaceId = ImGui::GetID("HykoDockspaceV4");
+    if (ImGui::DockBuilderGetNode(dockspaceId) == nullptr) {
+        ImGui::DockBuilderRemoveNode(dockspaceId);
+        ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
+        ImGui::DockBuilderSetNodeSize(dockspaceId, ImGui::GetContentRegionAvail());
+
+        ImGuiID center = dockspaceId;
+        ImGuiID bottom = 0;
+        ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Down, 0.25f, &bottom, &center);
+        ImGuiID right = 0;
+        ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.22f, &right, &center);
+        ImGuiID left = 0;
+        ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.22f, &left, &center);
+        ImGui::DockBuilderDockWindow("Viewport", center);
+        ImGui::DockBuilderDockWindow("Hierarchy", left);
+        ImGui::DockBuilderDockWindow("Console", bottom);
+        ImGui::DockBuilderDockWindow("Content Browser", bottom);
+        ImGui::DockBuilderDockWindow("Properties", right);
+        ImGui::DockBuilderFinish(dockspaceId);
+    }
+
+    ImGui::DockSpace(dockspaceId, ImVec2(0.0f, 0.0f));
+    ImGui::End();
+}
+
+void Editor::DrawConsole() {
+    ImGui::Begin("Console");
+    if (ImGui::Button("Clear")) {
+        m_Lines->clear();
+    }
+    ImGui::Separator();
+
+    ImGui::BeginChild(
+        "ConsoleScroll",
+        ImVec2(0.0f, 0.0f),
+        ImGuiChildFlags_None,
+        ImGuiWindowFlags_HorizontalScrollbar);
+
+    const bool atBottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY();
+    const std::vector<hyko::LogMessage> lines = *m_Lines;
+    for (const hyko::LogMessage& line : lines) {
+        ImGui::TextColored(LevelColor(line.level), "[%s] %s", LevelLabel(line.level), line.text.c_str());
+    }
+    if (atBottom) {
+        ImGui::SetScrollHereY(1.0f);
+    }
+
+    ImGui::EndChild();
+    ImGui::End();
+}
+
+void Editor::UpdateTitle() {
+    std::string title = "Hyko Editor";
+    if (m_Project) {
+        title += " - ";
+        title += m_Project->Name();
+    }
+    title += " - ";
+    title += DocumentLabel();
+    m_Window.SetTitle(title);
+}
+
+std::string Editor::DocumentLabel() const {
+    std::string label = m_ScenePath.empty() ? std::string("untitled") : m_ScenePath.filename().string();
+    if (m_History.Dirty()) {
+        label.push_back('*');
+    }
+    return label;
+}
+
+glm::vec4 Editor::ClearColorVec() const {
+    return glm::vec4(m_ClearColor[0], m_ClearColor[1], m_ClearColor[2], m_ClearColor[3]);
+}
+
+void Editor::ApplyClearColor(const glm::vec4& color) {
+    m_ClearColor[0] = color.x;
+    m_ClearColor[1] = color.y;
+    m_ClearColor[2] = color.z;
+    m_ClearColor[3] = color.w;
+}
+
+DocumentPointers Editor::DocumentBinding() {
+    DocumentPointers pointers;
+    pointers.scene = &m_Scene;
+    pointers.clearColor = m_ClearColor;
+    pointers.selected = &m_Selected;
+    return pointers;
+}
+
+void Editor::StoreCheckpoint() {
+    m_Checkpoint.scene = m_Scene;
+    m_Checkpoint.clearColor = ClearColorVec();
+    m_Checkpoint.selected = m_Selected;
+}
+
+void Editor::CommitIfChanged(const Checkpoint& before) {
+    const glm::vec4 color = ClearColorVec();
+    if (before.scene == m_Scene && before.clearColor == color) {
+        return;
+    }
+    m_History.Push(std::make_unique<SnapshotCommand>(
+        DocumentBinding(),
+        before.scene,
+        before.clearColor,
+        before.selected,
+        m_Scene,
+        color,
+        m_Selected));
+}
+
+void Editor::RecordHistory() {
+    if (m_Playing) {
+        return;
+    }
+    const bool gesture =
+        ImGui::IsAnyItemActive() || m_ActiveHandle != GizmoHandle::None || m_PaintButton >= 0 || m_UiEditor.IsDragging();
+    if (gesture) {
+        if (!m_Capturing) {
+            m_Capture = m_Checkpoint;
+            m_Capturing = true;
+        }
+        return;
+    }
+    if (m_Capturing) {
+        CommitIfChanged(m_Capture);
+        m_Capturing = false;
+    } else {
+        CommitIfChanged(m_Checkpoint);
+    }
+    StoreCheckpoint();
+}
+
+void Editor::CloseGesture() {
+    if (m_Playing) {
+        return;
+    }
+    if (m_Capturing) {
+        CommitIfChanged(m_Capture);
+        m_Capturing = false;
+    } else {
+        CommitIfChanged(m_Checkpoint);
+    }
+    StoreCheckpoint();
+}
+
+void Editor::AfterHistory() {
+    if (m_Scene.Find(m_Selected) == nullptr) {
+        m_Selected = hyko::kNullEntity;
+    }
+    m_Renaming = hyko::kNullEntity;
+    m_NameEditId = hyko::kNullEntity;
+    m_ActiveHandle = GizmoHandle::None;
+    m_PaintButton = -1;
+    m_Capturing = false;
+    StoreCheckpoint();
+}
+
+void Editor::Undo() {
+    if (m_Playing || !m_History.CanUndo()) {
+        return;
+    }
+    m_History.Undo();
+    AfterHistory();
+}
+
+void Editor::Redo() {
+    if (m_Playing || !m_History.CanRedo()) {
+        return;
+    }
+    m_History.Redo();
+    AfterHistory();
+}
+
+void Editor::HandleShortcuts() {
+    if (m_FileDialog != FileDialog::None || m_Pending != PendingAction::None || m_SpriteEditor.BlocksShortcuts() ||
+        m_ProjectPrompt != ProjectPrompt::None || m_FolderRequest != FolderRequest::None ||
+        ImGui::IsPopupOpen("Create Project", ImGuiPopupFlags_AnyPopupId) ||
+        ImGui::IsPopupOpen("Export Game", ImGuiPopupFlags_AnyPopupId)) {
+        return;
+    }
+    const ImGuiInputFlags flags = ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_RouteOverFocused;
+    const bool typing = ImGui::GetIO().WantTextInput;
+    const bool sprite = m_SpriteEditor.IsFocused();
+    if (m_Project && !sprite && !typing && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_N, flags)) {
+        Request(PendingAction::NewScene);
+    }
+    if (m_Project && !sprite && !typing && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, flags)) {
+        Request(PendingAction::Open);
+    }
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, flags)) {
+        if (sprite) {
+            m_SpriteEditor.Save();
+        } else if (m_InputEditor.IsFocused()) {
+            m_InputEditor.Save();
+        } else {
+            Save();
+        }
+    }
+    if (!typing && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, flags)) {
+        if (sprite) {
+            m_SpriteEditor.Undo();
+        } else if (!m_Playing) {
+            Undo();
+        }
+    }
+    if (!typing && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, flags)) {
+        if (sprite) {
+            m_SpriteEditor.Redo();
+        } else if (!m_Playing) {
+            Redo();
+        }
+    }
+    if (!typing && !sprite && !m_InputEditor.IsFocused() && !m_Playing) {
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_C, flags)) {
+            if (m_Selected != hyko::kNullEntity) {
+                CopyEntity(m_Selected);
+            }
+        }
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_V, flags)) {
+            if (HasEntityClipboard()) {
+                PasteEntity();
+            }
+        }
+        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, flags)) {
+            if (m_Selected != hyko::kNullEntity) {
+                DuplicateEntity(m_Selected);
+            }
+        }
+    }
+}
+
+bool Editor::LoadUiFont(const std::filesystem::path& path) {
+    std::unique_ptr<hyko::Font> loaded = hyko::Font::TryLoad(path);
+    if (!loaded) {
+        hyko::Error("Could not load font '{}'", path.generic_string());
+        return false;
+    }
+    m_Font = std::move(loaded);
+    m_FontPath = path;
+    hyko::Info("Loaded UI font '{}'", path.filename().string());
+    return true;
+}
+
+void Editor::BrowseUiFont() {
+    std::filesystem::path startDir = m_FontPath.parent_path();
+    std::error_code error;
+    if (startDir.empty() || !std::filesystem::exists(startDir, error)) {
+        startDir = ProjectAssets();
+    }
+    const std::optional<std::filesystem::path> picked = hyko::OpenNativeFile(
+        {{"Font files (*.ttf;*.otf)", "*.ttf;*.otf"}},
+        startDir);
+    if (picked) {
+        LoadUiFont(*picked);
+    }
+}
+
+hyko::OrthographicCamera Editor::GameCamera(int width, int height) const {
+    hyko::OrthographicCamera camera;
+    camera.SetViewport(width, height);
+    camera.SetPosition(glm::vec2(0.0f));
+    camera.SetOrthographicSize(hyko::CameraComponent::kDefaultOrthographicSize);
+    const hyko::Entity* entity = m_Scene.PrimaryCamera();
+    if (entity == nullptr || !entity->camera) {
+        return camera;
+    }
+    camera.SetPosition(m_Scene.GetWorldTransform(entity->id).position);
+    const float size = entity->camera->orthographicSize;
+    if (size > 0.0f) {
+        camera.SetOrthographicSize(size);
+    }
+    return camera;
+}
+
+hyko::ViewportPointer Editor::PlayPointer() const {
+    hyko::ViewportPointer pointer;
+    const float viewW = m_ViewportMax.x - m_ViewportMin.x;
+    const float viewH = m_ViewportMax.y - m_ViewportMin.y;
+    if (!MouseInViewport() || viewW <= 0.0f || viewH <= 0.0f) {
+        return pointer;
+    }
+
+    int width = m_ViewportWidth;
+    int height = m_ViewportHeight;
+    if (width <= 0 || height <= 0) {
+        width = m_Framebuffer.Width();
+        height = m_Framebuffer.Height();
+    }
+    const hyko::OrthographicCamera camera = GameCamera(width, height);
+    const ImVec2 mouse = ImGui::GetMousePos();
+    const glm::vec2 local(mouse.x - m_ViewportMin.x, mouse.y - m_ViewportMin.y);
+    pointer.over = true;
+    pointer.world = camera.ScreenToWorld(local, glm::vec2(viewW, viewH));
+    const hyko::Input& input = m_Window.GetInput();
+    pointer.left = input.IsMouseButtonPressed(hyko::MouseButton::Left);
+    pointer.right = input.IsMouseButtonPressed(hyko::MouseButton::Right);
+    pointer.middle = input.IsMouseButtonPressed(hyko::MouseButton::Middle);
+    pointer.scrollY = m_PlayScrollY;
+    return pointer;
+}
+
+void Editor::BeginPlay() {
+    if (m_Playing) {
+        return;
+    }
+    if (!m_Smoke && m_Project) {
+        const std::filesystem::path scripts = m_Project->Root() / "scripts";
+        const ScriptBuild::SourceSnapshot snapshot = ScriptBuild::SnapshotSources(scripts);
+        const std::filesystem::path library = ScriptBuild::FindLibrary(scripts);
+        bool stale = false;
+        bool forceConfigure = false;
+        if (!snapshot.Empty()) {
+            if (library.empty()) {
+                stale = true;
+                forceConfigure = true;
+            } else if (m_ScriptSnapshotValid && snapshot != m_ScriptSnapshot) {
+                stale = true;
+                forceConfigure = !snapshot.SameFileList(m_ScriptSnapshot) || snapshot.CMakeListsChanged(m_ScriptSnapshot);
+            } else if (snapshot.newest) {
+                std::error_code error;
+                const auto built = std::filesystem::last_write_time(library, error);
+                stale = error || *snapshot.newest > built;
+            }
+        }
+        if (stale || m_ScriptBuild.Running()) {
+            m_PlayAfterScripts = true;
+            if (!m_ScriptBuild.Running()) {
+                if (!snapshot.Empty()) {
+                    m_ScriptSnapshot = snapshot;
+                    m_ScriptSnapshotValid = true;
+                }
+                hyko::Info("Compiling scripts");
+                BuildScripts(forceConfigure);
+            } else if (stale) {
+                m_ScriptRebuildQueued = true;
+            }
+            return;
+        }
+    }
+    StartPlay();
+}
+
+void Editor::StartPlay() {
+    if (m_Playing) {
+        return;
+    }
+    CloseGesture();
+    EnsurePrimaryCamera();
+    m_SavedClearColor = ClearColorVec();
+    m_SavedCameraPosition = m_Camera.Position();
+    m_SavedCameraSize = m_Camera.OrthographicSize();
+    m_WarnedMissingCamera = false;
+    m_PlayScrollY = 0.0f;
+    m_Panning = false;
+    m_PlaySnapshot = m_Scene;
+    m_PlaySelected = m_Selected;
+    m_Selected = hyko::kNullEntity;
+    m_Playing = true;
+    m_Scene.BeginPlay();
+    m_Physics = std::make_unique<hyko::PhysicsWorld>();
+    BindScriptHost();
+    m_Scripts.Start();
+    m_ActiveHandle = GizmoHandle::None;
+    m_PaintButton = -1;
+    m_Renaming = hyko::kNullEntity;
+}
+
+void Editor::StopPlay() {
+    if (!m_Playing) {
+        return;
+    }
+    m_Scripts.Stop();
+    m_Physics.reset();
+    BindScriptHost();
+    m_Scene = m_PlaySnapshot;
+    ApplyClearColor(m_SavedClearColor);
+    m_Camera.SetPosition(m_SavedCameraPosition);
+    m_Camera.SetOrthographicSize(m_SavedCameraSize);
+    m_WarnedMissingCamera = false;
+    m_PlayScrollY = 0.0f;
+    m_Panning = false;
+    m_Selected = m_PlaySelected;
+    if (m_Scene.Find(m_Selected) == nullptr) {
+        m_Selected = hyko::kNullEntity;
+    }
+    m_Renaming = hyko::kNullEntity;
+    m_NameEditId = hyko::kNullEntity;
+    m_Playing = false;
+    m_Capturing = false;
+    m_ActiveHandle = GizmoHandle::None;
+    m_PaintButton = -1;
+    StoreCheckpoint();
+}

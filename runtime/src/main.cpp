@@ -1,0 +1,395 @@
+#include "hyko/Application.h"
+#include "hyko/AssetPath.h"
+#include "hyko/AudioEngine.h"
+#include "hyko/Font.h"
+#include "hyko/Log.h"
+#include "hyko/OrthographicCamera.h"
+#include "hyko/PhysicsWorld.h"
+#include "hyko/Prefab.h"
+#include "hyko/Renderer2D.h"
+#include "hyko/ResourceManager.h"
+#include "hyko/Scene.h"
+#include "hyko/SceneSerializer.h"
+#include "hyko/ScriptRuntime.h"
+
+#include <glm/vec2.hpp>
+#include <glm/vec4.hpp>
+
+#include <nlohmann/json.hpp>
+
+#include <cstdlib>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace {
+
+using json = nlohmann::json;
+
+struct RuntimeConfig {
+    std::filesystem::path projectRoot;
+    std::string name = "Hyko Game";
+    std::string windowTitle;
+    std::filesystem::path startScene;
+    int width = 1280;
+    int height = 720;
+    bool smoke = false;
+};
+
+std::filesystem::path ResolveRelative(const std::filesystem::path& root, const std::string& stored) {
+    if (stored.empty()) {
+        return {};
+    }
+    const std::filesystem::path p(stored);
+    if (p.is_absolute()) {
+        return p;
+    }
+    return root / p;
+}
+
+bool LoadManifest(const std::filesystem::path& root, RuntimeConfig& config) {
+    const std::filesystem::path candidates[] = {
+        root / "game.json",
+        root / "hyko.project",
+    };
+    for (const std::filesystem::path& manifest : candidates) {
+        std::error_code error;
+        if (!std::filesystem::is_regular_file(manifest, error) || error) {
+            continue;
+        }
+        std::ifstream in(manifest);
+        if (!in) {
+            continue;
+        }
+        json doc;
+        try {
+            doc = json::parse(in);
+        } catch (const json::exception& ex) {
+            hyko::Error("Could not parse {}: {}", manifest.generic_string(), ex.what());
+            return false;
+        }
+        if (!doc.is_object()) {
+            continue;
+        }
+        if (doc.contains("name") && doc["name"].is_string()) {
+            const std::string name = doc["name"].get<std::string>();
+            if (!name.empty()) {
+                config.name = name;
+            }
+        }
+        if (doc.contains("startScene") && doc["startScene"].is_string()) {
+            config.startScene = ResolveRelative(root, doc["startScene"].get<std::string>());
+        } else if (doc.contains("lastScene") && doc["lastScene"].is_string()) {
+            config.startScene = ResolveRelative(root, doc["lastScene"].get<std::string>());
+        }
+        if (doc.contains("window") && doc["window"].is_object()) {
+            const json& win = doc["window"];
+            if (win.contains("title") && win["title"].is_string()) {
+                const std::string title = win["title"].get<std::string>();
+                if (!title.empty()) {
+                    config.windowTitle = title;
+                }
+            }
+            if (win.contains("width") && win["width"].is_number_integer()) {
+                const int w = win["width"].get<int>();
+                if (w > 0) {
+                    config.width = w;
+                }
+            }
+            if (win.contains("height") && win["height"].is_number_integer()) {
+                const int h = win["height"].get<int>();
+                if (h > 0) {
+                    config.height = h;
+                }
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+std::filesystem::path FindGameLibrary(const std::filesystem::path& root) {
+    const char* names[] = {"game.dll", "libgame.dll", "game.so", "libgame.so", "game.dylib", "libgame.dylib"};
+    std::error_code error;
+    for (const char* name : names) {
+        const std::filesystem::path direct = root / name;
+        if (std::filesystem::is_regular_file(direct, error) && !error) {
+            return direct;
+        }
+        error.clear();
+    }
+    return {};
+}
+
+class RuntimeApp : public hyko::Application {
+public:
+    explicit RuntimeApp(RuntimeConfig config)
+        : hyko::Application(hyko::WindowProps{
+              config.width,
+              config.height,
+              config.windowTitle.empty() ? config.name : config.windowTitle})
+        , m_Config(std::move(config))
+        , m_Shader(m_Resources.LoadShader(
+              hyko::AssetPath("shaders/quad.vert"),
+              hyko::AssetPath("shaders/quad.frag")))
+        , m_Renderer(m_Resources, m_Shader) {
+        std::error_code error;
+        const std::filesystem::path inputFile = m_Config.projectRoot / "input.json";
+        if (std::filesystem::is_regular_file(inputFile, error) && !error) {
+            Actions().Load(inputFile);
+        }
+
+        const std::filesystem::path fontPath = hyko::AssetPath("fonts/Roboto-Regular.ttf");
+        if (std::filesystem::is_regular_file(fontPath, error) && !error) {
+            m_Font = hyko::Font::TryLoad(fontPath, 48.0f);
+        }
+
+        m_Physics = std::make_unique<hyko::PhysicsWorld>();
+        BindScriptHost();
+
+        const std::filesystem::path library = FindGameLibrary(m_Config.projectRoot);
+        if (!library.empty()) {
+            if (!m_Scripts.Load(library)) {
+                hyko::Warn("Failed to load game library {}", library.generic_string());
+            }
+        }
+
+        glm::vec4 clearColor{41.0f / 255.0f, 41.0f / 255.0f, 41.0f / 255.0f, 1.0f};
+        if (!m_Config.startScene.empty() && std::filesystem::is_regular_file(m_Config.startScene, error) && !error) {
+            if (!hyko::LoadScene(m_Scene, m_Config.startScene, AssetLookup(), clearColor)) {
+                hyko::Error("Failed to load start scene {}", m_Config.startScene.generic_string());
+                m_Scene.Reset({}, 1);
+            }
+        } else {
+            hyko::Warn("No start scene found in {}", m_Config.projectRoot.generic_string());
+            m_Scene.Reset({}, 1);
+        }
+        SetClearColor(clearColor.r, clearColor.g, clearColor.b, clearColor.a);
+        m_ClearColor = clearColor;
+
+        if (m_Scene.PrimaryCamera() == nullptr) {
+            hyko::Warn("Scene has no primary camera; falling back to default camera at origin");
+        }
+
+        m_Scripts.Start();
+    }
+
+    ~RuntimeApp() override {
+        m_Scripts.Stop();
+        m_Scripts.Unload();
+    }
+
+protected:
+    void OnUpdate(float dt) override {
+        const int fbW = GetWindow().FramebufferWidth();
+        const int fbH = GetWindow().FramebufferHeight();
+        const hyko::OrthographicCamera gameView = GameCamera(fbW, fbH);
+        const hyko::ViewportPointer pointer = CurrentPointer(gameView);
+
+        m_Scripts.Tick(dt);
+        if (m_Scripts.IsPlaying()) {
+            glm::vec4 clearColor = m_ClearColor;
+            if (m_Scripts.ApplySceneSwitches(4, clearColor) > 0) {
+                m_ClearColor = clearColor;
+                SetClearColor(clearColor.r, clearColor.g, clearColor.b, clearColor.a);
+            }
+        }
+        if (m_Physics) {
+            m_Physics->Step(m_Scene, dt, &Events());
+            m_Scripts.DispatchPhysics();
+        }
+        m_Scene.Update(dt, m_Resources, pointer, &Actions(), &gameView, &Events());
+    }
+
+    void OnRender(float) override {
+        const int fbW = GetWindow().FramebufferWidth();
+        const int fbH = GetWindow().FramebufferHeight();
+        if (fbW <= 0 || fbH <= 0) {
+            return;
+        }
+        const hyko::OrthographicCamera gameView = GameCamera(fbW, fbH);
+        m_Renderer.Begin(gameView);
+        m_Scene.Render(m_Renderer, m_Resources);
+        if (m_Font) {
+            m_Scene.RenderUi(m_Renderer, *m_Font, gameView, &m_Resources);
+        }
+        m_Renderer.End();
+
+        if (m_Config.smoke) {
+            ++m_Frames;
+            if (m_Frames >= 3) {
+                Close();
+            }
+        }
+    }
+
+private:
+    std::filesystem::path ResolveAsset(std::string_view id) const {
+        if (id.empty()) {
+            return {};
+        }
+        const std::filesystem::path p(id);
+        if (p.is_absolute()) {
+            return p;
+        }
+        std::error_code error;
+        const std::filesystem::path inAssets = m_Config.projectRoot / "assets" / p;
+        if (std::filesystem::exists(inAssets, error) && !error) {
+            return inAssets;
+        }
+        error.clear();
+        const std::filesystem::path inRoot = m_Config.projectRoot / p;
+        if (std::filesystem::exists(inRoot, error) && !error) {
+            return inRoot;
+        }
+        return inAssets;
+    }
+
+    hyko::SceneAssetLookup AssetLookup() {
+        hyko::SceneAssetLookup lookup;
+        lookup.spriteFromId = [this](std::string_view id) {
+            if (id.empty()) {
+                return hyko::SpriteHandle{};
+            }
+            return m_Resources.LoadSprite(ResolveAsset(id));
+        };
+        return lookup;
+    }
+
+    void BindScriptHost() {
+        hyko::ScriptRuntime::Services services;
+        services.scene = &m_Scene;
+        services.actions = &Actions();
+        services.physics = m_Physics.get();
+        services.resources = &m_Resources;
+        services.audio = &m_Audio;
+        services.resolve = [this](std::string_view id) { return ResolveAsset(id); };
+        services.instantiate = [this](std::string_view id, hyko::Vec2 position) {
+            return hyko::InstantiatePrefab(
+                m_Scene,
+                ResolveAsset(id),
+                AssetLookup(),
+                glm::vec2(position.x, position.y));
+        };
+        services.spriteFromId = [this](std::string_view id) {
+            if (id.empty()) {
+                return hyko::SpriteHandle{};
+            }
+            return m_Resources.LoadSprite(ResolveAsset(id));
+        };
+        services.saveSlotPath = [this](std::string_view slot) -> std::filesystem::path {
+            const std::string slotName(slot);
+#if defined(_WIN32)
+            const char* appData = std::getenv("APPDATA");
+            const std::filesystem::path base = appData != nullptr ? std::filesystem::path(appData) : std::filesystem::path();
+            if (!base.empty()) {
+                return base / "Hyko" / m_Config.name / "saves" / (slotName + ".save.json");
+            }
+#endif
+            return m_Config.projectRoot / "saves" / (slotName + ".save.json");
+        };
+        m_Scripts.Bind(std::move(services));
+    }
+
+    hyko::OrthographicCamera GameCamera(int width, int height) const {
+        hyko::OrthographicCamera camera;
+        camera.SetViewport(width, height);
+        camera.SetPosition(glm::vec2(0.0f));
+        camera.SetOrthographicSize(hyko::CameraComponent::kDefaultOrthographicSize);
+        const hyko::Entity* entity = m_Scene.PrimaryCamera();
+        if (entity == nullptr || !entity->camera) {
+            return camera;
+        }
+        camera.SetPosition(m_Scene.GetWorldTransform(entity->id).position);
+        const float size = entity->camera->orthographicSize;
+        if (size > 0.0f) {
+            camera.SetOrthographicSize(size);
+        }
+        return camera;
+    }
+
+    hyko::ViewportPointer CurrentPointer(const hyko::OrthographicCamera& camera) {
+        hyko::ViewportPointer pointer;
+        const int winW = GetWindow().FramebufferWidth();
+        const int winH = GetWindow().FramebufferHeight();
+        if (winW <= 0 || winH <= 0) {
+            return pointer;
+        }
+        hyko::Input& input = GetWindow().GetInput();
+        double mouseX = 0.0;
+        double mouseY = 0.0;
+        input.GetMousePosition(mouseX, mouseY);
+        double scrollX = 0.0;
+        double scrollY = 0.0;
+        input.ConsumeScroll(scrollX, scrollY);
+        (void)scrollX;
+
+        const bool inside = mouseX >= 0.0 && mouseY >= 0.0 &&
+            mouseX <= static_cast<double>(winW) && mouseY <= static_cast<double>(winH);
+        pointer.over = inside;
+        pointer.world = camera.ScreenToWorld(
+            glm::vec2(static_cast<float>(mouseX), static_cast<float>(mouseY)),
+            glm::vec2(static_cast<float>(winW), static_cast<float>(winH)));
+        pointer.left = input.IsMouseButtonPressed(hyko::MouseButton::Left);
+        pointer.right = input.IsMouseButtonPressed(hyko::MouseButton::Right);
+        pointer.middle = input.IsMouseButtonPressed(hyko::MouseButton::Middle);
+        pointer.scrollY = static_cast<float>(scrollY);
+        return pointer;
+    }
+
+    RuntimeConfig m_Config;
+    hyko::ResourceManager m_Resources;
+    hyko::ShaderHandle m_Shader;
+    hyko::Renderer2D m_Renderer;
+    hyko::AudioEngine m_Audio;
+    std::unique_ptr<hyko::Font> m_Font;
+    std::unique_ptr<hyko::PhysicsWorld> m_Physics;
+    hyko::Scene m_Scene;
+    hyko::ScriptRuntime m_Scripts;
+    glm::vec4 m_ClearColor{41.0f / 255.0f, 41.0f / 255.0f, 41.0f / 255.0f, 1.0f};
+    int m_Frames = 0;
+};
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    RuntimeConfig config;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        if (arg == "--smoke") {
+            config.smoke = true;
+        } else if (arg == "--project" && i + 1 < argc) {
+            config.projectRoot = std::filesystem::path(argv[++i]);
+        }
+    }
+
+    if (config.projectRoot.empty()) {
+        config.projectRoot = hyko::ExecutableDir();
+    }
+    if (config.projectRoot.empty()) {
+        config.projectRoot = std::filesystem::current_path();
+    }
+
+    std::error_code error;
+    const std::filesystem::path canonical = std::filesystem::weakly_canonical(config.projectRoot, error);
+    if (!error && !canonical.empty()) {
+        config.projectRoot = canonical;
+    }
+
+    if (!LoadManifest(config.projectRoot, config)) {
+        hyko::Warn("No game.json or hyko.project found in {}", config.projectRoot.generic_string());
+    }
+
+    try {
+        RuntimeApp app(std::move(config));
+        app.Run();
+    } catch (const std::exception& ex) {
+        hyko::Error("Fatal: {}", ex.what());
+        return 1;
+    }
+    return 0;
+}

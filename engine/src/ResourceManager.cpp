@@ -1,0 +1,435 @@
+#include "hyko/ResourceManager.h"
+
+#include "hyko/Log.h"
+#include "hyko/Shader.h"
+#include "hyko/Sound.h"
+#include "hyko/SpriteAsset.h"
+#include "hyko/Texture.h"
+
+#include <chrono>
+#include <initializer_list>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace hyko {
+namespace {
+
+template <typename Tag, typename T>
+class ResourceCache {
+public:
+    using Id = Handle<Tag>;
+
+    ResourceCache() { m_Slots.emplace_back(); }
+
+    Id Insert(std::unique_ptr<T> asset, std::string key, std::filesystem::path path) {
+        if (asset == nullptr) {
+            return {};
+        }
+
+        std::uint32_t index = 0;
+        if (!m_Free.empty()) {
+            index = m_Free.back();
+            m_Free.pop_back();
+        } else {
+            index = static_cast<std::uint32_t>(m_Slots.size());
+            m_Slots.push_back({});
+            m_Slots.back().generation = 1;
+        }
+
+        if (!key.empty()) {
+            if (const auto it = m_ByKey.find(key); it != m_ByKey.end()) {
+                Unload(it->second);
+            }
+        }
+
+        Slot& slot = m_Slots[index];
+        slot.asset = std::move(asset);
+        slot.key = key;
+        slot.path = std::move(path);
+        Id handle{index, slot.generation};
+        if (!key.empty()) {
+            m_ByKey[key] = handle;
+        }
+        return handle;
+    }
+
+    T* Get(Id handle) {
+        return const_cast<T*>(static_cast<const ResourceCache*>(this)->Get(handle));
+    }
+
+    const T* Get(Id handle) const {
+        if (handle.index == 0 || handle.index >= m_Slots.size()) {
+            return nullptr;
+        }
+        const Slot& slot = m_Slots[handle.index];
+        if (slot.generation != handle.generation) {
+            return nullptr;
+        }
+        return slot.asset.get();
+    }
+
+    void Unload(Id handle) {
+        if (handle.index == 0 || handle.index >= m_Slots.size()) {
+            return;
+        }
+        Slot& slot = m_Slots[handle.index];
+        if (slot.generation != handle.generation || slot.asset == nullptr) {
+            return;
+        }
+        if (!slot.key.empty()) {
+            m_ByKey.erase(slot.key);
+        }
+        slot.asset.reset();
+        slot.key.clear();
+        slot.path.clear();
+        slot.stamp = {};
+        slot.attempt = {};
+        slot.generation = slot.generation == 0xffffffffu ? 1u : slot.generation + 1u;
+        m_Free.push_back(handle.index);
+    }
+
+    Id Find(const std::string& key) const {
+        const auto it = m_ByKey.find(key);
+        if (it == m_ByKey.end() || Get(it->second) == nullptr) {
+            return {};
+        }
+        return it->second;
+    }
+
+    std::optional<std::filesystem::path> PathOf(Id handle) const {
+        if (Get(handle) == nullptr) {
+            return std::nullopt;
+        }
+        const std::filesystem::path& path = m_Slots[handle.index].path;
+        if (path.empty()) {
+            return std::nullopt;
+        }
+        return path;
+    }
+
+    void BindKey(Id handle, std::string key, std::filesystem::path path) {
+        if (Get(handle) == nullptr) {
+            return;
+        }
+        Slot& slot = m_Slots[handle.index];
+        if (slot.key == key) {
+            slot.path = std::move(path);
+            return;
+        }
+        if (!slot.key.empty()) {
+            m_ByKey.erase(slot.key);
+            slot.key.clear();
+        }
+        if (!key.empty()) {
+            if (const auto it = m_ByKey.find(key); it != m_ByKey.end() && it->second != handle) {
+                Unload(it->second);
+            }
+            m_ByKey[key] = handle;
+        }
+        slot.key = std::move(key);
+        slot.path = std::move(path);
+    }
+
+    void SetStamp(Id handle, std::filesystem::file_time_type time) {
+        if (Get(handle) == nullptr) {
+            return;
+        }
+        Slot& slot = m_Slots[handle.index];
+        slot.stamp = time;
+        slot.attempt = time;
+    }
+
+    std::size_t Count() const {
+        return m_Slots.size() > 1 + m_Free.size() ? m_Slots.size() - 1 - m_Free.size() : 0;
+    }
+
+    template <typename Fn>
+    void ForEach(Fn&& visit) {
+        for (std::uint32_t index = 1; index < m_Slots.size(); ++index) {
+            Slot& slot = m_Slots[index];
+            if (slot.asset == nullptr) {
+                continue;
+            }
+            visit(Id{index, slot.generation}, *slot.asset, slot.path, slot.stamp, slot.attempt);
+        }
+    }
+
+private:
+    struct Slot {
+        std::uint32_t generation = 0;
+        std::unique_ptr<T> asset;
+        std::string key;
+        std::filesystem::path path;
+        std::filesystem::file_time_type stamp{};
+        std::filesystem::file_time_type attempt{};
+    };
+
+    std::vector<Slot> m_Slots;
+    std::vector<std::uint32_t> m_Free;
+    std::unordered_map<std::string, Id> m_ByKey;
+};
+
+}  // namespace
+
+struct ResourceManager::Caches {
+    ResourceCache<TextureTag, Texture> textures;
+    ResourceCache<ShaderTag, Shader> shaders;
+    ResourceCache<SoundTag, Sound> sounds;
+    ResourceCache<SpriteTag, SpriteAsset> sprites;
+    std::chrono::steady_clock::time_point lastPoll{};
+};
+
+std::string ResourceManager::Key(const std::filesystem::path& path) {
+    std::error_code error;
+    const std::filesystem::path canonical = std::filesystem::weakly_canonical(path, error);
+    if (error) {
+        return path.lexically_normal().generic_string();
+    }
+    return canonical.generic_string();
+}
+
+namespace {
+
+std::filesystem::file_time_type LatestWrite(std::initializer_list<std::filesystem::path> paths) {
+    std::filesystem::file_time_type latest{};
+    bool any = false;
+    for (const std::filesystem::path& path : paths) {
+        if (path.empty()) {
+            continue;
+        }
+        std::error_code error;
+        const auto time = std::filesystem::last_write_time(path, error);
+        if (error) {
+            continue;
+        }
+        if (!any || time > latest) {
+            latest = time;
+            any = true;
+        }
+    }
+    return latest;
+}
+
+bool TooFresh(std::filesystem::file_time_type time) {
+    using clock = std::filesystem::file_time_type::clock;
+    const auto now = clock::now();
+    if (time > now) {
+        return true;
+    }
+    return now - time < std::chrono::milliseconds(100);
+}
+
+}  // namespace
+
+ResourceManager::ResourceManager()
+    : m_Caches(std::make_unique<Caches>()) {}
+
+ResourceManager::~ResourceManager() = default;
+
+TextureHandle ResourceManager::LoadTexture(const std::filesystem::path& path) {
+    const std::string key = Key(path);
+    if (const TextureHandle existing = m_Caches->textures.Find(key); !existing.IsNull()) {
+        return existing;
+    }
+
+    std::optional<Texture> loaded = Texture::TryLoad(path);
+    if (!loaded) {
+        return {};
+    }
+    const TextureHandle handle = m_Caches->textures.Insert(std::make_unique<Texture>(std::move(*loaded)), key, path);
+    m_Caches->textures.SetStamp(handle, LatestWrite({path}));
+    return handle;
+}
+
+Texture* ResourceManager::Get(TextureHandle handle) {
+    return m_Caches->textures.Get(handle);
+}
+
+const Texture* ResourceManager::Get(TextureHandle handle) const {
+    return m_Caches->textures.Get(handle);
+}
+
+std::optional<std::filesystem::path> ResourceManager::TexturePath(TextureHandle handle) const {
+    return m_Caches->textures.PathOf(handle);
+}
+
+SpriteHandle ResourceManager::LoadSprite(const std::filesystem::path& path) {
+    const std::string key = Key(path);
+    if (const SpriteHandle existing = m_Caches->sprites.Find(key); !existing.IsNull()) {
+        return existing;
+    }
+
+    std::unique_ptr<SpriteAsset> sprite = SpriteAsset::TryLoad(path);
+    if (sprite == nullptr) {
+        return {};
+    }
+    const SpriteHandle handle = m_Caches->sprites.Insert(std::move(sprite), key, path);
+    std::filesystem::path meta = path;
+    meta.replace_extension(".meta");
+    m_Caches->sprites.SetStamp(handle, LatestWrite({path, meta}));
+    return handle;
+}
+
+SpriteHandle ResourceManager::CreateSprite(int frameWidth, int frameHeight) {
+    return m_Caches->sprites.Insert(SpriteAsset::CreateBlank(frameWidth, frameHeight), {}, {});
+}
+
+void ResourceManager::BindSprite(SpriteHandle handle, const std::filesystem::path& path) {
+    if (path.empty()) {
+        return;
+    }
+    m_Caches->sprites.BindKey(handle, Key(path), path);
+    std::filesystem::path meta = path;
+    meta.replace_extension(".meta");
+    m_Caches->sprites.SetStamp(handle, LatestWrite({path, meta}));
+}
+
+SpriteAsset* ResourceManager::Get(SpriteHandle handle) {
+    return m_Caches->sprites.Get(handle);
+}
+
+const SpriteAsset* ResourceManager::Get(SpriteHandle handle) const {
+    return m_Caches->sprites.Get(handle);
+}
+
+ShaderHandle ResourceManager::LoadShader(
+    const std::filesystem::path& vertexPath,
+    const std::filesystem::path& fragmentPath) {
+    const std::string key = Key(vertexPath) + "\n" + Key(fragmentPath);
+    if (const ShaderHandle existing = m_Caches->shaders.Find(key); !existing.IsNull()) {
+        return existing;
+    }
+
+    auto shader = std::make_unique<Shader>(vertexPath, fragmentPath);
+    if (!shader->IsValid()) {
+        return {};
+    }
+    const ShaderHandle handle = m_Caches->shaders.Insert(std::move(shader), key, vertexPath);
+    m_Caches->shaders.SetStamp(handle, LatestWrite({vertexPath, fragmentPath}));
+    return handle;
+}
+
+Shader* ResourceManager::Get(ShaderHandle handle) {
+    return m_Caches->shaders.Get(handle);
+}
+
+const Shader* ResourceManager::Get(ShaderHandle handle) const {
+    return m_Caches->shaders.Get(handle);
+}
+
+SoundHandle ResourceManager::LoadSound(const std::filesystem::path& path) {
+    const std::string key = Key(path);
+    if (const SoundHandle existing = m_Caches->sounds.Find(key); !existing.IsNull()) {
+        return existing;
+    }
+
+    std::unique_ptr<Sound> sound = Sound::TryLoad(path);
+    if (sound == nullptr) {
+        return {};
+    }
+    return m_Caches->sounds.Insert(std::move(sound), key, path);
+}
+
+Sound* ResourceManager::Get(SoundHandle handle) {
+    return m_Caches->sounds.Get(handle);
+}
+
+const Sound* ResourceManager::Get(SoundHandle handle) const {
+    return m_Caches->sounds.Get(handle);
+}
+
+void ResourceManager::Unload(TextureHandle handle) {
+    m_Caches->textures.Unload(handle);
+}
+
+void ResourceManager::Unload(ShaderHandle handle) {
+    m_Caches->shaders.Unload(handle);
+}
+
+void ResourceManager::Unload(SoundHandle handle) {
+    m_Caches->sounds.Unload(handle);
+}
+
+void ResourceManager::Unload(SpriteHandle handle) {
+    m_Caches->sprites.Unload(handle);
+}
+
+ResourceManager::ResourceCounts ResourceManager::Counts() const {
+    ResourceCounts counts;
+    counts.textures = m_Caches->textures.Count();
+    counts.sprites = m_Caches->sprites.Count();
+    counts.shaders = m_Caches->shaders.Count();
+    counts.sounds = m_Caches->sounds.Count();
+    return counts;
+}
+
+std::vector<SpriteHandle> ResourceManager::ReloadChanged(SpriteHandle skip) {
+    using clock = std::chrono::steady_clock;
+    const auto now = clock::now();
+    if (m_Caches->lastPoll != clock::time_point{} && now - m_Caches->lastPoll < std::chrono::milliseconds(500)) {
+        return {};
+    }
+    m_Caches->lastPoll = now;
+
+    m_Caches->textures.ForEach([&](TextureHandle, Texture& texture, const std::filesystem::path& path, auto& stamp, auto& attempt) {
+        if (path.empty()) {
+            return;
+        }
+        const auto newest = LatestWrite({path});
+        if (newest == std::filesystem::file_time_type{} || newest == stamp || newest == attempt || TooFresh(newest)) {
+            return;
+        }
+        if (!texture.ReloadFromFile(path)) {
+            attempt = newest;
+            return;
+        }
+        stamp = newest;
+        attempt = newest;
+        Info("Reloaded texture {}", path.generic_string());
+    });
+
+    m_Caches->shaders.ForEach([&](ShaderHandle, Shader& shader, const std::filesystem::path&, auto& stamp, auto& attempt) {
+        const std::filesystem::path& vertex = shader.VertexPath();
+        const std::filesystem::path& fragment = shader.FragmentPath();
+        const auto newest = LatestWrite({vertex, fragment});
+        if (newest == std::filesystem::file_time_type{} || newest == stamp || newest == attempt || TooFresh(newest)) {
+            return;
+        }
+        if (!shader.Reload()) {
+            attempt = newest;
+            return;
+        }
+        stamp = newest;
+        attempt = newest;
+        Info("Reloaded shader {} and {}", vertex.generic_string(), fragment.generic_string());
+    });
+
+    std::vector<SpriteHandle> sprites;
+    m_Caches->sprites.ForEach([&](SpriteHandle handle, SpriteAsset& sprite, const std::filesystem::path&, auto& stamp, auto& attempt) {
+        if (!skip.IsNull() && handle == skip) {
+            return;
+        }
+        const std::filesystem::path& image = sprite.Path();
+        if (image.empty()) {
+            return;
+        }
+        std::filesystem::path meta = image;
+        meta.replace_extension(".meta");
+        const auto newest = LatestWrite({image, meta});
+        if (newest == std::filesystem::file_time_type{} || newest == stamp || newest == attempt || TooFresh(newest)) {
+            return;
+        }
+        if (!sprite.Reload()) {
+            attempt = newest;
+            return;
+        }
+        stamp = newest;
+        attempt = newest;
+        Info("Reloaded sprite {}", image.generic_string());
+        sprites.push_back(handle);
+    });
+    return sprites;
+}
+
+}  // namespace hyko

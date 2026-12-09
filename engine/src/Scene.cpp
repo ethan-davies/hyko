@@ -1,0 +1,1856 @@
+#include "hyko/Scene.h"
+
+#include "hyko/ActionMap.h"
+#include "hyko/EventBus.h"
+#include "hyko/Events.h"
+#include "hyko/Font.h"
+#include "hyko/OrthographicCamera.h"
+#include "hyko/Renderer2D.h"
+#include "hyko/ResourceManager.h"
+#include "hyko/SpriteAsset.h"
+
+#include <glm/common.hpp>
+#include <glm/vec4.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <unordered_map>
+#include <unordered_set>
+#include <string_view>
+#include <utility>
+
+namespace hyko {
+namespace {
+
+constexpr int kMinMapSize = 1;
+constexpr int kMaxMapSize = 256;
+
+glm::vec2 Rotate(const glm::vec2& value, float radians) {
+    const float c = std::cos(radians);
+    const float s = std::sin(radians);
+    return glm::vec2(c * value.x - s * value.y, s * value.x + c * value.y);
+}
+
+glm::vec2 TransformPoint(const Scene::WorldTransform& transform, const glm::vec2& local) {
+    const glm::vec2 scaled(local.x * transform.scale.x, local.y * transform.scale.y);
+    return transform.position + Rotate(scaled, transform.rotation);
+}
+
+int LayerByName(const std::vector<SortingLayer>& layers, const std::string& name) {
+    for (int index = 0; index < static_cast<int>(layers.size()); ++index) {
+        if (layers[static_cast<std::size_t>(index)].name == name) {
+            return index;
+        }
+    }
+    return -1;
+}
+
+bool LayerHidden(std::span<const std::string> hidden, const std::string& name) {
+    return std::find(hidden.begin(), hidden.end(), name) != hidden.end();
+}
+
+}  // namespace
+
+void TilemapComponent::Resize(int newColumns, int newRows) {
+    newColumns = std::clamp(newColumns, kMinMapSize, kMaxMapSize);
+    newRows = std::clamp(newRows, kMinMapSize, kMaxMapSize);
+    if (newColumns == columns && newRows == rows &&
+        static_cast<int>(cells.size()) == columns * rows) {
+        return;
+    }
+
+    std::vector<int> next(static_cast<std::size_t>(newColumns * newRows), -1);
+    const int copyColumns = std::min(columns, newColumns);
+    const int copyRows = std::min(rows, newRows);
+    for (int y = 0; y < copyRows; ++y) {
+        for (int x = 0; x < copyColumns; ++x) {
+            const std::size_t source = static_cast<std::size_t>(y * columns + x);
+            if (source < cells.size()) {
+                next[static_cast<std::size_t>(y * newColumns + x)] = cells[source];
+            }
+        }
+    }
+
+    columns = newColumns;
+    rows = newRows;
+    cells = std::move(next);
+}
+
+int TilemapComponent::Get(int x, int y) const {
+    if (x < 0 || y < 0 || x >= columns || y >= rows) {
+        return -1;
+    }
+    const std::size_t index = static_cast<std::size_t>(y * columns + x);
+    if (index >= cells.size()) {
+        return -1;
+    }
+    return cells[index];
+}
+
+void TilemapComponent::Set(int x, int y, int frame) {
+    if (x < 0 || y < 0 || x >= columns || y >= rows) {
+        return;
+    }
+    const std::size_t index = static_cast<std::size_t>(y * columns + x);
+    if (index >= cells.size()) {
+        return;
+    }
+    cells[index] = frame;
+}
+
+EntityId Scene::CreateEntity(std::string name, EntityId parent) {
+    if (name.empty()) {
+        name = "Entity";
+    }
+    if (parent != kNullEntity && Find(parent) == nullptr) {
+        parent = kNullEntity;
+    }
+
+    Entity entity;
+    entity.id = m_NextId++;
+    entity.parent = parent;
+    entity.name = std::move(name);
+    entity.transform = TransformComponent{};
+    m_Entities.push_back(std::move(entity));
+    return m_Entities.back().id;
+}
+
+void Scene::DestroyEntity(EntityId id) {
+    if (Find(id) == nullptr) {
+        return;
+    }
+
+    std::vector<EntityId> removeIds;
+    CollectDescendants(id, removeIds);
+    m_Entities.erase(
+        std::remove_if(
+            m_Entities.begin(),
+            m_Entities.end(),
+            [&](const Entity& entity) {
+                return std::find(removeIds.begin(), removeIds.end(), entity.id) != removeIds.end();
+            }),
+        m_Entities.end());
+}
+
+bool Scene::Rename(EntityId id, std::string name) {
+    Entity* entity = Find(id);
+    if (entity == nullptr || name.empty()) {
+        return false;
+    }
+    entity->name = std::move(name);
+    return true;
+}
+
+bool Scene::CanReparent(EntityId id, EntityId newParent) const {
+    if (Find(id) == nullptr) {
+        return false;
+    }
+    if (newParent != kNullEntity && Find(newParent) == nullptr) {
+        return false;
+    }
+    return !IsInSubtree(newParent, id);
+}
+
+bool Scene::Reparent(EntityId id, EntityId newParent) {
+    Entity* entity = Find(id);
+    if (entity == nullptr || !CanReparent(id, newParent)) {
+        return false;
+    }
+    entity->parent = newParent;
+    return true;
+}
+
+namespace {
+
+std::size_t IndexOf(const std::vector<Entity>& entities, EntityId id) {
+    for (std::size_t index = 0; index < entities.size(); ++index) {
+        if (entities[index].id == id) {
+            return index;
+        }
+    }
+    return entities.size();
+}
+
+}  // namespace
+
+bool Scene::MoveBefore(EntityId id, EntityId sibling) {
+    if (id == kNullEntity || sibling == kNullEntity || id == sibling) {
+        return false;
+    }
+    const Entity* target = Find(sibling);
+    if (target == nullptr || !CanReparent(id, target->parent)) {
+        return false;
+    }
+
+    const EntityId newParent = target->parent;
+    const std::size_t from = IndexOf(m_Entities, id);
+    Entity moved = std::move(m_Entities[from]);
+    m_Entities.erase(m_Entities.begin() + static_cast<std::ptrdiff_t>(from));
+
+    const std::size_t insertAt = IndexOf(m_Entities, sibling);
+    moved.parent = newParent;
+    m_Entities.insert(m_Entities.begin() + static_cast<std::ptrdiff_t>(insertAt), std::move(moved));
+    return true;
+}
+
+bool Scene::MoveAfter(EntityId id, EntityId sibling) {
+    if (id == kNullEntity || sibling == kNullEntity || id == sibling) {
+        return false;
+    }
+    const Entity* target = Find(sibling);
+    if (target == nullptr || !CanReparent(id, target->parent)) {
+        return false;
+    }
+
+    const EntityId newParent = target->parent;
+    EntityId next = kNullEntity;
+    bool seen = false;
+    for (const Entity& entity : m_Entities) {
+        if (entity.parent != newParent) {
+            continue;
+        }
+        if (seen) {
+            next = entity.id;
+            break;
+        }
+        if (entity.id == sibling) {
+            seen = true;
+        }
+    }
+
+    if (next == id) {
+        return true;
+    }
+    if (next != kNullEntity) {
+        return MoveBefore(id, next);
+    }
+    return MoveToEnd(id, newParent);
+}
+
+bool Scene::MoveToEnd(EntityId id, EntityId parent) {
+    if (!CanReparent(id, parent)) {
+        return false;
+    }
+
+    const std::size_t from = IndexOf(m_Entities, id);
+    Entity moved = std::move(m_Entities[from]);
+    m_Entities.erase(m_Entities.begin() + static_cast<std::ptrdiff_t>(from));
+
+    std::size_t insertAt = m_Entities.size();
+    for (std::size_t index = 0; index < m_Entities.size(); ++index) {
+        if (m_Entities[index].parent == parent) {
+            insertAt = index + 1;
+        }
+    }
+    moved.parent = parent;
+    m_Entities.insert(m_Entities.begin() + static_cast<std::ptrdiff_t>(insertAt), std::move(moved));
+    return true;
+}
+
+bool Scene::AddComponent(EntityId id, ComponentType type) {
+    Entity* entity = Find(id);
+    if (entity == nullptr) {
+        return false;
+    }
+
+    switch (type) {
+    case ComponentType::Transform:
+        if (entity->transform) {
+            return false;
+        }
+        entity->transform = TransformComponent{};
+        return true;
+    case ComponentType::Sprite:
+        if (entity->sprite) {
+            return false;
+        }
+        entity->sprite = SpriteComponent{};
+        return true;
+    case ComponentType::Shape:
+        if (entity->shape) {
+            return false;
+        }
+        entity->shape = ShapeComponent{};
+        return true;
+    case ComponentType::Tilemap: {
+        if (entity->tilemap) {
+            return false;
+        }
+        TilemapComponent map;
+        map.cells.assign(static_cast<std::size_t>(map.columns * map.rows), -1);
+        entity->tilemap = std::move(map);
+        return true;
+    }
+    case ComponentType::BoxCollider:
+        if (entity->collider) {
+            return false;
+        }
+        entity->collider = BoxColliderComponent{};
+        return true;
+    case ComponentType::Rigidbody:
+        if (entity->rigidbody) {
+            return false;
+        }
+        entity->rigidbody = RigidbodyComponent{};
+        return true;
+    case ComponentType::Animator:
+        if (entity->animator) {
+            return false;
+        }
+        entity->animator = DefaultAnimator();
+        return true;
+    case ComponentType::Ui:
+        if (entity->ui) {
+            return false;
+        }
+        entity->ui = UiComponent{};
+        return true;
+    case ComponentType::Camera:
+        if (entity->camera) {
+            return false;
+        }
+        entity->camera = CameraComponent{};
+        return true;
+    case ComponentType::ParticleEmitter:
+        if (entity->particles) {
+            return false;
+        }
+        entity->particles = ParticleEmitterComponent{};
+        return true;
+    }
+    return false;
+}
+
+bool Scene::RemoveComponent(EntityId id, ComponentType type) {
+    Entity* entity = Find(id);
+    if (entity == nullptr) {
+        return false;
+    }
+
+    switch (type) {
+    case ComponentType::Transform:
+        // Every entity keeps a transform. Position, rotation, and scale are not optional.
+        return false;
+    case ComponentType::Sprite:
+        if (!entity->sprite) {
+            return false;
+        }
+        entity->sprite.reset();
+        return true;
+    case ComponentType::Shape:
+        if (!entity->shape) {
+            return false;
+        }
+        entity->shape.reset();
+        return true;
+    case ComponentType::Tilemap:
+        if (!entity->tilemap) {
+            return false;
+        }
+        entity->tilemap.reset();
+        return true;
+    case ComponentType::BoxCollider:
+        if (!entity->collider) {
+            return false;
+        }
+        entity->collider.reset();
+        return true;
+    case ComponentType::Rigidbody:
+        if (!entity->rigidbody) {
+            return false;
+        }
+        entity->rigidbody.reset();
+        return true;
+    case ComponentType::Animator:
+        if (!entity->animator) {
+            return false;
+        }
+        entity->animator.reset();
+        return true;
+    case ComponentType::Ui:
+        if (!entity->ui) {
+            return false;
+        }
+        entity->ui.reset();
+        if (m_UiFocus == id) {
+            m_UiFocus = kNullEntity;
+        }
+        return true;
+    case ComponentType::Camera:
+        if (!entity->camera) {
+            return false;
+        }
+        entity->camera.reset();
+        return true;
+    case ComponentType::ParticleEmitter:
+        if (!entity->particles) {
+            return false;
+        }
+        entity->particles.reset();
+        m_ParticlePools.erase(id);
+        return true;
+    }
+    return false;
+}
+
+bool Scene::AddScript(EntityId id, ScriptComponent script) {
+    Entity* entity = Find(id);
+    if (entity == nullptr || script.behavior.empty()) {
+        return false;
+    }
+    for (const ScriptComponent& existing : entity->scripts) {
+        if (existing.behavior == script.behavior) {
+            return false;
+        }
+    }
+    entity->scripts.push_back(std::move(script));
+    return true;
+}
+
+bool Scene::RemoveScript(EntityId id, std::string_view behavior) {
+    Entity* entity = Find(id);
+    if (entity == nullptr) {
+        return false;
+    }
+    const auto it = std::remove_if(entity->scripts.begin(), entity->scripts.end(), [&](const ScriptComponent& script) {
+        return script.behavior == behavior;
+    });
+    if (it == entity->scripts.end()) {
+        return false;
+    }
+    entity->scripts.erase(it, entity->scripts.end());
+    return true;
+}
+
+void Scene::Reset(std::vector<Entity> entities, EntityId nextId) {
+    EntityId highest = 0;
+    for (const Entity& entity : entities) {
+        highest = std::max(highest, entity.id);
+    }
+    m_Entities = std::move(entities);
+    m_Layers.clear();
+    m_Layers.push_back(SortingLayer{"Default"});
+    m_NextId = std::max(nextId, highest + 1);
+    if (m_NextId == kNullEntity) {
+        m_NextId = 1;
+    }
+    m_Pointer = {};
+    m_ParticlePools.clear();
+}
+
+bool Scene::SetPersistent(EntityId id, bool persistent) {
+    Entity* entity = Find(id);
+    if (entity == nullptr) {
+        return false;
+    }
+    entity->persistent = persistent;
+    return true;
+}
+
+void Scene::ReplaceKeepingPersistent(Scene incoming) {
+    // Find every entity that persists: all entities marked persistent, plus
+    // their descendants.
+    std::vector<EntityId> keepList;
+    keepList.reserve(m_Entities.size());
+    for (const Entity& entity : m_Entities) {
+        if (!entity.persistent) {
+            continue;
+        }
+        CollectDescendants(entity.id, keepList);
+    }
+
+    std::unordered_set<EntityId> keepSet;
+    keepSet.reserve(keepList.size());
+    for (EntityId id : keepList) {
+        keepSet.insert(id);
+    }
+
+    EntityId highestKept = 0;
+    for (EntityId id : keepSet) {
+        highestKept = std::max(highestKept, id);
+    }
+
+    // Remap every id in the incoming scene to avoid collisions above the
+    // kept range.
+    EntityId nextId = std::max(static_cast<EntityId>(1), highestKept + 1);
+    std::unordered_map<EntityId, EntityId> remap;
+    remap.reserve(incoming.m_Entities.size());
+    for (const Entity& entity : incoming.m_Entities) {
+        remap.emplace(entity.id, nextId);
+        ++nextId;
+    }
+
+    std::vector<Entity> result;
+    result.reserve(keepList.size() + incoming.m_Entities.size());
+
+    // Keep entities from the current scene in their original order. If a kept
+    // entity's parent is not kept, attach it to the root.
+    for (const Entity& entity : m_Entities) {
+        if (!keepSet.contains(entity.id)) {
+            continue;
+        }
+        Entity kept = entity;
+        if (!keepSet.contains(kept.parent)) {
+            kept.parent = kNullEntity;
+        }
+        result.push_back(std::move(kept));
+    }
+
+    // Append the incoming scene, remapping ids and script-referenced entity
+    // ids.
+    for (Entity& entity : incoming.m_Entities) {
+        const auto it = remap.find(entity.id);
+        if (it == remap.end()) {
+            continue;
+        }
+        entity.id = it->second;
+        if (entity.parent != kNullEntity) {
+            const auto pit = remap.find(entity.parent);
+            entity.parent = pit != remap.end() ? pit->second : kNullEntity;
+        }
+
+        for (ScriptComponent& script : entity.scripts) {
+            for (ScriptField& field : script.fields) {
+                if (field.type != ScriptFieldType::Entity || field.entity == kNullEntity) {
+                    continue;
+                }
+                const auto fit = remap.find(field.entity);
+                field.entity = fit != remap.end() ? fit->second : kNullEntity;
+            }
+        }
+
+        result.push_back(std::move(entity));
+    }
+
+    // Keep existing layer definitions, and add any missing ones from the
+    // incoming scene.
+    std::vector<SortingLayer> layers = m_Layers;
+    for (const SortingLayer& layer : incoming.m_Layers) {
+        if (layer.name.empty() || LayerByName(layers, layer.name) >= 0) {
+            continue;
+        }
+        layers.push_back(layer);
+    }
+    if (layers.empty()) {
+        layers.push_back(SortingLayer{"Default"});
+    }
+
+    m_Entities = std::move(result);
+    m_Layers = std::move(layers);
+    m_NextId = nextId;
+    if (m_NextId == kNullEntity) {
+        m_NextId = 1;
+    }
+    m_Pointer = {};
+    m_ParticlePools.clear();
+}
+
+void Scene::SetLayers(std::vector<SortingLayer> layers) {
+    std::vector<SortingLayer> unique;
+    for (SortingLayer& layer : layers) {
+        if (layer.name.empty() || LayerByName(unique, layer.name) >= 0) {
+            continue;
+        }
+        unique.push_back(std::move(layer));
+    }
+    if (unique.empty()) {
+        unique.push_back(SortingLayer{"Default"});
+    }
+    m_Layers = std::move(unique);
+}
+
+bool Scene::AddLayer(const std::string& name) {
+    if (name.empty() || LayerByName(m_Layers, name) >= 0) {
+        return false;
+    }
+    m_Layers.push_back(SortingLayer{name, false});
+    return true;
+}
+
+bool Scene::RenameLayer(const std::string& from, const std::string& to) {
+    const int index = LayerByName(m_Layers, from);
+    if (index < 0 || to.empty()) {
+        return false;
+    }
+    if (to != from && LayerByName(m_Layers, to) >= 0) {
+        return false;
+    }
+    m_Layers[static_cast<std::size_t>(index)].name = to;
+    for (Entity& entity : m_Entities) {
+        if (entity.sprite && entity.sprite->sortingLayer == from) {
+            entity.sprite->sortingLayer = to;
+        }
+        if (entity.shape && entity.shape->sortingLayer == from) {
+            entity.shape->sortingLayer = to;
+        }
+        if (entity.tilemap && entity.tilemap->sortingLayer == from) {
+            entity.tilemap->sortingLayer = to;
+        }
+        if (entity.particles && entity.particles->sortingLayer == from) {
+            entity.particles->sortingLayer = to;
+        }
+    }
+    return true;
+}
+
+bool Scene::RemoveLayer(const std::string& name) {
+    if (name == "Default" || m_Layers.size() <= 1 || LayerInUse(name)) {
+        return false;
+    }
+    const int index = LayerByName(m_Layers, name);
+    if (index < 0) {
+        return false;
+    }
+    m_Layers.erase(m_Layers.begin() + index);
+    return true;
+}
+
+bool Scene::MoveLayer(int fromIndex, int toIndex) {
+    if (fromIndex < 0 || toIndex < 0 || fromIndex >= static_cast<int>(m_Layers.size()) ||
+        toIndex >= static_cast<int>(m_Layers.size()) || fromIndex == toIndex) {
+        return false;
+    }
+    SortingLayer layer = std::move(m_Layers[static_cast<std::size_t>(fromIndex)]);
+    m_Layers.erase(m_Layers.begin() + fromIndex);
+    m_Layers.insert(m_Layers.begin() + toIndex, std::move(layer));
+    return true;
+}
+
+bool Scene::SetLayerYSort(const std::string& name, bool ySort) {
+    const int index = LayerByName(m_Layers, name);
+    if (index < 0) {
+        return false;
+    }
+    m_Layers[static_cast<std::size_t>(index)].ySort = ySort;
+    return true;
+}
+
+bool Scene::LayerYSort(const std::string& name) const {
+    const int index = LayerByName(m_Layers, name);
+    if (index < 0) {
+        return false;
+    }
+    return m_Layers[static_cast<std::size_t>(index)].ySort;
+}
+
+int Scene::LayerIndex(const std::string& name) const {
+    const int index = LayerByName(m_Layers, name);
+    return index < 0 ? 0 : index;
+}
+
+bool Scene::LayerInUse(const std::string& name) const {
+    for (const Entity& entity : m_Entities) {
+        if (entity.sprite && entity.sprite->sortingLayer == name) {
+            return true;
+        }
+        if (entity.shape && entity.shape->sortingLayer == name) {
+            return true;
+        }
+        if (entity.tilemap && entity.tilemap->sortingLayer == name) {
+            return true;
+        }
+        if (entity.particles && entity.particles->sortingLayer == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+namespace {
+
+bool SameSubTexture(const SubTexture& a, const SubTexture& b) {
+    return a.texture == b.texture && a.uvMin == b.uvMin && a.uvMax == b.uvMax;
+}
+
+bool SameSprite(const SpriteComponent& a, const SpriteComponent& b) {
+    return a.tint == b.tint && a.spritePath == b.spritePath && a.asset == b.asset && a.animation == b.animation &&
+        a.frame == b.frame && a.framesPerSecond == b.framesPerSecond && a.accumulator == b.accumulator &&
+        a.sortingLayer == b.sortingLayer && a.orderInLayer == b.orderInLayer && SameSubTexture(a.subTexture, b.subTexture);
+}
+
+bool SameTilemap(const TilemapComponent& a, const TilemapComponent& b) {
+    return a.columns == b.columns && a.rows == b.rows && a.tileSize == b.tileSize && a.cells == b.cells &&
+        a.spritePath == b.spritePath && a.asset == b.asset && a.sortingLayer == b.sortingLayer &&
+        a.orderInLayer == b.orderInLayer;
+}
+
+bool SameOptional(const std::optional<TransformComponent>& a, const std::optional<TransformComponent>& b) {
+    if (a.has_value() != b.has_value()) {
+        return false;
+    }
+    if (!a) {
+        return true;
+    }
+    return a->position == b->position && a->rotation == b->rotation && a->scale == b->scale;
+}
+
+bool SameOptional(const std::optional<BoxColliderComponent>& a, const std::optional<BoxColliderComponent>& b) {
+    if (a.has_value() != b.has_value()) {
+        return false;
+    }
+    if (!a) {
+        return true;
+    }
+    return *a == *b;
+}
+
+bool SameOptional(const std::optional<RigidbodyComponent>& a, const std::optional<RigidbodyComponent>& b) {
+    if (a.has_value() != b.has_value()) {
+        return false;
+    }
+    return !a || *a == *b;
+}
+
+bool SameOptional(const std::optional<AnimatorComponent>& a, const std::optional<AnimatorComponent>& b) {
+    if (a.has_value() != b.has_value()) {
+        return false;
+    }
+    return !a || *a == *b;
+}
+
+bool SameOptional(const std::optional<UiComponent>& a, const std::optional<UiComponent>& b) {
+    if (a.has_value() != b.has_value()) {
+        return false;
+    }
+    return !a || *a == *b;
+}
+
+bool SameOptional(const std::optional<CameraComponent>& a, const std::optional<CameraComponent>& b) {
+    if (a.has_value() != b.has_value()) {
+        return false;
+    }
+    if (!a) {
+        return true;
+    }
+    return a->orthographicSize == b->orthographicSize && a->primary == b->primary;
+}
+
+bool SameEntity(const Entity& a, const Entity& b) {
+    if (a.id != b.id || a.parent != b.parent || a.name != b.name || a.persistent != b.persistent || !SameOptional(a.transform, b.transform)) {
+        return false;
+    }
+    if (a.sprite.has_value() != b.sprite.has_value() || (a.sprite && !SameSprite(*a.sprite, *b.sprite))) {
+        return false;
+    }
+    if (a.shape != b.shape) {
+        return false;
+    }
+    if (a.tilemap.has_value() != b.tilemap.has_value() || (a.tilemap && !SameTilemap(*a.tilemap, *b.tilemap))) {
+        return false;
+    }
+    if (!SameOptional(a.collider, b.collider)) {
+        return false;
+    }
+    if (!SameOptional(a.rigidbody, b.rigidbody) || !SameOptional(a.animator, b.animator) || !SameOptional(a.ui, b.ui)) {
+        return false;
+    }
+    if (!SameOptional(a.camera, b.camera)) {
+        return false;
+    }
+    if (a.particles.has_value() != b.particles.has_value() || (a.particles && !(*a.particles == *b.particles))) {
+        return false;
+    }
+    return a.scripts == b.scripts;
+}
+
+}  // namespace
+
+bool Scene::operator==(const Scene& other) const {
+    if (m_NextId != other.m_NextId || m_Entities.size() != other.m_Entities.size() || m_Layers != other.m_Layers) {
+        return false;
+    }
+    for (std::size_t index = 0; index < m_Entities.size(); ++index) {
+        if (!SameEntity(m_Entities[index], other.m_Entities[index])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+Entity* Scene::Find(EntityId id) {
+    if (id == kNullEntity) {
+        return nullptr;
+    }
+    for (Entity& entity : m_Entities) {
+        if (entity.id == id) {
+            return &entity;
+        }
+    }
+    return nullptr;
+}
+
+const Entity* Scene::Find(EntityId id) const {
+    if (id == kNullEntity) {
+        return nullptr;
+    }
+    for (const Entity& entity : m_Entities) {
+        if (entity.id == id) {
+            return &entity;
+        }
+    }
+    return nullptr;
+}
+
+const Entity* Scene::PrimaryCamera() const {
+    for (const Entity& entity : m_Entities) {
+        if (entity.camera && entity.camera->primary) {
+            return &entity;
+        }
+    }
+    return nullptr;
+}
+
+std::vector<EntityId> Scene::Children(EntityId parent) const {
+    std::vector<EntityId> children;
+    for (const Entity& entity : m_Entities) {
+        if (entity.parent == parent) {
+            children.push_back(entity.id);
+        }
+    }
+    return children;
+}
+
+Scene::WorldTransform Scene::GetWorldTransform(EntityId id) const {
+    std::vector<TransformComponent> chain;
+    std::vector<EntityId> seen;
+    EntityId current = id;
+    while (current != kNullEntity) {
+        if (std::find(seen.begin(), seen.end(), current) != seen.end()) {
+            break;
+        }
+        const Entity* entity = Find(current);
+        if (entity == nullptr) {
+            break;
+        }
+        seen.push_back(current);
+        chain.push_back(entity->transform ? *entity->transform : TransformComponent{});
+        current = entity->parent;
+    }
+
+    WorldTransform world;
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+        WorldTransform next;
+        next.scale = world.scale * it->scale;
+        next.rotation = world.rotation + it->rotation;
+        next.position = TransformPoint(world, it->position);
+        world = next;
+    }
+    return world;
+}
+
+std::optional<Aabb> Scene::ColliderBounds(EntityId id) const {
+    const Entity* entity = Find(id);
+    if (entity == nullptr || !entity->collider) {
+        return std::nullopt;
+    }
+
+    const WorldTransform world = GetWorldTransform(id);
+    const BoxColliderComponent& box = *entity->collider;
+    const glm::vec2 corners[4] = {
+        box.offset + glm::vec2(-box.halfExtents.x, -box.halfExtents.y),
+        box.offset + glm::vec2(box.halfExtents.x, -box.halfExtents.y),
+        box.offset + glm::vec2(box.halfExtents.x, box.halfExtents.y),
+        box.offset + glm::vec2(-box.halfExtents.x, box.halfExtents.y),
+    };
+
+    Aabb bounds;
+    bounds.min = TransformPoint(world, corners[0]);
+    bounds.max = bounds.min;
+    for (int corner = 1; corner < 4; ++corner) {
+        const glm::vec2 point = TransformPoint(world, corners[corner]);
+        bounds.min = glm::min(bounds.min, point);
+        bounds.max = glm::max(bounds.max, point);
+    }
+    return bounds;
+}
+
+std::vector<Contact> Scene::OverlapContacts() const {
+    std::vector<EntityId> ids;
+    ids.reserve(m_Entities.size());
+    for (const Entity& entity : m_Entities) {
+        if (entity.collider) {
+            ids.push_back(entity.id);
+        }
+    }
+
+    std::vector<Contact> contacts;
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        const std::optional<Aabb> boundsA = ColliderBounds(ids[i]);
+        if (!boundsA) {
+            continue;
+        }
+        for (std::size_t j = i + 1; j < ids.size(); ++j) {
+            const std::optional<Aabb> boundsB = ColliderBounds(ids[j]);
+            if (!boundsB || !boundsA->Overlaps(*boundsB)) {
+                continue;
+            }
+            const glm::vec2 translation = MinimumTranslation(*boundsA, *boundsB);
+            const float penetration = std::sqrt(translation.x * translation.x + translation.y * translation.y);
+            if (penetration <= 0.0f) {
+                continue;
+            }
+            Contact contact;
+            contact.a = ids[i];
+            contact.b = ids[j];
+            contact.normal = translation / penetration;
+            contact.penetration = penetration;
+            contacts.push_back(contact);
+        }
+    }
+    return contacts;
+}
+
+glm::vec2 Scene::WorldToLocal(EntityId id, const glm::vec2& worldPoint) const {
+    const WorldTransform world = GetWorldTransform(id);
+    const glm::vec2 translated = worldPoint - world.position;
+    const glm::vec2 unrotated = Rotate(translated, -world.rotation);
+    const float inverseX = world.scale.x != 0.0f ? 1.0f / world.scale.x : 0.0f;
+    const float inverseY = world.scale.y != 0.0f ? 1.0f / world.scale.y : 0.0f;
+    return glm::vec2(unrotated.x * inverseX, unrotated.y * inverseY);
+}
+
+void Scene::Update(
+    float dt,
+    const ResourceManager& resources,
+    const ViewportPointer& pointer,
+    const ActionMap* actions,
+    const OrthographicCamera* view,
+    EventBus* events) {
+    m_Pointer = pointer;
+    if (dt < 0.0f) {
+        dt = 0.0f;
+    }
+
+    AdvanceAnimators();
+
+    for (Entity& entity : m_Entities) {
+        if (!entity.sprite || entity.sprite->asset.IsNull() || entity.sprite->animation.empty()) {
+            continue;
+        }
+        SpriteComponent& sprite = *entity.sprite;
+        const SpriteAsset* asset = resources.Get(sprite.asset);
+        if (asset == nullptr) {
+            continue;
+        }
+        const SpriteClip* clip = asset->FindClip(sprite.animation);
+        if (clip == nullptr || clip->frames.empty()) {
+            continue;
+        }
+        const float fps = sprite.framesPerSecond > 0.0f ? sprite.framesPerSecond : clip->framesPerSecond;
+        if (fps <= 0.0f || dt <= 0.0f) {
+            continue;
+        }
+
+        sprite.accumulator += dt;
+        const float frameDuration = 1.0f / fps;
+        const int count = static_cast<int>(clip->frames.size());
+        while (sprite.accumulator >= frameDuration) {
+            sprite.accumulator -= frameDuration;
+            sprite.frame = (sprite.frame + 1) % count;
+        }
+        if (sprite.frame < 0) {
+            sprite.frame = 0;
+        }
+    }
+
+    SimulateParticles(dt);
+    UpdateUi(actions, view, events);
+}
+
+std::vector<Drawable> Scene::Drawables(std::span<const std::string> hidden) const {
+    std::vector<EntityId> order;
+    AppendDepthFirst(kNullEntity, order);
+
+    struct Item {
+        int layer = 0;
+        int orderInLayer = 0;
+        bool ySort = false;
+        float worldY = 0.0f;
+        int sequence = 0;
+        Drawable drawable;
+    };
+    std::vector<Item> items;
+    int sequence = 0;
+    const auto push = [&](EntityId id, const std::string& layerName, int orderInLayer, bool tilemap, bool particles, bool shape) {
+        const int layer = LayerIndex(layerName);
+        const SortingLayer& resolved = m_Layers[static_cast<std::size_t>(layer)];
+        if (LayerHidden(hidden, resolved.name)) {
+            return;
+        }
+        Item item;
+        item.layer = layer;
+        item.orderInLayer = orderInLayer;
+        item.ySort = resolved.ySort;
+        item.worldY = resolved.ySort ? GetWorldTransform(id).position.y : 0.0f;
+        item.sequence = sequence++;
+        item.drawable = Drawable{id, tilemap, particles, shape};
+        items.push_back(item);
+    };
+    for (EntityId id : order) {
+        const Entity* entity = Find(id);
+        if (entity == nullptr) {
+            continue;
+        }
+        if (entity->tilemap) {
+            push(id, entity->tilemap->sortingLayer, entity->tilemap->orderInLayer, true, false, false);
+        }
+        if (entity->sprite) {
+            push(id, entity->sprite->sortingLayer, entity->sprite->orderInLayer, false, false, false);
+        }
+        if (entity->shape) {
+            push(id, entity->shape->sortingLayer, entity->shape->orderInLayer, false, false, true);
+        }
+        if (entity->particles) {
+            push(id, entity->particles->sortingLayer, entity->particles->orderInLayer, false, true, false);
+        }
+    }
+
+    std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
+        if (a.layer != b.layer) {
+            return a.layer < b.layer;
+        }
+        if (a.orderInLayer != b.orderInLayer) {
+            return a.orderInLayer < b.orderInLayer;
+        }
+        if (a.ySort && a.worldY != b.worldY) {
+            return a.worldY > b.worldY;
+        }
+        return a.sequence < b.sequence;
+    });
+
+    std::vector<Drawable> drawables;
+    drawables.reserve(items.size());
+    for (const Item& item : items) {
+        drawables.push_back(item.drawable);
+    }
+    return drawables;
+}
+
+void Scene::Render(
+    Renderer2D& renderer,
+    const ResourceManager& resources,
+    std::span<const std::string> hidden) const {
+    for (const Drawable& drawable : Drawables(hidden)) {
+        const Entity* entity = Find(drawable.id);
+        if (entity == nullptr) {
+            continue;
+        }
+        if (drawable.tilemap) {
+            DrawTilemap(*entity, renderer, resources);
+        } else if (drawable.particles) {
+            if (entity->particles) {
+                DrawParticles(*entity, renderer, resources);
+            }
+        } else if (drawable.shape) {
+            if (entity->shape) {
+                DrawShape(*entity, renderer);
+            }
+        } else if (entity->sprite) {
+            DrawSprite(*entity, renderer, resources);
+        }
+    }
+}
+
+bool Scene::IsInSubtree(EntityId id, EntityId root) const {
+    if (root == kNullEntity || id == kNullEntity) {
+        return false;
+    }
+
+    EntityId current = id;
+    int guard = 0;
+    while (current != kNullEntity && guard++ <= static_cast<int>(m_Entities.size())) {
+        if (current == root) {
+            return true;
+        }
+        const Entity* entity = Find(current);
+        if (entity == nullptr) {
+            return false;
+        }
+        current = entity->parent;
+    }
+    return false;
+}
+
+void Scene::CollectDescendants(EntityId id, std::vector<EntityId>& out) const {
+    if (std::find(out.begin(), out.end(), id) != out.end()) {
+        return;
+    }
+    out.push_back(id);
+    for (EntityId child : Children(id)) {
+        CollectDescendants(child, out);
+    }
+}
+
+void Scene::AppendDepthFirst(EntityId parent, std::vector<EntityId>& out) const {
+    for (const Entity& entity : m_Entities) {
+        if (entity.parent != parent) {
+            continue;
+        }
+        if (std::find(out.begin(), out.end(), entity.id) != out.end()) {
+            continue;
+        }
+        out.push_back(entity.id);
+        AppendDepthFirst(entity.id, out);
+    }
+}
+
+void Scene::DrawTilemap(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const {
+    const TilemapComponent& map = *entity.tilemap;
+    const SpriteAsset* asset = resources.Get(map.asset);
+    if (asset == nullptr || map.tileSize <= 0.0f) {
+        return;
+    }
+
+    const WorldTransform world = GetWorldTransform(entity.id);
+    const glm::vec2 scale = world.scale * map.tileSize;
+    const glm::vec4 tint(1.0f);
+    for (int y = 0; y < map.rows; ++y) {
+        for (int x = 0; x < map.columns; ++x) {
+            const int frame = map.Get(x, y);
+            if (frame < 0) {
+                continue;
+            }
+            const glm::vec2 local((static_cast<float>(x) + 0.5f) * map.tileSize, (static_cast<float>(y) + 0.5f) * map.tileSize);
+            const TextureRegion region = asset->Frame(frame);
+            renderer.DrawQuad(TransformPoint(world, local), world.rotation, scale, tint, region.texture, region.uvMin, region.uvMax);
+        }
+    }
+}
+
+void Scene::DrawSprite(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const {
+    const SpriteComponent& sprite = *entity.sprite;
+    const Texture* texture = nullptr;
+    glm::vec2 uvMin = sprite.subTexture.uvMin;
+    glm::vec2 uvMax = sprite.subTexture.uvMax;
+    if (const SpriteAsset* asset = resources.Get(sprite.asset)) {
+        int index = sprite.frame;
+        if (!sprite.animation.empty()) {
+            const SpriteClip* clip = asset->FindClip(sprite.animation);
+            if (clip != nullptr && !clip->frames.empty()) {
+                const int count = static_cast<int>(clip->frames.size());
+                int cursor = sprite.frame % count;
+                if (cursor < 0) {
+                    cursor += count;
+                }
+                index = clip->frames[static_cast<std::size_t>(cursor)];
+            }
+        }
+        const TextureRegion region = asset->Frame(index);
+        texture = region.texture;
+        uvMin = region.uvMin;
+        uvMax = region.uvMax;
+    } else if (sprite.asset.IsNull()) {
+        texture = resources.Get(sprite.subTexture.texture);
+    }
+    const WorldTransform world = GetWorldTransform(entity.id);
+    renderer.DrawQuad(world.position, world.rotation, world.scale, sprite.tint, texture, uvMin, uvMax);
+}
+
+void Scene::DrawShape(const Entity& entity, Renderer2D& renderer) const {
+    const ShapeComponent& shape = *entity.shape;
+    const WorldTransform world = GetWorldTransform(entity.id);
+    switch (shape.kind) {
+    case ShapeKind::Square:
+        renderer.DrawQuad(world.position, world.rotation, world.scale, shape.color, nullptr);
+        break;
+    case ShapeKind::Circle:
+        renderer.DrawCircle(world.position, world.rotation, world.scale, shape.color);
+        break;
+    case ShapeKind::Triangle:
+        renderer.DrawTriangle(world.position, world.rotation, world.scale, shape.color);
+        break;
+    case ShapeKind::Diamond:
+        renderer.DrawDiamond(world.position, world.rotation, world.scale, shape.color);
+        break;
+    case ShapeKind::Hexagon:
+        renderer.DrawRegularPolygon(world.position, world.rotation, world.scale, shape.color, 6);
+        break;
+    case ShapeKind::Star:
+        renderer.DrawStar(world.position, world.rotation, world.scale, shape.color);
+        break;
+    }
+}
+
+void Scene::DrawParticles(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const {
+    if (!entity.particles) {
+        return;
+    }
+    const ParticleEmitterComponent& emitter = *entity.particles;
+    const auto it = m_ParticlePools.find(entity.id);
+    if (it == m_ParticlePools.end()) {
+        return;
+    }
+    const ParticlePool& pool = it->second;
+    if (pool.particles.empty()) {
+        return;
+    }
+
+    const SpriteAsset* sprite = (!emitter.spritePath.empty()) ? resources.Get(emitter.asset) : nullptr;
+    for (const Particle& particle : pool.particles) {
+        if (particle.age < 0.0f || particle.lifetime <= 0.0f) {
+            continue;
+        }
+        const float t = std::clamp(particle.age / particle.lifetime, 0.0f, 1.0f);
+        const glm::vec4 color = glm::mix(particle.colorStart, particle.colorEnd, t);
+        const float size = glm::mix(particle.sizeStart, particle.sizeEnd, t);
+        const glm::vec2 scale(std::max(size, 0.0f), std::max(size, 0.0f));
+
+        if (sprite != nullptr) {
+            const TextureRegion region = sprite->Frame(emitter.frame);
+            renderer.DrawQuad(particle.position, 0.0f, scale, color, region.texture, region.uvMin, region.uvMax);
+        } else {
+            renderer.DrawQuad(particle.position, 0.0f, scale, color);
+        }
+    }
+}
+
+void Scene::SimulateParticles(float dt) {
+    if (dt <= 0.0f) {
+        return;
+    }
+    for (Entity& entity : m_Entities) {
+        if (!entity.particles) {
+            continue;
+        }
+        ParticleEmitterComponent& emitter = *entity.particles;
+
+        const EntityId id = entity.id;
+        ParticlePool& pool = m_ParticlePools[id];
+
+        const int maxParticles = std::clamp(emitter.maxParticles, 1, 4096);
+        if (pool.particles.size() != static_cast<std::size_t>(maxParticles)) {
+            pool.spawnAccumulator = 0.0f;
+            pool.particles.clear();
+            pool.particles.resize(static_cast<std::size_t>(maxParticles));
+            for (Particle& particle : pool.particles) {
+                particle.age = -1.0f;
+            }
+        }
+        if (pool.particles.empty()) {
+            pool.rng.seed(static_cast<std::uint32_t>(id) * 1664525u + 1013904223u);
+        }
+
+        // World pose (for spawn).
+        const WorldTransform world = GetWorldTransform(id);
+
+        // Update existing particles.
+        for (Particle& particle : pool.particles) {
+            if (particle.age < 0.0f) {
+                continue;
+            }
+            particle.age += dt;
+            particle.velocity.y += emitter.gravityScale * dt;
+            particle.position += particle.velocity * dt;
+            if (particle.age >= particle.lifetime) {
+                particle.age = -1.0f;
+            }
+        }
+
+        // Spawn new particles.
+        if (emitter.spawnRate <= 0.0f || emitter.lifetime <= 0.0f) {
+            continue;
+        }
+        pool.spawnAccumulator += emitter.spawnRate * dt;
+        while (pool.spawnAccumulator >= 1.0f) {
+            pool.spawnAccumulator -= 1.0f;
+
+            std::size_t index = 0;
+            bool foundDead = false;
+            for (std::size_t i = 0; i < pool.particles.size(); ++i) {
+                if (pool.particles[i].age < 0.0f) {
+                    index = i;
+                    foundDead = true;
+                    break;
+                }
+            }
+
+            if (!foundDead) {
+                // No free slots: reuse the oldest particle.
+                index = 0;
+                for (std::size_t i = 1; i < pool.particles.size(); ++i) {
+                    if (pool.particles[i].age > pool.particles[index].age) {
+                        index = i;
+                    }
+                }
+            }
+
+            Particle& particle = pool.particles[index];
+            const float rx = (emitter.velocityVariance.x != 0.0f) ? std::uniform_real_distribution<float>(-1.0f, 1.0f)(pool.rng) : 0.0f;
+            const float ry = (emitter.velocityVariance.y != 0.0f) ? std::uniform_real_distribution<float>(-1.0f, 1.0f)(pool.rng) : 0.0f;
+            const glm::vec2 baseVel(emitter.velocity.x + rx * emitter.velocityVariance.x, emitter.velocity.y + ry * emitter.velocityVariance.y);
+            const glm::vec2 worldVel = Rotate(baseVel, world.rotation);
+
+            particle.position = world.position;
+            particle.velocity = worldVel;
+            particle.age = 0.0f;
+            particle.lifetime = emitter.lifetime;
+            particle.colorStart = emitter.colorStart;
+            particle.colorEnd = emitter.colorEnd;
+            particle.sizeStart = emitter.sizeStart;
+            particle.sizeEnd = emitter.sizeEnd;
+        }
+    }
+}
+
+std::size_t Scene::ActiveParticleCount(EntityId emitter) const {
+    const Entity* entity = Find(emitter);
+    if (entity == nullptr || !entity->particles) {
+        return 0;
+    }
+    const auto it = m_ParticlePools.find(emitter);
+    if (it == m_ParticlePools.end()) {
+        return 0;
+    }
+    std::size_t count = 0;
+    for (const Particle& particle : it->second.particles) {
+        if (particle.age >= 0.0f && particle.lifetime > 0.0f) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+std::vector<glm::vec2> Scene::ActiveParticlePositions(EntityId emitter) const {
+    const Entity* entity = Find(emitter);
+    if (entity == nullptr || !entity->particles) {
+        return {};
+    }
+    const auto it = m_ParticlePools.find(emitter);
+    if (it == m_ParticlePools.end()) {
+        return {};
+    }
+    std::vector<glm::vec2> positions;
+    positions.reserve(it->second.particles.size());
+    for (const Particle& particle : it->second.particles) {
+        if (particle.age >= 0.0f && particle.lifetime > 0.0f) {
+            positions.push_back(particle.position);
+        }
+    }
+    return positions;
+}
+
+namespace {
+
+const AnimatorParameter* FindParameter(const AnimatorComponent& animator, const std::string& name) {
+    for (const AnimatorParameter& parameter : animator.parameters) {
+        if (parameter.name == name) {
+            return &parameter;
+        }
+    }
+    return nullptr;
+}
+
+AnimatorParameter* FindParameter(AnimatorComponent& animator, const std::string& name) {
+    for (AnimatorParameter& parameter : animator.parameters) {
+        if (parameter.name == name) {
+            return &parameter;
+        }
+    }
+    return nullptr;
+}
+
+const AnimatorState* FindState(const AnimatorComponent& animator, const std::string& name) {
+    for (const AnimatorState& state : animator.states) {
+        if (state.name == name) {
+            return &state;
+        }
+    }
+    return nullptr;
+}
+
+bool ConditionMatches(const AnimatorCondition& condition, const AnimatorComponent& animator) {
+    const AnimatorParameter* parameter = FindParameter(animator, condition.parameter);
+    if (parameter == nullptr) {
+        return false;
+    }
+    switch (condition.op) {
+    case AnimatorCompare::Greater:
+        return parameter->type == AnimatorParamType::Float && parameter->number > condition.threshold;
+    case AnimatorCompare::Less:
+        return parameter->type == AnimatorParamType::Float && parameter->number < condition.threshold;
+    case AnimatorCompare::True:
+        if (parameter->type == AnimatorParamType::Trigger) {
+            return parameter->trigger;
+        }
+        return parameter->type == AnimatorParamType::Bool && parameter->boolean;
+    case AnimatorCompare::False:
+        return parameter->type == AnimatorParamType::Bool && !parameter->boolean;
+    }
+    return false;
+}
+
+void ApplyClip(Entity& entity, const std::string& clip, bool restart) {
+    if (!entity.sprite) {
+        return;
+    }
+    if (!restart && entity.sprite->animation == clip) {
+        return;
+    }
+    entity.sprite->animation = clip;
+    if (restart) {
+        entity.sprite->frame = 0;
+        entity.sprite->accumulator = 0.0f;
+    }
+}
+
+bool DirectionPressed(const ActionMap& actions, const char* name, bool& held) {
+    const bool now = actions.ActionValue(name) > 0.5f;
+    const bool edge = now && !held;
+    held = now;
+    return edge;
+}
+
+bool PointInRect(const Aabb& bounds, const glm::vec2& point) {
+    return point.x >= bounds.min.x && point.x <= bounds.max.x && point.y >= bounds.min.y && point.y <= bounds.max.y;
+}
+
+glm::vec2 RectCenter(const Aabb& bounds) {
+    return (bounds.min + bounds.max) * 0.5f;
+}
+
+void DrawTextInBounds(
+    Renderer2D& renderer,
+    const Font& font,
+    std::string_view text,
+    const Aabb& bounds,
+    float size,
+    const glm::vec4& color,
+    TextAlign align) {
+    if (text.empty()) {
+        return;
+    }
+    const glm::vec2 center = RectCenter(bounds);
+    const glm::vec2 measured = font.Measure(text, size, align);
+    const float pad = std::min((bounds.max.x - bounds.min.x) * 0.1f, size * 0.4f);
+    float x = center.x;
+    if (align == TextAlign::Left) {
+        x = bounds.min.x + pad;
+    } else if (align == TextAlign::Right) {
+        x = bounds.max.x - pad;
+    }
+    font.Draw(renderer, text, glm::vec2(x, center.y - measured.y * 0.35f), size, color, align);
+}
+
+void DrawBorder(Renderer2D& renderer, const Aabb& bounds, float width, const glm::vec4& color) {
+    if (width <= 0.0f || color.a <= 0.0f) {
+        return;
+    }
+    const glm::vec2 size = bounds.max - bounds.min;
+    const float w = std::min(width, std::min(size.x, size.y) * 0.5f);
+    if (w <= 0.0f) {
+        return;
+    }
+    const glm::vec2 center = RectCenter(bounds);
+    // Top & bottom edges
+    renderer.DrawQuad(glm::vec2(center.x, bounds.max.y - w * 0.5f), 0.0f, glm::vec2(size.x, w), color);
+    renderer.DrawQuad(glm::vec2(center.x, bounds.min.y + w * 0.5f), 0.0f, glm::vec2(size.x, w), color);
+    // Left & right inner edges
+    const float innerHeight = std::max(size.y - w * 2.0f, 0.0f);
+    if (innerHeight > 0.0f) {
+        renderer.DrawQuad(glm::vec2(bounds.min.x + w * 0.5f, center.y), 0.0f, glm::vec2(w, innerHeight), color);
+        renderer.DrawQuad(glm::vec2(bounds.max.x - w * 0.5f, center.y), 0.0f, glm::vec2(w, innerHeight), color);
+    }
+}
+
+Aabb CameraViewBounds(const OrthographicCamera& view) {
+    const glm::vec2 half(view.HalfWidth(), view.OrthographicSize());
+    Aabb bounds;
+    bounds.min = view.Position() - half;
+    bounds.max = view.Position() + half;
+    return bounds;
+}
+
+}  // namespace
+
+Aabb UiRectInBounds(const UiComponent& widget, const Aabb& parentBounds) {
+    const glm::vec2 parentSize = parentBounds.max - parentBounds.min;
+    const glm::vec2 aMin(std::min(widget.anchorMin.x, widget.anchorMax.x), std::min(widget.anchorMin.y, widget.anchorMax.y));
+    const glm::vec2 aMax(std::max(widget.anchorMin.x, widget.anchorMax.x), std::max(widget.anchorMin.y, widget.anchorMax.y));
+    const glm::vec2 anchorSpan = (aMax - aMin) * parentSize;
+    const glm::vec2 size(
+        std::max(anchorSpan.x + widget.size.x, 0.0f),
+        std::max(anchorSpan.y + widget.size.y, 0.0f));
+    const glm::vec2 anchorRef = parentBounds.min + (aMin + (aMax - aMin) * widget.pivot) * parentSize;
+    const glm::vec2 origin = anchorRef + widget.offset - widget.pivot * size;
+    Aabb bounds;
+    bounds.min = origin;
+    bounds.max = origin + size;
+    return bounds;
+}
+
+Aabb UiRect(const UiComponent& widget, const OrthographicCamera& view) {
+    return UiRectInBounds(widget, CameraViewBounds(view));
+}
+
+bool Scene::IsUiVisible(EntityId id) const {
+    const Entity* current = Find(id);
+    if (current == nullptr || !current->ui) {
+        return false;
+    }
+    int guard = 0;
+    while (current != nullptr && guard < 64) {
+        if (current->ui && !current->ui->visible) {
+            return false;
+        }
+        if (current->parent == kNullEntity) {
+            break;
+        }
+        current = Find(current->parent);
+        ++guard;
+    }
+    return true;
+}
+
+Aabb Scene::UiEntityRect(EntityId id, const OrthographicCamera& view) const {
+    const Entity* entity = Find(id);
+    if (entity == nullptr || !entity->ui) {
+        return CameraViewBounds(view);
+    }
+    // Walk up to find the nearest ancestor with a UiComponent.
+    EntityId parentUi = kNullEntity;
+    EntityId cursor = entity->parent;
+    int guard = 0;
+    while (cursor != kNullEntity && guard < 64) {
+        const Entity* ancestor = Find(cursor);
+        if (ancestor == nullptr) {
+            break;
+        }
+        if (ancestor->ui) {
+            parentUi = ancestor->id;
+            break;
+        }
+        cursor = ancestor->parent;
+        ++guard;
+    }
+    const Aabb parentBounds = parentUi != kNullEntity ? UiEntityRect(parentUi, view) : CameraViewBounds(view);
+    return UiRectInBounds(*entity->ui, parentBounds);
+}
+
+std::vector<EntityId> Scene::SortedUiEntities() const {
+    struct Entry {
+        EntityId id = kNullEntity;
+        int zOrder = 0;
+        int depth = 0;
+        std::size_t index = 0;
+    };
+    std::vector<Entry> entries;
+    entries.reserve(m_Entities.size());
+    for (std::size_t i = 0; i < m_Entities.size(); ++i) {
+        const Entity& entity = m_Entities[i];
+        if (!entity.ui || !IsUiVisible(entity.id)) {
+            continue;
+        }
+        int depth = 0;
+        EntityId cursor = entity.parent;
+        while (cursor != kNullEntity && depth < 64) {
+            const Entity* ancestor = Find(cursor);
+            if (ancestor == nullptr) {
+                break;
+            }
+            ++depth;
+            cursor = ancestor->parent;
+        }
+        entries.push_back(Entry{entity.id, entity.ui->zOrder, depth, i});
+    }
+    std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+        if (a.zOrder != b.zOrder) {
+            return a.zOrder < b.zOrder;
+        }
+        if (a.depth != b.depth) {
+            return a.depth < b.depth;
+        }
+        return a.index < b.index;
+    });
+    std::vector<EntityId> result;
+    result.reserve(entries.size());
+    for (const Entry& entry : entries) {
+        result.push_back(entry.id);
+    }
+    return result;
+}
+
+void Scene::BeginPlay() {
+    m_UiFocus = kNullEntity;
+    m_UiHoldLeft = false;
+    m_UiHoldRight = false;
+    m_UiHoldUp = false;
+    m_UiHoldDown = false;
+    m_UiHoldSubmit = false;
+    m_UiHoldClick = false;
+    m_ParticlePools.clear();
+    for (Entity& entity : m_Entities) {
+        if (entity.animator) {
+            entity.animator->current.clear();
+            for (AnimatorParameter& parameter : entity.animator->parameters) {
+                parameter.trigger = false;
+            }
+        }
+        if (entity.ui) {
+            entity.ui->hovered = false;
+            entity.ui->focused = false;
+            entity.ui->clicked = false;
+        }
+    }
+}
+
+void Scene::AdvanceAnimators() {
+    for (Entity& entity : m_Entities) {
+        if (!entity.animator) {
+            continue;
+        }
+        AnimatorComponent& animator = *entity.animator;
+        const bool starting = animator.current.empty();
+        if (animator.current.empty()) {
+            animator.current = animator.entry;
+            if (animator.current.empty() && !animator.states.empty()) {
+                animator.current = animator.states.front().name;
+            }
+        }
+        const AnimatorState* state = FindState(animator, animator.current);
+        if (state == nullptr) {
+            continue;
+        }
+
+        const AnimatorTransition* taken = nullptr;
+        for (const AnimatorTransition& transition : state->transitions) {
+            if (transition.to.empty() || transition.conditions.empty()) {
+                continue;
+            }
+            bool matched = true;
+            for (const AnimatorCondition& condition : transition.conditions) {
+                if (!ConditionMatches(condition, animator)) {
+                    matched = false;
+                    break;
+                }
+            }
+            if (matched) {
+                taken = &transition;
+                break;
+            }
+        }
+
+        bool changed = false;
+        if (taken != nullptr) {
+            changed = taken->to != animator.current;
+            animator.current = taken->to;
+            for (const AnimatorCondition& condition : taken->conditions) {
+                if (condition.op != AnimatorCompare::True) {
+                    continue;
+                }
+                AnimatorParameter* parameter = FindParameter(animator, condition.parameter);
+                if (parameter != nullptr && parameter->type == AnimatorParamType::Trigger) {
+                    parameter->trigger = false;
+                }
+            }
+        }
+
+        const AnimatorState* landed = FindState(animator, animator.current);
+        if (landed != nullptr) {
+            ApplyClip(entity, landed->clip, changed || starting);
+        }
+    }
+}
+
+void Scene::UpdateUi(const ActionMap* actions, const OrthographicCamera* view, EventBus* events) {
+    for (Entity& entity : m_Entities) {
+        if (!entity.ui) {
+            continue;
+        }
+        entity.ui->hovered = false;
+        entity.ui->focused = false;
+        entity.ui->clicked = false;
+    }
+    if (view == nullptr) {
+        return;
+    }
+
+    const std::vector<EntityId> ordered = SortedUiEntities();
+
+    EntityId under = kNullEntity;
+    if (m_Pointer.over) {
+        for (auto it = ordered.rbegin(); it != ordered.rend(); ++it) {
+            const Entity* entity = Find(*it);
+            if (entity == nullptr || !entity->ui || entity->ui->kind != UiWidget::Button) {
+                continue;
+            }
+            if (PointInRect(UiEntityRect(entity->id, *view), m_Pointer.world)) {
+                under = entity->id;
+                break;
+            }
+        }
+    }
+    if (Entity* hovered = Find(under); hovered != nullptr && hovered->ui) {
+        hovered->ui->hovered = true;
+        m_UiFocus = hovered->id;
+    }
+
+    const auto activate = [&](Entity& entity) {
+        if (!entity.ui || entity.ui->clicked) {
+            return;
+        }
+        entity.ui->clicked = true;
+        m_UiFocus = entity.id;
+        if (events != nullptr) {
+            events->Enqueue(UiClickEvent{entity.id});
+        }
+    };
+
+    if (actions != nullptr && DirectionPressed(*actions, "ui_click", m_UiHoldClick)) {
+        if (Entity* target = Find(under); target != nullptr) {
+            activate(*target);
+        }
+    }
+
+    int dirX = 0;
+    int dirY = 0;
+    if (actions != nullptr) {
+        if (DirectionPressed(*actions, "ui_left", m_UiHoldLeft)) {
+            dirX -= 1;
+        }
+        if (DirectionPressed(*actions, "ui_right", m_UiHoldRight)) {
+            dirX += 1;
+        }
+        if (DirectionPressed(*actions, "ui_down", m_UiHoldDown)) {
+            dirY -= 1;
+        }
+        if (DirectionPressed(*actions, "ui_up", m_UiHoldUp)) {
+            dirY += 1;
+        }
+    }
+
+    if (dirX != 0 || dirY != 0) {
+        EntityId next = kNullEntity;
+        const Entity* from = Find(m_UiFocus);
+        if (from == nullptr || !from->ui || from->ui->kind != UiWidget::Button || !IsUiVisible(from->id)) {
+            float best = -1.0e9f;
+            for (const EntityId id : ordered) {
+                const Entity* entity = Find(id);
+                if (entity == nullptr || !entity->ui || entity->ui->kind != UiWidget::Button) {
+                    continue;
+                }
+                const glm::vec2 center = RectCenter(UiEntityRect(entity->id, *view));
+                const float score = -(center.x * static_cast<float>(dirX) + center.y * static_cast<float>(dirY));
+                if (score > best) {
+                    best = score;
+                    next = entity->id;
+                }
+            }
+        } else {
+            const glm::vec2 origin = RectCenter(UiEntityRect(from->id, *view));
+            float best = 1.0e9f;
+            for (const EntityId id : ordered) {
+                if (id == from->id) {
+                    continue;
+                }
+                const Entity* entity = Find(id);
+                if (entity == nullptr || !entity->ui || entity->ui->kind != UiWidget::Button) {
+                    continue;
+                }
+                const glm::vec2 delta = RectCenter(UiEntityRect(entity->id, *view)) - origin;
+                const float along = delta.x * static_cast<float>(dirX) + delta.y * static_cast<float>(dirY);
+                if (along <= 0.01f) {
+                    continue;
+                }
+                const float lateral = std::abs(delta.x * static_cast<float>(dirY) - delta.y * static_cast<float>(dirX));
+                const float score = lateral * 4.0f + along;
+                if (score < best) {
+                    best = score;
+                    next = entity->id;
+                }
+            }
+        }
+        if (next != kNullEntity) {
+            m_UiFocus = next;
+        }
+    }
+
+    if (actions != nullptr && DirectionPressed(*actions, "ui_submit", m_UiHoldSubmit)) {
+        if (Entity* focused = Find(m_UiFocus);
+            focused != nullptr && focused->ui && focused->ui->kind == UiWidget::Button && IsUiVisible(focused->id)) {
+            activate(*focused);
+        }
+    }
+
+    if (Entity* focused = Find(m_UiFocus);
+        focused != nullptr && focused->ui && focused->ui->kind == UiWidget::Button && IsUiVisible(focused->id)) {
+        focused->ui->focused = true;
+    }
+}
+
+void Scene::RenderUi(
+    Renderer2D& renderer,
+    const Font& font,
+    const OrthographicCamera& view,
+    const ResourceManager* resources) const {
+    const std::vector<EntityId> ordered = SortedUiEntities();
+    for (const EntityId id : ordered) {
+        const Entity* entity = Find(id);
+        if (entity == nullptr || !entity->ui) {
+            continue;
+        }
+        const UiComponent& widget = *entity->ui;
+        const Aabb bounds = UiEntityRect(id, view);
+        const glm::vec2 center = RectCenter(bounds);
+        const glm::vec2 size = bounds.max - bounds.min;
+
+        if (widget.kind == UiWidget::Label) {
+            DrawTextInBounds(renderer, font, widget.text, bounds, widget.textSize, widget.color, widget.textAlign);
+            continue;
+        }
+
+        const Texture* texture = nullptr;
+        glm::vec2 uvMin(0.0f, 0.0f);
+        glm::vec2 uvMax(1.0f, 1.0f);
+        if (resources != nullptr && !widget.asset.IsNull()) {
+            if (const SpriteAsset* sprite = resources->Get(widget.asset)) {
+                const TextureRegion region = sprite->Frame(widget.frame);
+                texture = region.texture;
+                uvMin = region.uvMin;
+                uvMax = region.uvMax;
+            }
+        }
+
+        if (widget.kind == UiWidget::Bar) {
+            renderer.DrawQuad(center, 0.0f, size, widget.color);
+            const float amount = std::clamp(widget.value, 0.0f, 1.0f);
+            const float fillWidth = size.x * amount;
+            if (fillWidth > 0.0f) {
+                renderer.DrawQuad(
+                    glm::vec2(bounds.min.x + fillWidth * 0.5f, center.y),
+                    0.0f,
+                    glm::vec2(fillWidth, size.y),
+                    widget.fill);
+            }
+        } else if (widget.kind == UiWidget::Image) {
+            if (texture != nullptr) {
+                renderer.DrawQuad(center, 0.0f, size, widget.color, texture, uvMin, uvMax);
+            } else {
+                renderer.DrawQuad(center, 0.0f, size, widget.color);
+            }
+        } else {
+            glm::vec4 color = widget.color;
+            if (widget.kind == UiWidget::Button && (widget.hovered || widget.focused)) {
+                if (widget.hoverColor.a > 0.0f) {
+                    color = widget.hoverColor;
+                } else {
+                    color.r = std::min(color.r + 0.16f, 1.0f);
+                    color.g = std::min(color.g + 0.16f, 1.0f);
+                    color.b = std::min(color.b + 0.16f, 1.0f);
+                }
+            }
+            if (texture != nullptr) {
+                renderer.DrawQuad(center, 0.0f, size, color, texture, uvMin, uvMax);
+            } else {
+                renderer.DrawQuad(center, 0.0f, size, color);
+            }
+        }
+
+        DrawBorder(renderer, bounds, widget.borderWidth, widget.borderColor);
+
+        if (widget.kind == UiWidget::Button || widget.kind == UiWidget::Bar) {
+            DrawTextInBounds(renderer, font, widget.text, bounds, widget.textSize, widget.textColor, widget.textAlign);
+        }
+    }
+}
+
+}  // namespace hyko

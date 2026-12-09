@@ -1,0 +1,34 @@
+# Build directories
+build/
+build-*/
+cmake-build-*/
+out/
+
+# Compiled binaries and artifacts
+*.exe
+*.dll
+*.so
+*.dylib
+*.a
+*.lib
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+
+# CMake / Ninja / clangd
+compile_commands.json
+CMakeUserPresets.json
+.cache/
+Testing/
+
+# Editor / runtime state
+imgui.ini
+
+# IDE / OS
+.vs/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,340 @@
+# Hyko Engine Scripting Guide
+
+Hyko games are scripted in **C++20** inside your project's `scripts/` directory. Scripts compile into a standalone shared library (`game.dll`, `game.so`, or `game.dylib`) that the editor loads and hot-reloads automatically.
+
+---
+
+## 1. Architecture & Isolation
+
+Game code includes **only** `#include "hyko/Behavior.h"`. Your script library does not link against the `hyko` engine library:
+
+- All engine calls cross a plain C-ABI function pointer table (`HykoHost`) wrapped by the ergonomic C++ `hyko::Context` class.
+- Only POD values and `EntityId` handles cross the DLL boundary — no engine globals or C++ ABI coupling.
+- Behavior instances live in `ScriptRuntime` outside `Scene`, so play-mode snapshots and hot reloads remain safe and leak-free.
+
+---
+
+## 2. Automatic Compilation & Hot Reload
+
+Hyko compiles scripts automatically in the background with no manual build button:
+
+- **Auto-discovery**: Drop any `.cpp`, `.cc`, or `.cxx` file into `<project>/scripts/src/`. `scripts/CMakeLists.txt` discovers all source files automatically using `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)` and `scripts/src/Register.cpp` exports every registered behavior via `HYKO_EXPORT_BEHAVIORS()`. You never need to edit `CMakeLists.txt` or `Register.cpp` when adding a new behavior.
+- **Automatic triggers**:
+  - **Window focus**: Switching back to the Hyko Editor after saving in your IDE immediately checks for modified, added, renamed, or deleted script files and starts a build.
+  - **Background polling**: While the editor is open (e.g., side-by-side with an IDE), it checks for source changes every 0.5 seconds.
+  - **Play mode**: Pressing **Play** waits for any in-progress or stale script build to finish, then automatically enters Play mode.
+  - **Queued rebuilds**: Saving another file while a build is already running queues a follow-up compile automatically.
+- **Fast incremental builds**: `ScriptBuild` skips CMake configure when `scripts/build/CMakeCache.txt` already exists and neither `CMakeLists.txt` nor the file list changed, running only `cmake --build`.
+- **Status feedback**: While compiling, the viewport toolbar displays `Compiling scripts...`. If compilation fails, it displays `Script errors` and logs compiler diagnostics to the Console panel. Fixing and saving the file triggers a fresh build automatically.
+- **Hot reload**: On a successful build, the library is staged to a temporary copy and loaded live. If you are currently in Play mode, reflected field values are preserved across the reload and `OnStart` runs on the new instances.
+
+---
+
+## 3. Quick Start
+
+Create a new file in `<project>/scripts/src/`, for example `scripts/src/Player.cpp`:
+
+```cpp
+#include "hyko/Behavior.h"
+
+namespace {
+
+struct Player : hyko::Behavior {
+    // Reflected fields appear in the Editor Inspector.
+    float moveSpeed = 6.0f;
+    float jumpImpulse = 8.0f;
+    hyko::EntityId hudLabel = hyko::kNullEntity;
+
+    void OnStart(hyko::Context& ctx) override {
+        ctx.Info("Player spawned on entity {}", ctx.Entity());
+    }
+
+    void OnUpdate(hyko::Context& ctx, float dt) override {
+        (void)dt;
+        const hyko::EntityId self = ctx.Entity();
+        const float axis = ctx.ActionValue("move_horizontal");
+
+        hyko::Vec2 vel = ctx.Velocity(self);
+        vel.x = axis * moveSpeed;
+        ctx.SetVelocity(self, vel);
+
+        if (ctx.IsActionPressed("jump")) {
+            ctx.ApplyImpulse(self, {0.0f, jumpImpulse});
+        }
+
+        ctx.SetFloat(self, "speed", std::abs(vel.x));
+    }
+};
+
+HYKO_BEHAVIOR(Player, HYKO_FIELD(moveSpeed), HYKO_FIELD(jumpImpulse), HYKO_FIELD(hudLabel));
+
+}  // namespace
+```
+
+Save the file and return to the Hyko Editor. Once compilation finishes, select any entity, open the Inspector, add a **Script** component, and choose `Player`.
+
+### Supported Reflected Field Types (`HYKO_FIELD`)
+
+| C++ Type | Inspector Widget |
+| --- | --- |
+| `bool` | Checkbox |
+| `int` | Integer drag/input |
+| `float` | Float drag/input |
+| `hyko::Vec2` | 2D vector input (`x`, `y`) |
+| `std::string` | Text input |
+| `hyko::EntityId` | Entity reference picker |
+
+---
+
+## 4. Lifecycle Callbacks
+
+Inherit from `hyko::Behavior` and override any callbacks you need:
+
+```cpp
+class Behavior {
+public:
+    virtual void OnStart(Context& ctx);
+    virtual void OnUpdate(Context& ctx, float dt);
+    virtual void OnDestroy(Context& ctx);
+    virtual void OnCollisionEnter(Context& ctx, EntityId other);
+    virtual void OnCollisionExit(Context& ctx, EntityId other);
+    virtual void OnEvent(Context& ctx, std::string_view name, std::string_view payload);
+};
+```
+
+- **`OnStart(ctx)`**: Called once when Play begins, when an entity/prefab with this behavior is spawned during Play, or after a live hot reload.
+- **`OnUpdate(ctx, dt)`**: Called every frame while playing. `dt` is the frame delta in seconds (clamped to `0.25s`).
+- **`OnDestroy(ctx)`**: Called before the behavior instance is destroyed (on entity destruction, `RemoveBehavior`, scene switch, hot reload, or Stop).
+- **`OnCollisionEnter(ctx, other)` / `OnCollisionExit(ctx, other)`**: Called when physics contacts (or AABB overlaps when no physics world is active) begin or end.
+- **`OnEvent(ctx, name, payload)`**: Called on all active behaviors when any script calls `ctx.EmitEvent(name, payload)`.
+
+---
+
+## 5. Value Types & Math Helpers
+
+### `hyko::Vec2`
+Supports arithmetic operators (`+`, `-`, `*`, `/`, `+=`, `-=`, `*=`, `/=`, unary `-`, `==`, `!=`, scalar multiplication on either side) and helpers:
+- `float LengthSq() const`
+- `float Length() const`
+- `Vec2 Normalized() const` (returns `{0, 0}` if length is near zero)
+- `static float Dot(Vec2 a, Vec2 b)`
+- `static float Distance(Vec2 a, Vec2 b)`
+- `static Vec2 Lerp(Vec2 a, Vec2 b, float t)`
+
+### `hyko::Color`
+RGBA floating-point color (`r`, `g`, `b`, `a`, each defaulting to `1.0f`).
+
+### `hyko::ComponentKind`
+Enum for runtime component queries and manipulation:
+`Transform`, `Sprite`, `Tilemap`, `BoxCollider`, `Rigidbody`, `Animator`, `Ui`, `Camera`, `ParticleEmitter`.
+
+### `hyko::PointerState`
+- `bool over` — true while the cursor is inside the game viewport.
+- `Vec2 world` — cursor position in world coordinates.
+- `bool left`, `right`, `middle` — mouse button states.
+- `float scrollY` — vertical scroll wheel delta for the frame.
+
+### `hyko::RayHit`
+- `bool hit`
+- `EntityId entity`
+- `Vec2 point` — world-space hit position.
+- `Vec2 normal` — surface normal at hit point.
+- `float fraction` — normalized distance along the ray (`0..1`).
+
+---
+
+## 6. `hyko::Context` API Reference
+
+### Logging
+Formatted with `std::format` and printed to the Editor Console:
+- `void Trace(fmt, args...)`
+- `void Info(fmt, args...)`
+- `void Warn(fmt, args...)`
+- `void Error(fmt, args...)`
+
+### Time
+- `float Time()` — elapsed play time in seconds since Play started.
+- `float DeltaTime()` — current frame's `dt` in seconds.
+
+### Entity & Hierarchy
+- `EntityId Entity()` — the entity this behavior is attached to.
+- `EntityId Create(std::string_view name, EntityId parent = kNullEntity)` — creates a new entity.
+- `void Destroy(EntityId id)` — destroys an entity and its subtree (safely deferred when called inside callbacks).
+- `bool Exists(EntityId id)` — returns true if `id` refers to a live entity.
+- `EntityId Find(std::string_view name)` — returns the first entity matching `name`, or `kNullEntity`.
+- `std::vector<EntityId> FindAll(std::string_view name)` — returns all entities matching `name`.
+- `std::string Name(EntityId id)` / `void SetName(EntityId id, std::string_view name)`
+- `EntityId Parent(EntityId id)` / `bool SetParent(EntityId id, EntityId parent)`
+- `int ChildCount(EntityId id)` / `EntityId ChildAt(EntityId id, int index)` / `std::vector<EntityId> Children(EntityId id)`
+
+### Transforms
+- `Vec2 Position(EntityId id)` / `void SetPosition(EntityId id, Vec2 value)` — local position (teleports physics bodies automatically).
+- `void Translate(EntityId id, Vec2 delta)` — adds `delta` to local position.
+- `float Rotation(EntityId id)` / `void SetRotation(EntityId id, float radians)` — local rotation in radians.
+- `Vec2 Scale(EntityId id)` / `void SetScale(EntityId id, Vec2 value)` — local scale.
+- `Vec2 WorldPosition(EntityId id)`
+- `float WorldRotation(EntityId id)`
+- `Vec2 WorldScale(EntityId id)`
+
+### Components & Behaviors
+- `bool HasComponent(EntityId id, ComponentKind kind)`
+- `bool AddComponent(EntityId id, ComponentKind kind)`
+- `bool RemoveComponent(EntityId id, ComponentKind kind)`
+- `bool HasBehavior(EntityId id, std::string_view name)`
+- `bool AddBehavior(EntityId id, std::string_view name)` — attaches a registered behavior with default fields and starts it if playing.
+- `bool RemoveBehavior(EntityId id, std::string_view name)` — invokes `OnDestroy` and removes the behavior.
+
+### Sprites & Sorting
+- `std::string Sprite(EntityId id)` / `void SetSprite(EntityId id, std::string_view path)` — sprite asset path (adds a `Sprite` component if missing).
+- `Color SpriteTint(EntityId id)` / `void SetSpriteTint(EntityId id, Color color)`
+- `int SpriteFrame(EntityId id)` / `void SetSpriteFrame(EntityId id, int frame)`
+- `std::string SpriteAnimation(EntityId id)` / `void SetSpriteAnimation(EntityId id, std::string_view clip)`
+- `std::string SortingLayer(EntityId id)` / `void SetSortingLayer(EntityId id, std::string_view layer)` — applies to Sprite, Tilemap, and ParticleEmitter components.
+- `int OrderInLayer(EntityId id)` / `void SetOrderInLayer(EntityId id, int order)`
+
+### Input & Pointer
+Actions are configured in `<project>/assets/input.json` (or the Editor's Input panel):
+- `bool IsActionHeld(std::string_view name)`
+- `bool IsActionPressed(std::string_view name)`
+- `bool IsActionReleased(std::string_view name)`
+- `float ActionValue(std::string_view name)` — axis or button value (`-1..1` or `0..1`).
+- `PointerState Pointer()`
+
+### Physics (Box2D)
+- `Vec2 Velocity(EntityId id)` / `void SetVelocity(EntityId id, Vec2 velocity)`
+- `void ApplyForce(EntityId id, Vec2 force)` — continuous force applied to the body's center.
+- `void ApplyImpulse(EntityId id, Vec2 impulse)` — instantaneous impulse applied to the body's center.
+- `float GravityScale(EntityId id)` / `void SetGravityScale(EntityId id, float scale)`
+- `float AngularVelocity(EntityId id)` / `void SetAngularVelocity(EntityId id, float radiansPerSecond)`
+- `RayHit Raycast(Vec2 origin, Vec2 translation)` — casts a ray from `origin` to `origin + translation`.
+
+### Animator
+- `void SetBool(EntityId id, std::string_view name, bool value)` / `bool GetBool(EntityId id, std::string_view name)`
+- `void SetFloat(EntityId id, std::string_view name, float value)` / `float GetFloat(EntityId id, std::string_view name)`
+- `void SetTrigger(EntityId id, std::string_view name)`
+- `std::string AnimatorState(EntityId id)` — current state name.
+
+### Camera
+- `EntityId PrimaryCamera()` — returns the current primary camera entity, or `kNullEntity`.
+- `void SetPrimaryCamera(EntityId id)` — marks `id` as the primary camera (clearing `primary` on others).
+- `float CameraSize(EntityId id)` / `void SetCameraSize(EntityId id, float size)` — half vertical view in world units.
+
+### Tilemap
+- `int TileAt(EntityId id, int x, int y)` — returns the frame index at cell `(x, y)` or `-1` if empty/out of bounds.
+- `void SetTile(EntityId id, int x, int y, int frame)` — sets cell `(x, y)` (`-1` clears the cell).
+
+### Particles
+- `float ParticleRate(EntityId id)` / `void SetParticleRate(EntityId id, float rate)` — particles spawned per second (`0` pauses emission).
+- `int ParticleCount(EntityId id)` — currently active particles for this emitter.
+- `void SetParticleColors(EntityId id, Color start, Color end)`
+
+### In-Game UI
+- `bool UiClicked(EntityId id)` — true on the frame a button widget was clicked or submitted.
+- `bool UiHovered(EntityId id)`
+- `bool UiFocused(EntityId id)`
+- `std::string UiText(EntityId id)` / `void SetUiText(EntityId id, std::string_view text)`
+- `float UiValue(EntityId id)` / `void SetUiValue(EntityId id, float value)` — bar fill (`0..1`).
+- `void SetUiColor(EntityId id, Color color)` — panel/button/bar background color.
+- `void SetUiFill(EntityId id, Color color)` — bar fill color.
+
+### Audio
+- `void PlaySound(std::string_view path, float volume = 1.0f)` — plays a sound asset (e.g., `"sounds/jump.wav"`).
+
+### Prefabs & Scene Management
+- `EntityId Instantiate(std::string_view path, Vec2 position)` — spawns a prefab (e.g., `"prefabs/bullet.prefab"`) at `position`.
+- `bool LoadScene(std::string_view id)` — schedules a runtime scene switch (e.g., `"scenes/level2.hyko"`).
+- `void DontDestroy(EntityId id)` — marks an entity and its descendants as persistent across runtime scene switches.
+
+### Progress & Save Files
+Key-value player progress stored in JSON save slots:
+- `void SetProgressBool(key, bool)` / `bool ProgressBool(key, fallback)`
+- `void SetProgressInt(key, int)` / `int ProgressInt(key, fallback)`
+- `void SetProgressFloat(key, float)` / `float ProgressFloat(key, fallback)`
+- `void SetProgressVec2(key, Vec2)` / `Vec2 ProgressVec2(key, fallback)`
+- `void SetProgressString(key, std::string_view)` / `std::string ProgressString(key, fallback)`
+- `bool SaveGame(std::string_view slot)` — writes progress to `<user-data>/Hyko/<project>/saves/<slot>.save.json`.
+- `bool LoadGame(std::string_view slot)` — loads progress from that slot.
+
+### Custom Script Events
+- `void EmitEvent(std::string_view name, std::string_view payload = {})` — broadcasts a named event with an optional string payload to all active behaviors via `Behavior::OnEvent`.
+
+---
+
+## 7. Practical Examples
+
+### Grounded Check with Raycast & Prefab Spawning
+
+```cpp
+#include "hyko/Behavior.h"
+
+namespace {
+
+struct Turret : hyko::Behavior {
+    float cooldown = 1.0f;
+    float timer = 0.0f;
+
+    void OnUpdate(hyko::Context& ctx, float dt) override {
+        timer -= dt;
+        const hyko::Vec2 origin = ctx.WorldPosition(ctx.Entity());
+        const hyko::RayHit hit = ctx.Raycast(origin, {10.0f, 0.0f});
+        if (hit.hit && ctx.Name(hit.entity) == "Player" && timer <= 0.0f) {
+            ctx.Instantiate("prefabs/bullet.prefab", origin + hyko::Vec2{0.6f, 0.0f});
+            ctx.PlaySound("sounds/shoot.wav", 0.8f);
+            timer = cooldown;
+        }
+    }
+};
+
+HYKO_BEHAVIOR(Turret, HYKO_FIELD(cooldown));
+
+}  // namespace
+```
+
+### Decoupled Score UI Using Custom Events
+
+```cpp
+#include "hyko/Behavior.h"
+#include <format>
+
+namespace {
+
+struct ScoreHud : hyko::Behavior {
+    int score = 0;
+
+    void OnEvent(hyko::Context& ctx, std::string_view name, std::string_view payload) override {
+        if (name == "coin_collected") {
+            score += 1;
+            ctx.SetUiText(ctx.Entity(), std::format("Coins: {}", score));
+            ctx.SetProgressInt("coins", score);
+        }
+        (void)payload;
+    }
+};
+
+HYKO_BEHAVIOR(ScoreHud, HYKO_FIELD(score));
+
+}  // namespace
+```
+
+### UI Button, Save/Load, and Scene Switching
+
+```cpp
+#include "hyko/Behavior.h"
+
+namespace {
+
+struct PlayButton : hyko::Behavior {
+    std::string targetScene = "scenes/level1.hyko";
+
+    void OnUpdate(hyko::Context& ctx, float) override {
+        if (ctx.UiClicked(ctx.Entity())) {
+            ctx.LoadGame("slot1");
+            ctx.LoadScene(targetScene);
+        }
+    }
+};
+
+HYKO_BEHAVIOR(PlayButton, HYKO_FIELD(targetScene));
+
+}  // namespace
+```

@@ -1,0 +1,15 @@
+add_executable(hyko_runtime src/main.cpp)
+target_link_libraries(hyko_runtime PRIVATE hyko nlohmann_json::nlohmann_json)
+target_compile_features(hyko_runtime PRIVATE cxx_std_20)
+
+if(WIN32)
+    if(MSVC)
+        target_link_options(hyko_runtime PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+    else()
+        target_link_options(hyko_runtime PRIVATE -mwindows)
+    endif()
+endif()
+
+hyko_set_warnings(hyko_runtime)
+hyko_set_sanitizers(hyko_runtime)
+hyko_copy_runtime_dlls(hyko_runtime)

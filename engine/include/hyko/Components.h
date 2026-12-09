@@ -1,0 +1,329 @@
+#pragma once
+
+#include "hyko/EntityId.h"
+#include "hyko/Font.h"
+#include "hyko/Handle.h"
+
+#include <glm/vec2.hpp>
+#include <glm/vec4.hpp>
+
+#include <string>
+#include <vector>
+
+namespace hyko {
+
+struct TransformComponent {
+    glm::vec2 position{0.0f, 0.0f};
+    float rotation = 0.0f;
+    glm::vec2 scale{1.0f, 1.0f};
+};
+
+// UV rectangle of a texture owned by ResourceManager. A null handle draws as a
+// solid tinted quad. Resolve the handle at the use site; do not store the pointer.
+struct SubTexture {
+    TextureHandle texture;
+    glm::vec2 uvMin{0.0f, 0.0f};
+    glm::vec2 uvMax{1.0f, 1.0f};
+};
+
+struct SpriteComponent {
+    glm::vec4 tint{1.0f, 1.0f, 1.0f, 1.0f};
+    // Empty path draws as a solid tinted quad. `asset` is the loaded file, when it resolved.
+    std::string spritePath;
+    SpriteHandle asset;
+    // Empty animation holds `frame` as a grid index. Otherwise `frame` is the position in that clip.
+    std::string animation;
+    int frame = 0;
+    // 0 uses the clip's own frames per second.
+    float framesPerSecond = 0.0f;
+    float accumulator = 0.0f;
+    std::string sortingLayer = "Default";
+    int orderInLayer = 0;
+    // Direct texture for callers that are not using a sprite file. Ignored while `asset` resolves.
+    SubTexture subTexture;
+};
+
+enum class ShapeKind {
+    Square,
+    Circle,
+    Triangle,
+    Diamond,
+    Hexagon,
+    Star,
+};
+
+struct ShapeComponent {
+    ShapeKind kind = ShapeKind::Square;
+    glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    std::string sortingLayer = "Default";
+    int orderInLayer = 0;
+
+    friend bool operator==(const ShapeComponent&, const ShapeComponent&) = default;
+};
+
+struct BoxColliderComponent {
+    // Local to the entity, in the same space as a sprite's unit quad.
+    // Half extents of 0.5 match a sprite before its transform scale.
+    glm::vec2 offset{0.0f, 0.0f};
+    glm::vec2 halfExtents{0.5f, 0.5f};
+    float friction = 0.3f;
+    float restitution = 0.0f;
+    float density = 1.0f;
+    // Overlaps report contacts and do not push.
+    bool sensor = false;
+    // A dynamic body can pass upward through this box and land on it from above.
+    bool oneWay = false;
+
+    friend bool operator==(const BoxColliderComponent&, const BoxColliderComponent&) = default;
+};
+
+enum class BodyType {
+    Static,
+    Kinematic,
+    Dynamic,
+};
+
+// A collider with no rigidbody is a static body. This component makes it dynamic or kinematic.
+struct RigidbodyComponent {
+    BodyType type = BodyType::Dynamic;
+    float gravityScale = 1.0f;
+    bool fixedRotation = false;
+    float linearDamping = 0.0f;
+
+    friend bool operator==(const RigidbodyComponent&, const RigidbodyComponent&) = default;
+};
+
+enum class AnimatorParamType {
+    Bool,
+    Float,
+    Trigger,
+};
+
+struct AnimatorParameter {
+    std::string name;
+    AnimatorParamType type = AnimatorParamType::Bool;
+    bool boolean = false;
+    float number = 0.0f;
+    // Set by scripts. Cleared when a transition that tests it fires. Not saved.
+    bool trigger = false;
+
+    friend bool operator==(const AnimatorParameter&, const AnimatorParameter&) = default;
+};
+
+enum class AnimatorCompare {
+    Greater,
+    Less,
+    True,
+    False,
+};
+
+struct AnimatorCondition {
+    std::string parameter;
+    AnimatorCompare op = AnimatorCompare::True;
+    float threshold = 0.0f;
+
+    friend bool operator==(const AnimatorCondition&, const AnimatorCondition&) = default;
+};
+
+struct AnimatorTransition {
+    std::string to;
+    std::vector<AnimatorCondition> conditions;
+
+    friend bool operator==(const AnimatorTransition&, const AnimatorTransition&) = default;
+};
+
+struct AnimatorState {
+    std::string name;
+    std::string clip;
+    std::vector<AnimatorTransition> transitions;
+
+    friend bool operator==(const AnimatorState&, const AnimatorState&) = default;
+};
+
+// Picks a sprite clip from parameters. `current` is runtime and is not saved.
+struct AnimatorComponent {
+    std::string entry = "Idle";
+    std::string current;
+    std::vector<AnimatorParameter> parameters;
+    std::vector<AnimatorState> states;
+
+    friend bool operator==(const AnimatorComponent&, const AnimatorComponent&) = default;
+};
+
+inline AnimatorComponent DefaultAnimator() {
+    AnimatorComponent animator;
+    animator.entry = "Idle";
+    AnimatorState idle;
+    idle.name = "Idle";
+    animator.states.push_back(std::move(idle));
+    AnimatorParameter speed;
+    speed.name = "speed";
+    speed.type = AnimatorParamType::Float;
+    animator.parameters.push_back(std::move(speed));
+    AnimatorParameter grounded;
+    grounded.name = "isGrounded";
+    grounded.type = AnimatorParamType::Bool;
+    grounded.boolean = true;
+    animator.parameters.push_back(std::move(grounded));
+    return animator;
+}
+
+enum class UiWidget {
+    Panel,
+    Label,
+    Button,
+    Bar,
+    Image,
+};
+
+// Anchored to the parent UI widget (if any) or the active camera view.
+// (0, 0) is bottom-left and (1, 1) is top-right. When anchorMin == anchorMax,
+// `size` is the widget's dimensions in world units; when stretched on an axis,
+// `size` is added to the anchor span (so 0 fills the anchor span exactly).
+// `hovered`, `focused`, and `clicked` last until the next scene update and are not saved.
+struct UiComponent {
+    UiWidget kind = UiWidget::Panel;
+    bool visible = true;
+    int zOrder = 0;
+    glm::vec2 anchorMin{0.5f, 0.5f};
+    glm::vec2 anchorMax{0.5f, 0.5f};
+    glm::vec2 pivot{0.5f, 0.5f};
+    glm::vec2 offset{0.0f, 0.0f};
+    glm::vec2 size{4.0f, 1.0f};
+    glm::vec4 color{0.16f, 0.18f, 0.22f, 0.92f};
+    glm::vec4 fill{0.35f, 0.75f, 0.40f, 1.0f};
+    // When alpha == 0, buttons lighten `color` automatically on hover/focus.
+    glm::vec4 hoverColor{0.0f, 0.0f, 0.0f, 0.0f};
+    float borderWidth = 0.0f;
+    glm::vec4 borderColor{1.0f, 1.0f, 1.0f, 0.35f};
+    std::string text;
+    float textSize = 0.45f;
+    glm::vec4 textColor{1.0f, 1.0f, 1.0f, 1.0f};
+    TextAlign textAlign = TextAlign::Center;
+    // Bar fill, clamped to 0..1 when drawn.
+    float value = 1.0f;
+    // Optional sprite for Image widgets or textured Panel/Button backgrounds.
+    std::string spritePath;
+    SpriteHandle asset;
+    int frame = 0;
+    bool hovered = false;
+    bool focused = false;
+    bool clicked = false;
+
+    bool operator==(const UiComponent& other) const {
+        return kind == other.kind && visible == other.visible && zOrder == other.zOrder &&
+            anchorMin == other.anchorMin && anchorMax == other.anchorMax && pivot == other.pivot &&
+            offset == other.offset && size == other.size && color == other.color && fill == other.fill &&
+            hoverColor == other.hoverColor && borderWidth == other.borderWidth && borderColor == other.borderColor &&
+            text == other.text && textSize == other.textSize && textColor == other.textColor &&
+            textAlign == other.textAlign && value == other.value && spritePath == other.spritePath &&
+            asset == other.asset && frame == other.frame;
+    }
+};
+
+struct CameraComponent {
+    // Half the vertical view, in the same units as OrthographicCamera::OrthographicSize.
+    // 10 shows 20 world units from top to bottom.
+    static constexpr float kDefaultOrthographicSize = 10.0f;
+    float orthographicSize = kDefaultOrthographicSize;
+    bool primary = false;
+};
+
+struct ParticleEmitterComponent {
+    // Particles are spawned in world space at the entity's current world
+    // position. Velocity is rotated by the entity's world rotation.
+    float spawnRate = 10.0f;
+    float lifetime = 1.0f;
+    glm::vec2 velocity{0.0f, 1.0f};
+    // Per-axis variance added to `velocity` at spawn.
+    glm::vec2 velocityVariance{0.0f, 0.0f};
+    // Gravity applied to velocity after spawn. Default 0.
+    float gravityScale = 0.0f;
+
+    glm::vec4 colorStart{1.0f, 1.0f, 1.0f, 1.0f};
+    glm::vec4 colorEnd{1.0f, 1.0f, 1.0f, 0.0f};
+    float sizeStart = 1.0f;
+    float sizeEnd = 1.0f;
+
+    int maxParticles = 128;
+
+    // Optional sprite to use for the quad.
+    std::string spritePath;
+    SpriteHandle asset;
+    int frame = 0;
+
+    std::string sortingLayer = "Default";
+    int orderInLayer = 0;
+
+    friend bool operator==(const ParticleEmitterComponent&, const ParticleEmitterComponent&) = default;
+};
+
+struct TilemapComponent {
+    int columns = 16;
+    int rows = 16;
+    float tileSize = 1.0f;
+    // Frame index per cell, row-major, y up. -1 is empty.
+    // Cell (0, 0) sits at the entity origin and extends by tileSize.
+    std::vector<int> cells;
+    // Empty path draws nothing. `asset` is the loaded sprite file, when it resolved.
+    std::string spritePath;
+    SpriteHandle asset;
+    std::string sortingLayer = "Default";
+    int orderInLayer = 0;
+
+    void Resize(int newColumns, int newRows);
+    int Get(int x, int y) const;
+    void Set(int x, int y, int frame);
+};
+
+// Values a behavior exposes to the inspector. Only the active type is used.
+enum class ScriptFieldType {
+    Bool,
+    Int,
+    Float,
+    Vec2,
+    String,
+    Entity,
+};
+
+struct ScriptField {
+    std::string name;
+    ScriptFieldType type = ScriptFieldType::Float;
+    bool boolean = false;
+    int integer = 0;
+    float number = 0.0f;
+    glm::vec2 vec{0.0f, 0.0f};
+    std::string text;
+    EntityId entity = kNullEntity;
+
+    bool operator==(const ScriptField& other) const {
+        if (name != other.name || type != other.type) {
+            return false;
+        }
+        switch (type) {
+        case ScriptFieldType::Bool:
+            return boolean == other.boolean;
+        case ScriptFieldType::Int:
+            return integer == other.integer;
+        case ScriptFieldType::Float:
+            return number == other.number;
+        case ScriptFieldType::Vec2:
+            return vec.x == other.vec.x && vec.y == other.vec.y;
+        case ScriptFieldType::String:
+            return text == other.text;
+        case ScriptFieldType::Entity:
+            return entity == other.entity;
+        }
+        return false;
+    }
+};
+
+// One behavior on an entity. Several can sit on the same entity, each name once.
+struct ScriptComponent {
+    std::string behavior;
+    std::vector<ScriptField> fields;
+
+    bool operator==(const ScriptComponent& other) const { return behavior == other.behavior && fields == other.fields; }
+};
+
+}  // namespace hyko

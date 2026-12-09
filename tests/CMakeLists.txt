@@ -1,0 +1,95 @@
+add_executable(lifetime src/Lifetime.cpp)
+target_link_libraries(lifetime PRIVATE hyko)
+target_compile_features(lifetime PRIVATE cxx_std_20)
+
+hyko_set_warnings(lifetime)
+hyko_set_sanitizers(lifetime)
+hyko_copy_runtime_dlls(lifetime)
+
+add_executable(camera src/Camera.cpp)
+target_link_libraries(camera PRIVATE hyko)
+target_compile_features(camera PRIVATE cxx_std_20)
+
+hyko_set_warnings(camera)
+hyko_set_sanitizers(camera)
+hyko_copy_runtime_dlls(camera)
+
+add_executable(sorting src/Sorting.cpp)
+target_link_libraries(sorting PRIVATE hyko)
+target_compile_features(sorting PRIVATE cxx_std_20)
+
+hyko_set_warnings(sorting)
+hyko_set_sanitizers(sorting)
+hyko_copy_runtime_dlls(sorting)
+
+add_executable(events src/Events.cpp)
+target_link_libraries(events PRIVATE hyko)
+target_compile_features(events PRIVATE cxx_std_20)
+
+hyko_set_warnings(events)
+hyko_set_sanitizers(events)
+hyko_copy_runtime_dlls(events)
+
+add_library(sample_behaviors SHARED behaviors/Sample.cpp)
+target_include_directories(sample_behaviors PRIVATE ${CMAKE_SOURCE_DIR}/engine/include)
+target_compile_features(sample_behaviors PRIVATE cxx_std_20)
+set_target_properties(sample_behaviors PROPERTIES PREFIX "" OUTPUT_NAME "sample_behaviors")
+hyko_set_warnings(sample_behaviors)
+hyko_set_sanitizers(sample_behaviors)
+
+add_executable(prefabs src/Prefabs.cpp)
+target_link_libraries(prefabs PRIVATE hyko)
+target_compile_features(prefabs PRIVATE cxx_std_20)
+hyko_set_warnings(prefabs)
+hyko_set_sanitizers(prefabs)
+hyko_copy_runtime_dlls(prefabs)
+
+add_executable(scripts src/Scripts.cpp)
+target_link_libraries(scripts PRIVATE hyko)
+target_compile_features(scripts PRIVATE cxx_std_20)
+add_dependencies(scripts sample_behaviors)
+add_custom_command(
+    TARGET scripts POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:sample_behaviors> $<TARGET_FILE_DIR:scripts>
+    VERBATIM
+)
+hyko_set_warnings(scripts)
+hyko_set_sanitizers(scripts)
+hyko_copy_runtime_dlls(scripts)
+
+add_executable(animator src/Animator.cpp)
+target_link_libraries(animator PRIVATE hyko)
+target_compile_features(animator PRIVATE cxx_std_20)
+hyko_set_warnings(animator)
+hyko_set_sanitizers(animator)
+hyko_copy_runtime_dlls(animator)
+
+add_executable(physics src/Physics.cpp)
+target_link_libraries(physics PRIVATE hyko)
+target_compile_features(physics PRIVATE cxx_std_20)
+hyko_set_warnings(physics)
+hyko_set_sanitizers(physics)
+hyko_copy_runtime_dlls(physics)
+
+add_executable(stage_g src/StageG.cpp)
+target_link_libraries(stage_g PRIVATE hyko)
+target_compile_features(stage_g PRIVATE cxx_std_20)
+
+hyko_set_warnings(stage_g)
+hyko_set_sanitizers(stage_g)
+hyko_copy_runtime_dlls(stage_g)
+
+add_executable(ui src/Ui.cpp)
+target_link_libraries(ui PRIVATE hyko)
+target_compile_features(ui PRIVATE cxx_std_20)
+hyko_set_warnings(ui)
+hyko_set_sanitizers(ui)
+hyko_copy_runtime_dlls(ui)
+
+add_executable(text src/Text.cpp)
+target_link_libraries(text PRIVATE hyko)
+target_compile_features(text PRIVATE cxx_std_20)
+
+hyko_set_warnings(text)
+hyko_set_sanitizers(text)
+hyko_copy_runtime_dlls(text)

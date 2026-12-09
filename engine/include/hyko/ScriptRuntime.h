@@ -1,0 +1,82 @@
+#pragma once
+
+#include "hyko/Behavior.h"
+#include "hyko/Scene.h"
+
+#include <glm/vec4.hpp>
+
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace hyko {
+
+class ActionMap;
+class AudioEngine;
+class PhysicsWorld;
+class ResourceManager;
+
+// Loads a game shared library, keeps behavior instances off the scene, and
+// calls them during play. Scene copies stay free of pointers into the library.
+class ScriptRuntime {
+public:
+    struct Services {
+        Scene* scene = nullptr;
+        const ActionMap* actions = nullptr;
+        PhysicsWorld* physics = nullptr;
+        ResourceManager* resources = nullptr;
+        AudioEngine* audio = nullptr;
+        std::function<std::filesystem::path(std::string_view id)> resolve;
+        std::function<EntityId(std::string_view path, Vec2 position)> instantiate;
+        std::function<SpriteHandle(std::string_view id)> spriteFromId;
+        // Maps a save slot name to a full file path.
+        std::function<std::filesystem::path(std::string_view slot)> saveSlotPath;
+    };
+
+    ScriptRuntime();
+    ~ScriptRuntime();
+
+    ScriptRuntime(const ScriptRuntime&) = delete;
+    ScriptRuntime& operator=(const ScriptRuntime&) = delete;
+
+    void Bind(Services services);
+
+    // In-process behaviors, used by tests. A loaded library does not replace these.
+    void Register(const HykoBehaviorDesc& desc);
+
+    // Copies the library to a temp name, then loads that copy.
+    // While playing, reflected fields are kept and OnStart runs again.
+    // A failed load leaves the previous library in place.
+    bool Load(const std::filesystem::path& libraryPath);
+    void Unload();
+
+    bool IsPlaying() const;
+    void Start();
+    void Tick(float dt);
+    // OnCollisionEnter and OnCollisionExit from the last physics step. No-op without a physics world.
+    void DispatchPhysics();
+    void Stop();
+
+    // Applies queued runtime scene switches made by scripts.
+    // Returns the number of switches applied.
+    std::size_t ApplySceneSwitches(std::size_t maxLoads, glm::vec4& clearColor);
+
+    const std::vector<std::string>& BehaviorNames() const;
+    bool HasBehavior(std::string_view name) const;
+    bool FillDefaults(ScriptComponent& component) const;
+    // Adds missing reflected fields and drops ones the behavior no longer has.
+    void MergeFields(ScriptComponent& component) const;
+    void PushFields(EntityId id);
+    void PullFields(EntityId id);
+    // OnDestroy for that behavior, without removing the component or the entity.
+    void RemoveInstance(EntityId id, std::string_view behavior);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> m_Impl;
+};
+
+}  // namespace hyko

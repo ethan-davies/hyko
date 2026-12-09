@@ -1,0 +1,1169 @@
+#include "hyko/SceneSerializer.h"
+
+#include "hyko/Log.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <fstream>
+#include <unordered_set>
+#include <utility>
+
+namespace hyko {
+namespace {
+
+constexpr int kVersion = 2;
+constexpr int kMinMapSize = 1;
+constexpr int kMaxMapSize = 256;
+
+using json = nlohmann::json;
+
+json WriteVec2(const glm::vec2& value) {
+    return json::array({value.x, value.y});
+}
+
+json WriteVec4(const glm::vec4& value) {
+    return json::array({value.x, value.y, value.z, value.w});
+}
+
+bool ReadFloat(const json& value, float& out) {
+    if (!value.is_number()) {
+        return false;
+    }
+    out = value.get<float>();
+    return true;
+}
+
+bool ReadVec2(const json& value, glm::vec2& out) {
+    if (!value.is_array() || value.size() < 2) {
+        return false;
+    }
+    float x = 0.0f;
+    float y = 0.0f;
+    if (!ReadFloat(value.at(0), x) || !ReadFloat(value.at(1), y)) {
+        return false;
+    }
+    out = glm::vec2(x, y);
+    return true;
+}
+
+bool ReadVec4(const json& value, glm::vec4& out) {
+    if (!value.is_array() || value.size() < 4) {
+        return false;
+    }
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float w = 0.0f;
+    if (!ReadFloat(value.at(0), x) || !ReadFloat(value.at(1), y) || !ReadFloat(value.at(2), z) ||
+        !ReadFloat(value.at(3), w)) {
+        return false;
+    }
+    out = glm::vec4(x, y, z, w);
+    return true;
+}
+
+bool ReadInt(const json& value, int& out) {
+    if (!value.is_number_integer()) {
+        return false;
+    }
+    out = value.get<int>();
+    return true;
+}
+
+bool ReadId(const json& value, EntityId& out) {
+    if (!value.is_number_integer() && !value.is_number_unsigned()) {
+        return false;
+    }
+    if (value.is_number_integer() && value.get<std::int64_t>() < 0) {
+        return false;
+    }
+    out = value.get<EntityId>();
+    return true;
+}
+
+std::string ReadString(const json& object, const char* key);
+
+const char* BodyTypeName(BodyType type) {
+    switch (type) {
+    case BodyType::Kinematic:
+        return "kinematic";
+    case BodyType::Dynamic:
+        return "dynamic";
+    case BodyType::Static:
+        break;
+    }
+    return "static";
+}
+
+BodyType ReadBodyType(const json& value) {
+    if (!value.is_string()) {
+        return BodyType::Dynamic;
+    }
+    const std::string name = value.get<std::string>();
+    if (name == "static") {
+        return BodyType::Static;
+    }
+    if (name == "kinematic") {
+        return BodyType::Kinematic;
+    }
+    return BodyType::Dynamic;
+}
+
+const char* ParamTypeName(AnimatorParamType type) {
+    switch (type) {
+    case AnimatorParamType::Float:
+        return "float";
+    case AnimatorParamType::Trigger:
+        return "trigger";
+    case AnimatorParamType::Bool:
+        break;
+    }
+    return "bool";
+}
+
+AnimatorParamType ReadParamType(const json& value) {
+    if (!value.is_string()) {
+        return AnimatorParamType::Bool;
+    }
+    const std::string name = value.get<std::string>();
+    if (name == "float") {
+        return AnimatorParamType::Float;
+    }
+    if (name == "trigger") {
+        return AnimatorParamType::Trigger;
+    }
+    return AnimatorParamType::Bool;
+}
+
+const char* CompareName(AnimatorCompare op) {
+    switch (op) {
+    case AnimatorCompare::Less:
+        return "less";
+    case AnimatorCompare::True:
+        return "true";
+    case AnimatorCompare::False:
+        return "false";
+    case AnimatorCompare::Greater:
+        break;
+    }
+    return "greater";
+}
+
+AnimatorCompare ReadCompare(const json& value) {
+    if (!value.is_string()) {
+        return AnimatorCompare::True;
+    }
+    const std::string name = value.get<std::string>();
+    if (name == "greater") {
+        return AnimatorCompare::Greater;
+    }
+    if (name == "less") {
+        return AnimatorCompare::Less;
+    }
+    if (name == "false") {
+        return AnimatorCompare::False;
+    }
+    return AnimatorCompare::True;
+}
+
+const char* WidgetName(UiWidget kind) {
+    switch (kind) {
+    case UiWidget::Label:
+        return "label";
+    case UiWidget::Button:
+        return "button";
+    case UiWidget::Bar:
+        return "bar";
+    case UiWidget::Image:
+        return "image";
+    case UiWidget::Panel:
+        break;
+    }
+    return "panel";
+}
+
+UiWidget ReadWidget(const json& value) {
+    if (!value.is_string()) {
+        return UiWidget::Panel;
+    }
+    const std::string name = value.get<std::string>();
+    if (name == "label") {
+        return UiWidget::Label;
+    }
+    if (name == "button") {
+        return UiWidget::Button;
+    }
+    if (name == "bar") {
+        return UiWidget::Bar;
+    }
+    if (name == "image") {
+        return UiWidget::Image;
+    }
+    return UiWidget::Panel;
+}
+
+const char* TextAlignName(TextAlign align) {
+    switch (align) {
+    case TextAlign::Left:
+        return "left";
+    case TextAlign::Right:
+        return "right";
+    case TextAlign::Center:
+        break;
+    }
+    return "center";
+}
+
+TextAlign ReadTextAlign(const json& value) {
+    if (!value.is_string()) {
+        return TextAlign::Center;
+    }
+    const std::string name = value.get<std::string>();
+    if (name == "left") {
+        return TextAlign::Left;
+    }
+    if (name == "right") {
+        return TextAlign::Right;
+    }
+    return TextAlign::Center;
+}
+
+json WriteAnimator(const AnimatorComponent& animator) {
+    json node;
+    node["entry"] = animator.entry;
+    json parameters = json::array();
+    for (const AnimatorParameter& parameter : animator.parameters) {
+        json item;
+        item["name"] = parameter.name;
+        item["type"] = ParamTypeName(parameter.type);
+        item["bool"] = parameter.boolean;
+        item["float"] = parameter.number;
+        parameters.push_back(std::move(item));
+    }
+    node["parameters"] = std::move(parameters);
+    json states = json::array();
+    for (const AnimatorState& state : animator.states) {
+        json item;
+        item["name"] = state.name;
+        item["clip"] = state.clip;
+        json transitions = json::array();
+        for (const AnimatorTransition& transition : state.transitions) {
+            json edge;
+            edge["to"] = transition.to;
+            json conditions = json::array();
+            for (const AnimatorCondition& condition : transition.conditions) {
+                json test;
+                test["parameter"] = condition.parameter;
+                test["op"] = CompareName(condition.op);
+                test["threshold"] = condition.threshold;
+                conditions.push_back(std::move(test));
+            }
+            edge["conditions"] = std::move(conditions);
+            transitions.push_back(std::move(edge));
+        }
+        item["transitions"] = std::move(transitions);
+        states.push_back(std::move(item));
+    }
+    node["states"] = std::move(states);
+    return node;
+}
+
+AnimatorComponent ReadAnimator(const json& node) {
+    AnimatorComponent animator;
+    animator.entry = ReadString(node, "entry");
+    if (node.contains("parameters") && node.at("parameters").is_array()) {
+        for (const json& item : node.at("parameters")) {
+            if (!item.is_object()) {
+                continue;
+            }
+            AnimatorParameter parameter;
+            parameter.name = ReadString(item, "name");
+            if (parameter.name.empty()) {
+                continue;
+            }
+            parameter.type = item.contains("type") ? ReadParamType(item.at("type")) : AnimatorParamType::Bool;
+            if (item.contains("bool") && item.at("bool").is_boolean()) {
+                parameter.boolean = item.at("bool").get<bool>();
+            }
+            if (item.contains("float") && item.at("float").is_number()) {
+                parameter.number = item.at("float").get<float>();
+            }
+            animator.parameters.push_back(std::move(parameter));
+        }
+    }
+    if (node.contains("states") && node.at("states").is_array()) {
+        for (const json& item : node.at("states")) {
+            if (!item.is_object()) {
+                continue;
+            }
+            AnimatorState state;
+            state.name = ReadString(item, "name");
+            state.clip = ReadString(item, "clip");
+            if (state.name.empty()) {
+                continue;
+            }
+            if (item.contains("transitions") && item.at("transitions").is_array()) {
+                for (const json& edge : item.at("transitions")) {
+                    if (!edge.is_object()) {
+                        continue;
+                    }
+                    AnimatorTransition transition;
+                    transition.to = ReadString(edge, "to");
+                    if (edge.contains("conditions") && edge.at("conditions").is_array()) {
+                        for (const json& test : edge.at("conditions")) {
+                            if (!test.is_object()) {
+                                continue;
+                            }
+                            AnimatorCondition condition;
+                            condition.parameter = ReadString(test, "parameter");
+                            condition.op = test.contains("op") ? ReadCompare(test.at("op")) : AnimatorCompare::True;
+                            if (test.contains("threshold") && test.at("threshold").is_number()) {
+                                condition.threshold = test.at("threshold").get<float>();
+                            }
+                            transition.conditions.push_back(std::move(condition));
+                        }
+                    }
+                    state.transitions.push_back(std::move(transition));
+                }
+            }
+            animator.states.push_back(std::move(state));
+        }
+    }
+    return animator;
+}
+
+RigidbodyComponent ReadRigidbody(const json& node) {
+    RigidbodyComponent body;
+    body.type = node.contains("type") ? ReadBodyType(node.at("type")) : BodyType::Dynamic;
+    if (node.contains("gravityScale") && node.at("gravityScale").is_number()) {
+        body.gravityScale = node.at("gravityScale").get<float>();
+    }
+    if (node.contains("fixedRotation") && node.at("fixedRotation").is_boolean()) {
+        body.fixedRotation = node.at("fixedRotation").get<bool>();
+    }
+    if (node.contains("linearDamping") && node.at("linearDamping").is_number()) {
+        body.linearDamping = node.at("linearDamping").get<float>();
+    }
+    return body;
+}
+
+json WriteUi(const UiComponent& widget) {
+    json node;
+    node["kind"] = WidgetName(widget.kind);
+    node["visible"] = widget.visible;
+    node["zOrder"] = widget.zOrder;
+    node["anchorMin"] = WriteVec2(widget.anchorMin);
+    node["anchorMax"] = WriteVec2(widget.anchorMax);
+    node["pivot"] = WriteVec2(widget.pivot);
+    node["offset"] = WriteVec2(widget.offset);
+    node["size"] = WriteVec2(widget.size);
+    node["color"] = WriteVec4(widget.color);
+    node["fill"] = WriteVec4(widget.fill);
+    node["hoverColor"] = WriteVec4(widget.hoverColor);
+    node["borderWidth"] = widget.borderWidth;
+    node["borderColor"] = WriteVec4(widget.borderColor);
+    node["text"] = widget.text;
+    node["textSize"] = widget.textSize;
+    node["textColor"] = WriteVec4(widget.textColor);
+    node["textAlign"] = TextAlignName(widget.textAlign);
+    node["value"] = widget.value;
+    if (!widget.spritePath.empty()) {
+        node["sprite"] = widget.spritePath;
+        node["frame"] = widget.frame;
+    }
+    return node;
+}
+
+std::string ReadString(const json& object, const char* key);
+SpriteHandle ResolveSprite(const SceneAssetLookup& assets, const std::string& id, const std::string& entityName);
+
+UiComponent ReadUi(const json& node, const SceneAssetLookup& assets, const std::string& entityName) {
+    UiComponent widget;
+    widget.kind = node.contains("kind") ? ReadWidget(node.at("kind")) : UiWidget::Panel;
+    if (node.contains("visible") && node.at("visible").is_boolean()) {
+        widget.visible = node.at("visible").get<bool>();
+    }
+    if (node.contains("zOrder") && node.at("zOrder").is_number_integer()) {
+        widget.zOrder = node.at("zOrder").get<int>();
+    }
+    if (node.contains("anchorMin")) {
+        ReadVec2(node.at("anchorMin"), widget.anchorMin);
+    }
+    if (node.contains("anchorMax")) {
+        ReadVec2(node.at("anchorMax"), widget.anchorMax);
+    }
+    if (node.contains("pivot")) {
+        ReadVec2(node.at("pivot"), widget.pivot);
+    }
+    if (node.contains("offset")) {
+        ReadVec2(node.at("offset"), widget.offset);
+    }
+    if (node.contains("size")) {
+        ReadVec2(node.at("size"), widget.size);
+    }
+    if (node.contains("color")) {
+        ReadVec4(node.at("color"), widget.color);
+    }
+    if (node.contains("fill")) {
+        ReadVec4(node.at("fill"), widget.fill);
+    }
+    if (node.contains("hoverColor")) {
+        ReadVec4(node.at("hoverColor"), widget.hoverColor);
+    }
+    if (node.contains("borderWidth") && node.at("borderWidth").is_number()) {
+        widget.borderWidth = std::max(node.at("borderWidth").get<float>(), 0.0f);
+    }
+    if (node.contains("borderColor")) {
+        ReadVec4(node.at("borderColor"), widget.borderColor);
+    }
+    widget.text = ReadString(node, "text");
+    if (node.contains("textSize") && node.at("textSize").is_number()) {
+        widget.textSize = node.at("textSize").get<float>();
+    }
+    if (node.contains("textColor")) {
+        ReadVec4(node.at("textColor"), widget.textColor);
+    }
+    if (node.contains("textAlign")) {
+        widget.textAlign = ReadTextAlign(node.at("textAlign"));
+    }
+    if (node.contains("value") && node.at("value").is_number()) {
+        widget.value = node.at("value").get<float>();
+    }
+    widget.spritePath = ReadString(node, "sprite");
+    if (!widget.spritePath.empty()) {
+        widget.asset = ResolveSprite(assets, widget.spritePath, entityName);
+    }
+    if (node.contains("frame") && node.at("frame").is_number_integer()) {
+        widget.frame = node.at("frame").get<int>();
+    }
+    return widget;
+}
+
+std::string ReadString(const json& object, const char* key) {
+    if (!object.contains(key) || object.at(key).is_null() || !object.at(key).is_string()) {
+        return {};
+    }
+    return object.at(key).get<std::string>();
+}
+
+SpriteHandle ResolveSprite(const SceneAssetLookup& assets, const std::string& id, const std::string& entityName) {
+    if (id.empty()) {
+        return {};
+    }
+    const SpriteHandle sprite = assets.spriteFromId ? assets.spriteFromId(id) : SpriteHandle{};
+    if (sprite.IsNull()) {
+        Warn("Entity '{}' is missing sprite '{}'", entityName, id);
+    }
+    return sprite;
+}
+
+const char* ScriptTypeName(ScriptFieldType type) {
+    switch (type) {
+    case ScriptFieldType::Bool:
+        return "bool";
+    case ScriptFieldType::Int:
+        return "int";
+    case ScriptFieldType::Float:
+        return "float";
+    case ScriptFieldType::Vec2:
+        return "vec2";
+    case ScriptFieldType::String:
+        return "string";
+    case ScriptFieldType::Entity:
+        return "entity";
+    }
+    return "float";
+}
+
+bool ScriptTypeFromName(const std::string& name, ScriptFieldType& out) {
+    if (name == "bool") {
+        out = ScriptFieldType::Bool;
+        return true;
+    }
+    if (name == "int") {
+        out = ScriptFieldType::Int;
+        return true;
+    }
+    if (name == "float") {
+        out = ScriptFieldType::Float;
+        return true;
+    }
+    if (name == "vec2") {
+        out = ScriptFieldType::Vec2;
+        return true;
+    }
+    if (name == "string") {
+        out = ScriptFieldType::String;
+        return true;
+    }
+    if (name == "entity") {
+        out = ScriptFieldType::Entity;
+        return true;
+    }
+    return false;
+}
+
+json WriteScripts(const Entity& entity) {
+    json scripts = json::array();
+    for (const ScriptComponent& script : entity.scripts) {
+        json node;
+        node["behavior"] = script.behavior;
+        json fields = json::array();
+        for (const ScriptField& field : script.fields) {
+            json item;
+            item["name"] = field.name;
+            item["type"] = ScriptTypeName(field.type);
+            switch (field.type) {
+            case ScriptFieldType::Bool:
+                item["value"] = field.boolean;
+                break;
+            case ScriptFieldType::Int:
+                item["value"] = field.integer;
+                break;
+            case ScriptFieldType::Float:
+                item["value"] = field.number;
+                break;
+            case ScriptFieldType::Vec2:
+                item["value"] = WriteVec2(field.vec);
+                break;
+            case ScriptFieldType::String:
+                item["value"] = field.text;
+                break;
+            case ScriptFieldType::Entity:
+                item["value"] = field.entity;
+                break;
+            }
+            fields.push_back(std::move(item));
+        }
+        node["fields"] = std::move(fields);
+        scripts.push_back(std::move(node));
+    }
+    return scripts;
+}
+
+void ReadScripts(const json& node, Entity& entity) {
+    if (!node.contains("scripts") || !node.at("scripts").is_array()) {
+        return;
+    }
+    for (const json& item : node.at("scripts")) {
+        if (!item.is_object()) {
+            continue;
+        }
+        ScriptComponent script;
+        script.behavior = ReadString(item, "behavior");
+        if (script.behavior.empty()) {
+            continue;
+        }
+        if (item.contains("fields") && item.at("fields").is_array()) {
+            for (const json& fieldNode : item.at("fields")) {
+                if (!fieldNode.is_object()) {
+                    continue;
+                }
+                ScriptField field;
+                field.name = ReadString(fieldNode, "name");
+                if (field.name.empty()) {
+                    continue;
+                }
+                const std::string typeName = ReadString(fieldNode, "type");
+                if (!ScriptTypeFromName(typeName, field.type)) {
+                    Warn("Script '{}' on '{}' has unknown field type '{}'", script.behavior, entity.name, typeName);
+                    continue;
+                }
+                const json value = fieldNode.contains("value") ? fieldNode.at("value") : json();
+                switch (field.type) {
+                case ScriptFieldType::Bool:
+                    if (value.is_boolean()) {
+                        field.boolean = value.get<bool>();
+                    }
+                    break;
+                case ScriptFieldType::Int:
+                    ReadInt(value, field.integer);
+                    break;
+                case ScriptFieldType::Float:
+                    if (value.is_number()) {
+                        field.number = value.get<float>();
+                    }
+                    break;
+                case ScriptFieldType::Vec2:
+                    ReadVec2(value, field.vec);
+                    break;
+                case ScriptFieldType::String:
+                    if (value.is_string()) {
+                        field.text = value.get<std::string>();
+                    }
+                    break;
+                case ScriptFieldType::Entity:
+                    ReadId(value, field.entity);
+                    break;
+                }
+                script.fields.push_back(std::move(field));
+            }
+        }
+        entity.scripts.push_back(std::move(script));
+    }
+}
+
+}  // namespace
+
+json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
+    (void)assets;
+    json node;
+    node["id"] = entity.id;
+    node["parent"] = entity.parent;
+    node["name"] = entity.name;
+    if (entity.persistent) {
+        node["persistent"] = true;
+    }
+
+    if (entity.transform) {
+        json transform;
+        transform["position"] = WriteVec2(entity.transform->position);
+        transform["rotation"] = entity.transform->rotation;
+        transform["scale"] = WriteVec2(entity.transform->scale);
+        node["transform"] = std::move(transform);
+    }
+
+    if (entity.sprite) {
+        json sprite;
+        sprite["tint"] = WriteVec4(entity.sprite->tint);
+        if (!entity.sprite->spritePath.empty()) {
+            sprite["sprite"] = entity.sprite->spritePath;
+        }
+        if (!entity.sprite->animation.empty()) {
+            sprite["animation"] = entity.sprite->animation;
+        }
+        sprite["frame"] = entity.sprite->frame;
+        sprite["framesPerSecond"] = entity.sprite->framesPerSecond;
+        sprite["accumulator"] = entity.sprite->accumulator;
+        sprite["sortingLayer"] = entity.sprite->sortingLayer;
+        sprite["order"] = entity.sprite->orderInLayer;
+        node["sprite"] = std::move(sprite);
+    }
+
+    if (entity.shape) {
+        json shape;
+        const char* kind = "square";
+        switch (entity.shape->kind) {
+        case ShapeKind::Square: kind = "square"; break;
+        case ShapeKind::Circle: kind = "circle"; break;
+        case ShapeKind::Triangle: kind = "triangle"; break;
+        case ShapeKind::Diamond: kind = "diamond"; break;
+        case ShapeKind::Hexagon: kind = "hexagon"; break;
+        case ShapeKind::Star: kind = "star"; break;
+        }
+        shape["kind"] = kind;
+        shape["color"] = WriteVec4(entity.shape->color);
+        shape["sortingLayer"] = entity.shape->sortingLayer;
+        shape["order"] = entity.shape->orderInLayer;
+        node["shape"] = std::move(shape);
+    }
+
+    if (entity.tilemap) {
+        json tilemap;
+        tilemap["columns"] = entity.tilemap->columns;
+        tilemap["rows"] = entity.tilemap->rows;
+        tilemap["tileSize"] = entity.tilemap->tileSize;
+        if (!entity.tilemap->spritePath.empty()) {
+            tilemap["sprite"] = entity.tilemap->spritePath;
+        }
+        tilemap["sortingLayer"] = entity.tilemap->sortingLayer;
+        tilemap["order"] = entity.tilemap->orderInLayer;
+        json cells = json::array();
+        for (int cell : entity.tilemap->cells) {
+            cells.push_back(cell);
+        }
+        tilemap["cells"] = std::move(cells);
+        node["tilemap"] = std::move(tilemap);
+    }
+
+    if (entity.collider) {
+        json collider;
+        collider["offset"] = WriteVec2(entity.collider->offset);
+        collider["halfExtents"] = WriteVec2(entity.collider->halfExtents);
+        collider["friction"] = entity.collider->friction;
+        collider["restitution"] = entity.collider->restitution;
+        collider["density"] = entity.collider->density;
+        collider["sensor"] = entity.collider->sensor;
+        collider["oneWay"] = entity.collider->oneWay;
+        node["collider"] = std::move(collider);
+    }
+
+    if (entity.rigidbody) {
+        json body;
+        body["type"] = BodyTypeName(entity.rigidbody->type);
+        body["gravityScale"] = entity.rigidbody->gravityScale;
+        body["fixedRotation"] = entity.rigidbody->fixedRotation;
+        body["linearDamping"] = entity.rigidbody->linearDamping;
+        node["rigidbody"] = std::move(body);
+    }
+
+    if (entity.animator) {
+        node["animator"] = WriteAnimator(*entity.animator);
+    }
+
+    if (entity.ui) {
+        node["ui"] = WriteUi(*entity.ui);
+    }
+
+    if (entity.camera) {
+        json camera;
+        camera["orthographicSize"] = entity.camera->orthographicSize;
+        camera["primary"] = entity.camera->primary;
+        node["camera"] = std::move(camera);
+    }
+
+    if (entity.particles) {
+        const hyko::ParticleEmitterComponent& emitter = *entity.particles;
+        json particles;
+        particles["spawnRate"] = emitter.spawnRate;
+        particles["lifetime"] = emitter.lifetime;
+        particles["velocity"] = WriteVec2(emitter.velocity);
+        particles["velocityVariance"] = WriteVec2(emitter.velocityVariance);
+        particles["gravityScale"] = emitter.gravityScale;
+        particles["colorStart"] = WriteVec4(emitter.colorStart);
+        particles["colorEnd"] = WriteVec4(emitter.colorEnd);
+        particles["sizeStart"] = emitter.sizeStart;
+        particles["sizeEnd"] = emitter.sizeEnd;
+        particles["maxParticles"] = emitter.maxParticles;
+        if (!emitter.spritePath.empty()) {
+            particles["sprite"] = emitter.spritePath;
+        }
+        particles["frame"] = emitter.frame;
+        particles["sortingLayer"] = emitter.sortingLayer;
+        particles["order"] = emitter.orderInLayer;
+        node["particles"] = std::move(particles);
+    }
+
+    if (!entity.scripts.empty()) {
+        node["scripts"] = WriteScripts(entity);
+    }
+
+    return node;
+}
+
+bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, Entity& entity) {
+    if (!node.is_object() || !ReadId(node.value("id", json()), entity.id) || entity.id == kNullEntity) {
+        Warn("Skipping a scene entry with no entity id");
+        return false;
+    }
+
+    entity.parent = kNullEntity;
+    if (node.contains("parent")) {
+        EntityId parent = kNullEntity;
+        if (ReadId(node.at("parent"), parent)) {
+            entity.parent = parent;
+        }
+    }
+
+    entity.name = ReadString(node, "name");
+    if (entity.name.empty()) {
+        entity.name = "Entity";
+    }
+    entity.persistent = node.contains("persistent") && node.at("persistent").is_boolean() ? node.at("persistent").get<bool>() : false;
+
+    TransformComponent transform;
+    if (node.contains("transform") && node.at("transform").is_object()) {
+        const json& value = node.at("transform");
+        if (value.contains("position")) {
+            ReadVec2(value.at("position"), transform.position);
+        }
+        if (value.contains("rotation") && value.at("rotation").is_number()) {
+            transform.rotation = value.at("rotation").get<float>();
+        }
+        if (value.contains("scale")) {
+            ReadVec2(value.at("scale"), transform.scale);
+        }
+    }
+    entity.transform = transform;
+
+    if (node.contains("sprite") && node.at("sprite").is_object()) {
+        SpriteComponent sprite;
+        const json& value = node.at("sprite");
+        if (value.contains("tint")) {
+            ReadVec4(value.at("tint"), sprite.tint);
+        }
+        sprite.spritePath = ReadString(value, "sprite");
+        sprite.animation = ReadString(value, "animation");
+        if (value.contains("frame")) {
+            ReadInt(value.at("frame"), sprite.frame);
+        }
+        if (value.contains("framesPerSecond") && value.at("framesPerSecond").is_number()) {
+            sprite.framesPerSecond = value.at("framesPerSecond").get<float>();
+        }
+        if (value.contains("accumulator") && value.at("accumulator").is_number()) {
+            sprite.accumulator = value.at("accumulator").get<float>();
+        }
+        sprite.sortingLayer = ReadString(value, "sortingLayer");
+        if (sprite.sortingLayer.empty()) {
+            sprite.sortingLayer = "Default";
+        }
+        if (value.contains("order")) {
+            ReadInt(value.at("order"), sprite.orderInLayer);
+        }
+        if (!sprite.spritePath.empty()) {
+            sprite.asset = ResolveSprite(assets, sprite.spritePath, entity.name);
+        } else if (version < 2) {
+            const std::string textureId = ReadString(value, "texture");
+            if (!textureId.empty()) {
+                Warn("Sprite on '{}' used texture '{}'. It loads as a solid color.", entity.name, textureId);
+            }
+        }
+        entity.sprite = std::move(sprite);
+    }
+
+    if (node.contains("shape") && node.at("shape").is_object()) {
+        ShapeComponent shape;
+        const json& value = node.at("shape");
+        const std::string kind = ReadString(value, "kind");
+        if (kind == "circle") {
+            shape.kind = ShapeKind::Circle;
+        } else if (kind == "triangle") {
+            shape.kind = ShapeKind::Triangle;
+        } else if (kind == "diamond") {
+            shape.kind = ShapeKind::Diamond;
+        } else if (kind == "hexagon") {
+            shape.kind = ShapeKind::Hexagon;
+        } else if (kind == "star") {
+            shape.kind = ShapeKind::Star;
+        } else {
+            shape.kind = ShapeKind::Square;
+        }
+        if (value.contains("color")) {
+            ReadVec4(value.at("color"), shape.color);
+        }
+        const std::string layer = ReadString(value, "sortingLayer");
+        if (!layer.empty()) {
+            shape.sortingLayer = layer;
+        }
+        if (value.contains("order")) {
+            ReadInt(value.at("order"), shape.orderInLayer);
+        }
+        entity.shape = std::move(shape);
+    }
+
+    if (node.contains("animation") && node.at("animation").is_object()) {
+        Warn("Animation on '{}' was dropped. Animations now live on a sprite file.", entity.name);
+    }
+
+    if (node.contains("tilemap") && node.at("tilemap").is_object()) {
+        TilemapComponent tilemap;
+        const json& value = node.at("tilemap");
+        int columns = tilemap.columns;
+        int rows = tilemap.rows;
+        if (value.contains("columns")) {
+            ReadInt(value.at("columns"), columns);
+        }
+        if (value.contains("rows")) {
+            ReadInt(value.at("rows"), rows);
+        }
+        columns = std::clamp(columns, kMinMapSize, kMaxMapSize);
+        rows = std::clamp(rows, kMinMapSize, kMaxMapSize);
+        tilemap.columns = columns;
+        tilemap.rows = rows;
+        tilemap.cells.assign(static_cast<std::size_t>(columns * rows), -1);
+        if (value.contains("tileSize") && value.at("tileSize").is_number()) {
+            tilemap.tileSize = value.at("tileSize").get<float>();
+        }
+        if (value.contains("cells") && value.at("cells").is_array()) {
+            const json& cells = value.at("cells");
+            const std::size_t count = std::min(cells.size(), tilemap.cells.size());
+            for (std::size_t index = 0; index < count; ++index) {
+                int cell = -1;
+                if (ReadInt(cells.at(index), cell)) {
+                    tilemap.cells[index] = cell;
+                }
+            }
+        }
+        tilemap.spritePath = ReadString(value, "sprite");
+        tilemap.sortingLayer = ReadString(value, "sortingLayer");
+        if (tilemap.sortingLayer.empty()) {
+            tilemap.sortingLayer = "Default";
+        }
+        if (value.contains("order")) {
+            ReadInt(value.at("order"), tilemap.orderInLayer);
+        }
+        if (!tilemap.spritePath.empty()) {
+            tilemap.asset = ResolveSprite(assets, tilemap.spritePath, entity.name);
+        } else {
+            const std::string sheetId = ReadString(value, "sheet");
+            if (!sheetId.empty()) {
+                Warn("Tilemap on '{}' used sprite sheet '{}', which is no longer available", entity.name, sheetId);
+            }
+        }
+        entity.tilemap = std::move(tilemap);
+    }
+
+    if (node.contains("collider") && node.at("collider").is_object()) {
+        BoxColliderComponent collider;
+        const json& value = node.at("collider");
+        if (value.contains("offset")) {
+            ReadVec2(value.at("offset"), collider.offset);
+        }
+        if (value.contains("halfExtents")) {
+            ReadVec2(value.at("halfExtents"), collider.halfExtents);
+        }
+        if (value.contains("friction") && value.at("friction").is_number()) {
+            collider.friction = value.at("friction").get<float>();
+        }
+        if (value.contains("restitution") && value.at("restitution").is_number()) {
+            collider.restitution = value.at("restitution").get<float>();
+        }
+        if (value.contains("density") && value.at("density").is_number()) {
+            collider.density = value.at("density").get<float>();
+        }
+        if (value.contains("sensor") && value.at("sensor").is_boolean()) {
+            collider.sensor = value.at("sensor").get<bool>();
+        }
+        if (value.contains("oneWay") && value.at("oneWay").is_boolean()) {
+            collider.oneWay = value.at("oneWay").get<bool>();
+        }
+        entity.collider = collider;
+    }
+
+    if (node.contains("rigidbody") && node.at("rigidbody").is_object()) {
+        entity.rigidbody = ReadRigidbody(node.at("rigidbody"));
+    }
+    if (node.contains("animator") && node.at("animator").is_object()) {
+        entity.animator = ReadAnimator(node.at("animator"));
+    }
+    if (node.contains("ui") && node.at("ui").is_object()) {
+        entity.ui = ReadUi(node.at("ui"), assets, entity.name);
+    }
+
+    if (node.contains("camera") && node.at("camera").is_object()) {
+        CameraComponent camera;
+        const json& value = node.at("camera");
+        if (value.contains("orthographicSize") && value.at("orthographicSize").is_number()) {
+            camera.orthographicSize = value.at("orthographicSize").get<float>();
+        }
+        if (value.contains("primary") && value.at("primary").is_boolean()) {
+            camera.primary = value.at("primary").get<bool>();
+        }
+        entity.camera = camera;
+    }
+
+    if (node.contains("particles") && node.at("particles").is_object()) {
+        ParticleEmitterComponent emitter;
+        const json& value = node.at("particles");
+        if (value.contains("spawnRate") && value.at("spawnRate").is_number()) {
+            emitter.spawnRate = value.at("spawnRate").get<float>();
+        }
+        if (value.contains("lifetime") && value.at("lifetime").is_number()) {
+            emitter.lifetime = value.at("lifetime").get<float>();
+        }
+        if (value.contains("velocity") && value.at("velocity").is_array()) {
+            ReadVec2(value.at("velocity"), emitter.velocity);
+        }
+        if (value.contains("velocityVariance") && value.at("velocityVariance").is_array()) {
+            ReadVec2(value.at("velocityVariance"), emitter.velocityVariance);
+        }
+        if (value.contains("gravityScale") && value.at("gravityScale").is_number()) {
+            emitter.gravityScale = value.at("gravityScale").get<float>();
+        }
+        if (value.contains("colorStart")) {
+            ReadVec4(value.at("colorStart"), emitter.colorStart);
+        }
+        if (value.contains("colorEnd")) {
+            ReadVec4(value.at("colorEnd"), emitter.colorEnd);
+        }
+        if (value.contains("sizeStart") && value.at("sizeStart").is_number()) {
+            emitter.sizeStart = value.at("sizeStart").get<float>();
+        }
+        if (value.contains("sizeEnd") && value.at("sizeEnd").is_number()) {
+            emitter.sizeEnd = value.at("sizeEnd").get<float>();
+        }
+        if (value.contains("maxParticles") && value.at("maxParticles").is_number_integer()) {
+            emitter.maxParticles = value.at("maxParticles").get<int>();
+        }
+        emitter.spritePath = ReadString(value, "sprite");
+        if (value.contains("frame") && value.at("frame").is_number_integer()) {
+            emitter.frame = value.at("frame").get<int>();
+        }
+        emitter.sortingLayer = ReadString(value, "sortingLayer");
+        if (emitter.sortingLayer.empty()) {
+            emitter.sortingLayer = "Default";
+        }
+        if (value.contains("order") && value.at("order").is_number_integer()) {
+            emitter.orderInLayer = value.at("order").get<int>();
+        }
+        if (!emitter.spritePath.empty()) {
+            emitter.asset = ResolveSprite(assets, emitter.spritePath, entity.name);
+        }
+        emitter.maxParticles = std::clamp(emitter.maxParticles, 1, 4096);
+        entity.particles = std::move(emitter);
+    }
+
+    ReadScripts(node, entity);
+    return true;
+}
+
+bool SaveScene(
+    const Scene& scene,
+    const std::filesystem::path& path,
+    const SceneAssetLookup& assets,
+    const glm::vec4& clearColor) {
+    std::error_code error;
+    if (path.has_parent_path()) {
+        std::filesystem::create_directories(path.parent_path(), error);
+        if (error) {
+            Error("Could not create {}: {}", path.parent_path().generic_string(), error.message());
+            return false;
+        }
+    }
+
+    json entities = json::array();
+    for (const Entity& entity : scene.Entities()) {
+        entities.push_back(WriteEntity(entity, assets));
+    }
+
+    json layers = json::array();
+    for (const SortingLayer& layer : scene.Layers()) {
+        json node;
+        node["name"] = layer.name;
+        node["ySort"] = layer.ySort;
+        layers.push_back(std::move(node));
+    }
+
+    json doc;
+    doc["version"] = kVersion;
+    doc["nextId"] = scene.NextId();
+    doc["clearColor"] = WriteVec4(clearColor);
+    doc["layers"] = std::move(layers);
+    doc["entities"] = std::move(entities);
+
+    std::ofstream out(path, std::ios::binary);
+    if (!out) {
+        Error("Could not write scene {}", path.generic_string());
+        return false;
+    }
+    out << doc.dump(2) << '\n';
+    if (!out) {
+        Error("Could not write scene {}", path.generic_string());
+        return false;
+    }
+    return true;
+}
+
+bool LoadScene(Scene& scene, const std::filesystem::path& path, const SceneAssetLookup& assets, glm::vec4& clearColor) {
+    std::ifstream in(path);
+    if (!in) {
+        Error("Could not open scene {}", path.generic_string());
+        return false;
+    }
+
+    json doc;
+    try {
+        doc = json::parse(in);
+    } catch (const json::exception& ex) {
+        Error("Could not parse scene {}: {}", path.generic_string(), ex.what());
+        return false;
+    }
+
+    if (!doc.is_object()) {
+        Error("Scene file {} is not a JSON object", path.generic_string());
+        return false;
+    }
+    int version = 0;
+    if (!doc.contains("version") || !ReadInt(doc.at("version"), version) || (version != 1 && version != kVersion)) {
+        Error("Scene file {} uses an unsupported version", path.generic_string());
+        return false;
+    }
+    if (!doc.contains("entities") || !doc.at("entities").is_array()) {
+        Error("Scene file {} has no entity list", path.generic_string());
+        return false;
+    }
+
+    try {
+        std::vector<Entity> entities;
+        std::unordered_set<EntityId> seen;
+        for (const json& node : doc.at("entities")) {
+            Entity entity;
+            if (!ReadEntity(node, assets, version, entity)) {
+                continue;
+            }
+            if (!seen.insert(entity.id).second) {
+                Warn("Skipping duplicate entity id {}", entity.id);
+                continue;
+            }
+            entities.push_back(std::move(entity));
+        }
+
+        for (Entity& entity : entities) {
+            if (entity.parent != kNullEntity && !seen.contains(entity.parent)) {
+                Warn("Entity '{}' referred to a missing parent and is now a root", entity.name);
+                entity.parent = kNullEntity;
+            }
+        }
+
+        EntityId nextId = 1;
+        if (doc.contains("nextId")) {
+            EntityId parsed = 1;
+            if (ReadId(doc.at("nextId"), parsed)) {
+                nextId = parsed;
+            }
+        }
+
+        if (doc.contains("clearColor")) {
+            glm::vec4 loaded = clearColor;
+            if (ReadVec4(doc.at("clearColor"), loaded)) {
+                clearColor = loaded;
+            }
+        }
+
+        std::vector<SortingLayer> layers;
+        const auto known = [&layers](const std::string& name) {
+            return std::find_if(layers.begin(), layers.end(), [&](const SortingLayer& layer) {
+                       return layer.name == name;
+                   }) != layers.end();
+        };
+        if (doc.contains("layers") && doc.at("layers").is_array()) {
+            for (const json& layer : doc.at("layers")) {
+                SortingLayer parsed;
+                if (layer.is_string()) {
+                    parsed.name = layer.get<std::string>();
+                } else if (layer.is_object()) {
+                    parsed.name = ReadString(layer, "name");
+                    if (layer.contains("ySort") && layer.at("ySort").is_boolean()) {
+                        parsed.ySort = layer.at("ySort").get<bool>();
+                    }
+                }
+                if (!parsed.name.empty() && !known(parsed.name)) {
+                    layers.push_back(std::move(parsed));
+                }
+            }
+        }
+        if (layers.empty()) {
+            layers.push_back(SortingLayer{"Default"});
+        }
+        for (const Entity& entity : entities) {
+            const auto note = [&layers, &known](const std::string& name) {
+                if (!name.empty() && !known(name)) {
+                    layers.push_back(SortingLayer{name, false});
+                }
+            };
+            if (entity.sprite) {
+                note(entity.sprite->sortingLayer);
+            }
+            if (entity.shape) {
+                note(entity.shape->sortingLayer);
+            }
+            if (entity.tilemap) {
+                note(entity.tilemap->sortingLayer);
+            }
+            if (entity.particles) {
+                note(entity.particles->sortingLayer);
+            }
+        }
+
+        scene.Reset(std::move(entities), nextId);
+        scene.SetLayers(std::move(layers));
+        return true;
+    } catch (const json::exception& ex) {
+        Error("Could not read scene {}: {}", path.generic_string(), ex.what());
+        return false;
+    }
+}
+
+}  // namespace hyko

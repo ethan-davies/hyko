@@ -1,0 +1,78 @@
+#pragma once
+
+#include "hyko/Handle.h"
+
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace hyko {
+
+class Shader;
+class Sound;
+class SpriteAsset;
+class Texture;
+
+// Owns textures, shaders, sounds, and sprites. Callers keep handles.
+// Get returns null when the handle is null or the asset has been unloaded.
+// That pointer is valid only until Unload of the same slot.
+class ResourceManager {
+public:
+    ResourceManager();
+    ~ResourceManager();
+
+    ResourceManager(const ResourceManager&) = delete;
+    ResourceManager& operator=(const ResourceManager&) = delete;
+
+    TextureHandle LoadTexture(const std::filesystem::path& path);
+    Texture* Get(TextureHandle handle);
+    const Texture* Get(TextureHandle handle) const;
+    // The path passed to the LoadTexture that created this object.
+    std::optional<std::filesystem::path> TexturePath(TextureHandle handle) const;
+
+    SpriteHandle LoadSprite(const std::filesystem::path& path);
+    SpriteHandle CreateSprite(int frameWidth, int frameHeight);
+    // Keeps this sprite and records `path` as its cache key. A different sprite
+    // already cached at that path is unloaded.
+    void BindSprite(SpriteHandle handle, const std::filesystem::path& path);
+    SpriteAsset* Get(SpriteHandle handle);
+    const SpriteAsset* Get(SpriteHandle handle) const;
+
+    ShaderHandle LoadShader(const std::filesystem::path& vertexPath, const std::filesystem::path& fragmentPath);
+    Shader* Get(ShaderHandle handle);
+    const Shader* Get(ShaderHandle handle) const;
+
+    SoundHandle LoadSound(const std::filesystem::path& path);
+    Sound* Get(SoundHandle handle);
+    const Sound* Get(SoundHandle handle) const;
+
+    void Unload(TextureHandle handle);
+    void Unload(ShaderHandle handle);
+    void Unload(SoundHandle handle);
+    void Unload(SpriteHandle handle);
+
+    struct ResourceCounts {
+        std::size_t textures = 0;
+        std::size_t sprites = 0;
+        std::size_t shaders = 0;
+        std::size_t sounds = 0;
+    };
+
+    ResourceCounts Counts() const;
+
+    // Reloads loaded textures, shaders, and sprites whose files changed.
+    // Polls about twice a second. A write newer than about 100ms waits so a
+    // file mid-save is not read half-written. `skip` is left as it is.
+    // Returned sprites were reloaded in place; their handles stay valid.
+    std::vector<SpriteHandle> ReloadChanged(SpriteHandle skip = {});
+
+private:
+    static std::string Key(const std::filesystem::path& path);
+
+    struct Caches;
+    std::unique_ptr<Caches> m_Caches;
+};
+
+}  // namespace hyko

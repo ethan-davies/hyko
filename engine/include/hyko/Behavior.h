@@ -1,0 +1,1524 @@
+#pragma once
+
+#include "hyko/EntityId.h"
+
+// Game code includes this header and nothing else from the engine. The game
+// shared library does not link hyko. Calls go through HykoHost function
+// pointers, and the host only ever sees POD values and those pointers.
+// Structs cross the boundary by pointer. Floats, ints, and raw pointers are
+// passed by value.
+
+#include <cmath>
+#include <cstdint>
+#include <format>
+#include <initializer_list>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#if defined(_WIN32)
+#define HYKO_SCRIPT_EXPORT __declspec(dllexport)
+#else
+#define HYKO_SCRIPT_EXPORT __attribute__((visibility("default")))
+#endif
+
+namespace hyko {
+
+enum HykoLogLevel {
+    HykoLogTrace = 0,
+    HykoLogInfo = 1,
+    HykoLogWarn = 2,
+    HykoLogError = 3,
+};
+
+enum HykoFieldType {
+    HykoFieldBool = 0,
+    HykoFieldInt = 1,
+    HykoFieldFloat = 2,
+    HykoFieldVec2 = 3,
+    HykoFieldString = 4,
+    HykoFieldEntity = 5,
+};
+
+enum HykoComponentType {
+    HykoComponentTransform = 0,
+    HykoComponentSprite = 1,
+    HykoComponentTilemap = 2,
+    HykoComponentBoxCollider = 3,
+    HykoComponentRigidbody = 4,
+    HykoComponentAnimator = 5,
+    HykoComponentUi = 6,
+    HykoComponentCamera = 7,
+    HykoComponentParticleEmitter = 8,
+    HykoComponentShape = 9,
+};
+
+enum class ComponentKind : int {
+    Transform = HykoComponentTransform,
+    Sprite = HykoComponentSprite,
+    Tilemap = HykoComponentTilemap,
+    BoxCollider = HykoComponentBoxCollider,
+    Rigidbody = HykoComponentRigidbody,
+    Animator = HykoComponentAnimator,
+    Ui = HykoComponentUi,
+    Camera = HykoComponentCamera,
+    ParticleEmitter = HykoComponentParticleEmitter,
+    Shape = HykoComponentShape,
+};
+
+struct Vec2 {
+    float x = 0.0f;
+    float y = 0.0f;
+
+    constexpr Vec2 operator+() const { return *this; }
+    constexpr Vec2 operator-() const { return Vec2{-x, -y}; }
+    constexpr Vec2 operator+(Vec2 rhs) const { return Vec2{x + rhs.x, y + rhs.y}; }
+    constexpr Vec2 operator-(Vec2 rhs) const { return Vec2{x - rhs.x, y - rhs.y}; }
+    constexpr Vec2 operator*(float scalar) const { return Vec2{x * scalar, y * scalar}; }
+    constexpr Vec2 operator/(float scalar) const { return Vec2{x / scalar, y / scalar}; }
+    constexpr Vec2& operator+=(Vec2 rhs) {
+        x += rhs.x;
+        y += rhs.y;
+        return *this;
+    }
+    constexpr Vec2& operator-=(Vec2 rhs) {
+        x -= rhs.x;
+        y -= rhs.y;
+        return *this;
+    }
+    constexpr Vec2& operator*=(float scalar) {
+        x *= scalar;
+        y *= scalar;
+        return *this;
+    }
+    constexpr Vec2& operator/=(float scalar) {
+        x /= scalar;
+        y /= scalar;
+        return *this;
+    }
+    constexpr bool operator==(const Vec2&) const = default;
+
+    constexpr float LengthSq() const { return x * x + y * y; }
+    float Length() const { return std::sqrt(LengthSq()); }
+    Vec2 Normalized() const {
+        const float len = Length();
+        return len > 1e-6f ? Vec2{x / len, y / len} : Vec2{0.0f, 0.0f};
+    }
+
+    static constexpr float Dot(Vec2 a, Vec2 b) { return a.x * b.x + a.y * b.y; }
+    static float Distance(Vec2 a, Vec2 b) { return (a - b).Length(); }
+    static constexpr Vec2 Lerp(Vec2 a, Vec2 b, float t) {
+        return Vec2{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t};
+    }
+};
+
+constexpr Vec2 operator*(float scalar, Vec2 value) {
+    return Vec2{value.x * scalar, value.y * scalar};
+}
+
+struct Color {
+    float r = 1.0f;
+    float g = 1.0f;
+    float b = 1.0f;
+    float a = 1.0f;
+
+    constexpr bool operator==(const Color&) const = default;
+};
+
+struct HykoVec2 {
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
+struct HykoColor {
+    float r = 1.0f;
+    float g = 1.0f;
+    float b = 1.0f;
+    float a = 1.0f;
+};
+
+// Buttons are 1 when down. Valid only for the call that filled it.
+struct HykoPointer {
+    int over = 0;
+    float worldX = 0.0f;
+    float worldY = 0.0f;
+    int left = 0;
+    int right = 0;
+    int middle = 0;
+    float scrollY = 0.0f;
+};
+
+struct HykoRayHit {
+    int hit = 0;
+    EntityId entity = kNullEntity;
+    float x = 0.0f;
+    float y = 0.0f;
+    float nx = 0.0f;
+    float ny = 0.0f;
+    float fraction = 1.0f;
+};
+
+// `string` is valid only until the next host call. The caller copies it first.
+struct HykoValue {
+    int type = HykoFieldFloat;
+    int boolean = 0;
+    int integer = 0;
+    float number = 0.0f;
+    float x = 0.0f;
+    float y = 0.0f;
+    EntityId entity = kNullEntity;
+    const char* string = nullptr;
+};
+
+struct HykoHost {
+    void* user = nullptr;
+    void (*log)(void* user, int level, const char* message) = nullptr;
+    EntityId (*createEntity)(void* user, const char* name, EntityId parent) = nullptr;
+    void (*destroyEntity)(void* user, EntityId id) = nullptr;
+    EntityId (*findEntity)(void* user, const char* name) = nullptr;
+    const char* (*entityName)(void* user, EntityId id) = nullptr;
+    void (*setEntityName)(void* user, EntityId id, const char* name) = nullptr;
+    int (*getPosition)(void* user, EntityId id, HykoVec2* out) = nullptr;
+    void (*setPosition)(void* user, EntityId id, const HykoVec2* value) = nullptr;
+    int (*getRotation)(void* user, EntityId id, float* out) = nullptr;
+    void (*setRotation)(void* user, EntityId id, float radians) = nullptr;
+    int (*getScale)(void* user, EntityId id, HykoVec2* out) = nullptr;
+    void (*setScale)(void* user, EntityId id, const HykoVec2* value) = nullptr;
+    int (*getWorldPosition)(void* user, EntityId id, HykoVec2* out) = nullptr;
+    const char* (*spritePath)(void* user, EntityId id) = nullptr;
+    void (*setSpritePath)(void* user, EntityId id, const char* path) = nullptr;
+    int (*isActionHeld)(void* user, const char* name) = nullptr;
+    int (*isActionPressed)(void* user, const char* name) = nullptr;
+    int (*isActionReleased)(void* user, const char* name) = nullptr;
+    float (*actionValue)(void* user, const char* name) = nullptr;
+    void (*pointer)(void* user, HykoPointer* out) = nullptr;
+    EntityId (*instantiate)(void* user, const char* path, const HykoVec2* position) = nullptr;
+    // Schedules a runtime scene switch while playing.
+    int (*loadScene)(void* user, const char* id) = nullptr;
+    // Marks an entity as persistent across runtime scene switches.
+    void (*dontDestroy)(void* user, EntityId id) = nullptr;
+    // Progress (player saves).
+    void (*setProgressBool)(void* user, const char* key, int value) = nullptr;
+    void (*setProgressInt)(void* user, const char* key, int value) = nullptr;
+    void (*setProgressFloat)(void* user, const char* key, float value) = nullptr;
+    void (*setProgressVec2)(void* user, const char* key, const HykoVec2* value) = nullptr;
+    void (*setProgressString)(void* user, const char* key, const char* value) = nullptr;
+    int (*getProgressBool)(void* user, const char* key, int fallback) = nullptr;
+    int (*getProgressInt)(void* user, const char* key, int fallback) = nullptr;
+    float (*getProgressFloat)(void* user, const char* key, float fallback) = nullptr;
+    void (*getProgressVec2)(void* user, const char* key, HykoVec2* out, const HykoVec2* fallback) = nullptr;
+    const char* (*getProgressString)(void* user, const char* key, const char* fallback) = nullptr;
+    int (*saveGame)(void* user, const char* slot) = nullptr;
+    int (*loadGame)(void* user, const char* slot) = nullptr;
+    void (*playSound)(void* user, const char* path, float volume) = nullptr;
+    void (*setBool)(void* user, EntityId id, const char* name, int value) = nullptr;
+    void (*setFloat)(void* user, EntityId id, const char* name, float value) = nullptr;
+    void (*setTrigger)(void* user, EntityId id, const char* name) = nullptr;
+    int (*getBool)(void* user, EntityId id, const char* name) = nullptr;
+    float (*getFloat)(void* user, EntityId id, const char* name) = nullptr;
+    const char* (*animatorState)(void* user, EntityId id) = nullptr;
+    void (*setVelocity)(void* user, EntityId id, const HykoVec2* value) = nullptr;
+    int (*getVelocity)(void* user, EntityId id, HykoVec2* out) = nullptr;
+    void (*raycast)(void* user, const HykoVec2* origin, const HykoVec2* translation, HykoRayHit* out) = nullptr;
+    int (*uiClicked)(void* user, EntityId id) = nullptr;
+    void (*setUiText)(void* user, EntityId id, const char* text) = nullptr;
+    void (*setUiValue)(void* user, EntityId id, float value) = nullptr;
+    // Time.
+    float (*time)(void* user) = nullptr;
+    float (*deltaTime)(void* user) = nullptr;
+    // Entity & Hierarchy.
+    int (*entityExists)(void* user, EntityId id) = nullptr;
+    EntityId (*getParent)(void* user, EntityId id) = nullptr;
+    int (*setParent)(void* user, EntityId id, EntityId parent) = nullptr;
+    int (*childCount)(void* user, EntityId id) = nullptr;
+    EntityId (*childAt)(void* user, EntityId id, int index) = nullptr;
+    int (*findEntitiesCount)(void* user, const char* name) = nullptr;
+    EntityId (*findEntitiesAt)(void* user, const char* name, int index) = nullptr;
+    int (*getWorldRotation)(void* user, EntityId id, float* out) = nullptr;
+    int (*getWorldScale)(void* user, EntityId id, HykoVec2* out) = nullptr;
+    // Components & Behaviors.
+    int (*hasComponent)(void* user, EntityId id, int type) = nullptr;
+    int (*addComponent)(void* user, EntityId id, int type) = nullptr;
+    int (*removeComponent)(void* user, EntityId id, int type) = nullptr;
+    int (*hasBehavior)(void* user, EntityId id, const char* name) = nullptr;
+    int (*addBehavior)(void* user, EntityId id, const char* name) = nullptr;
+    int (*removeBehavior)(void* user, EntityId id, const char* name) = nullptr;
+    // Sprite & Sorting.
+    int (*getSpriteTint)(void* user, EntityId id, HykoColor* out) = nullptr;
+    void (*setSpriteTint)(void* user, EntityId id, const HykoColor* color) = nullptr;
+    int (*getSpriteFrame)(void* user, EntityId id) = nullptr;
+    void (*setSpriteFrame)(void* user, EntityId id, int frame) = nullptr;
+    const char* (*getSpriteAnimation)(void* user, EntityId id) = nullptr;
+    void (*setSpriteAnimation)(void* user, EntityId id, const char* clip) = nullptr;
+    const char* (*getSortingLayer)(void* user, EntityId id) = nullptr;
+    void (*setSortingLayer)(void* user, EntityId id, const char* layer) = nullptr;
+    int (*getOrderInLayer)(void* user, EntityId id) = nullptr;
+    void (*setOrderInLayer)(void* user, EntityId id, int order) = nullptr;
+    // Physics.
+    void (*applyForce)(void* user, EntityId id, const HykoVec2* force) = nullptr;
+    void (*applyImpulse)(void* user, EntityId id, const HykoVec2* impulse) = nullptr;
+    float (*getGravityScale)(void* user, EntityId id) = nullptr;
+    void (*setGravityScale)(void* user, EntityId id, float scale) = nullptr;
+    float (*getAngularVelocity)(void* user, EntityId id) = nullptr;
+    void (*setAngularVelocity)(void* user, EntityId id, float omega) = nullptr;
+    // Camera.
+    EntityId (*primaryCamera)(void* user) = nullptr;
+    void (*setPrimaryCamera)(void* user, EntityId id) = nullptr;
+    float (*getCameraSize)(void* user, EntityId id) = nullptr;
+    void (*setCameraSize)(void* user, EntityId id, float size) = nullptr;
+    // Tilemap.
+    int (*tileAt)(void* user, EntityId id, int x, int y) = nullptr;
+    void (*setTile)(void* user, EntityId id, int x, int y, int frame) = nullptr;
+    // Particles.
+    float (*getParticleRate)(void* user, EntityId id) = nullptr;
+    void (*setParticleRate)(void* user, EntityId id, float rate) = nullptr;
+    int (*particleCount)(void* user, EntityId id) = nullptr;
+    void (*setParticleColors)(void* user, EntityId id, const HykoColor* start, const HykoColor* end) = nullptr;
+    // UI.
+    const char* (*getUiText)(void* user, EntityId id) = nullptr;
+    float (*getUiValue)(void* user, EntityId id) = nullptr;
+    int (*uiHovered)(void* user, EntityId id) = nullptr;
+    int (*uiFocused)(void* user, EntityId id) = nullptr;
+    void (*setUiColor)(void* user, EntityId id, const HykoColor* color) = nullptr;
+    void (*setUiFill)(void* user, EntityId id, const HykoColor* color) = nullptr;
+    // Custom script events.
+    void (*emitEvent)(void* user, const char* name, const char* payload) = nullptr;
+    // Extended UI.
+    void (*setUiVisible)(void* user, EntityId id, int visible) = nullptr;
+    int (*uiVisible)(void* user, EntityId id) = nullptr;
+    void (*setUiTextColor)(void* user, EntityId id, const HykoColor* color) = nullptr;
+};
+
+struct HykoFieldDesc {
+    const char* name = nullptr;
+    int type = HykoFieldFloat;
+    void (*get)(const void* instance, HykoValue* out) = nullptr;
+    void (*set)(void* instance, const HykoValue* in) = nullptr;
+};
+
+struct HykoBehaviorDesc {
+    const char* name = nullptr;
+    void* (*create)() = nullptr;
+    void (*destroy)(void* instance) = nullptr;
+    void (*onStart)(void* instance, HykoHost* host, EntityId entity) = nullptr;
+    void (*onUpdate)(void* instance, HykoHost* host, EntityId entity, float dt) = nullptr;
+    void (*onDestroy)(void* instance, HykoHost* host, EntityId entity) = nullptr;
+    void (*onCollisionEnter)(void* instance, HykoHost* host, EntityId entity, EntityId other) = nullptr;
+    void (*onCollisionExit)(void* instance, HykoHost* host, EntityId entity, EntityId other) = nullptr;
+    const HykoFieldDesc* fields = nullptr;
+    int fieldCount = 0;
+    void (*onEvent)(void* instance, HykoHost* host, EntityId entity, const char* name, const char* payload) = nullptr;
+};
+
+struct HykoRegisterApi {
+    void* user = nullptr;
+    void (*add)(void* user, const HykoBehaviorDesc* desc) = nullptr;
+};
+
+struct PointerState {
+    bool over = false;
+    Vec2 world{};
+    bool left = false;
+    bool right = false;
+    bool middle = false;
+    float scrollY = 0.0f;
+};
+
+struct RayHit {
+    bool hit = false;
+    EntityId entity = kNullEntity;
+    Vec2 point{};
+    Vec2 normal{};
+    float fraction = 1.0f;
+};
+
+class Context {
+public:
+    Context(HykoHost* host, EntityId entity)
+        : m_Host(host)
+        , m_Entity(entity) {}
+
+    EntityId Entity() const { return m_Entity; }
+
+    template <typename... Args>
+    void Trace(std::format_string<Args...> fmt, Args&&... args) const {
+        Log(HykoLogTrace, std::format(fmt, std::forward<Args>(args)...));
+    }
+    template <typename... Args>
+    void Info(std::format_string<Args...> fmt, Args&&... args) const {
+        Log(HykoLogInfo, std::format(fmt, std::forward<Args>(args)...));
+    }
+    template <typename... Args>
+    void Warn(std::format_string<Args...> fmt, Args&&... args) const {
+        Log(HykoLogWarn, std::format(fmt, std::forward<Args>(args)...));
+    }
+    template <typename... Args>
+    void Error(std::format_string<Args...> fmt, Args&&... args) const {
+        Log(HykoLogError, std::format(fmt, std::forward<Args>(args)...));
+    }
+
+    EntityId Create(std::string_view name, EntityId parent = kNullEntity) const;
+    void Destroy(EntityId id) const;
+    EntityId Find(std::string_view name) const;
+    std::string Name(EntityId id) const;
+    void SetName(EntityId id, std::string_view name) const;
+
+    Vec2 Position(EntityId id) const;
+    void SetPosition(EntityId id, Vec2 value) const;
+    float Rotation(EntityId id) const;
+    void SetRotation(EntityId id, float radians) const;
+    Vec2 Scale(EntityId id) const;
+    void SetScale(EntityId id, Vec2 value) const;
+    Vec2 WorldPosition(EntityId id) const;
+
+    std::string Sprite(EntityId id) const;
+    void SetSprite(EntityId id, std::string_view path) const;
+
+    bool IsActionHeld(std::string_view name) const;
+    bool IsActionPressed(std::string_view name) const;
+    bool IsActionReleased(std::string_view name) const;
+    float ActionValue(std::string_view name) const;
+    PointerState Pointer() const;
+
+    // `path` is a project asset id, such as "prefabs/player.prefab".
+    EntityId Instantiate(std::string_view path, Vec2 position) const;
+    // `id` is a project asset id for a scene, such as "scenes/town.hyko".
+    // Returns false when not playing or when the id is missing.
+    bool LoadScene(std::string_view id) const;
+    // Marks an entity to persist across runtime scene switches.
+    void DontDestroy(EntityId id) const;
+
+    void SetProgressBool(std::string_view key, bool value) const;
+    void SetProgressInt(std::string_view key, int value) const;
+    void SetProgressFloat(std::string_view key, float value) const;
+    void SetProgressVec2(std::string_view key, Vec2 value) const;
+    void SetProgressString(std::string_view key, std::string_view value) const;
+
+    bool ProgressBool(std::string_view key, bool fallback) const;
+    int ProgressInt(std::string_view key, int fallback) const;
+    float ProgressFloat(std::string_view key, float fallback) const;
+    Vec2 ProgressVec2(std::string_view key, Vec2 fallback) const;
+    std::string ProgressString(std::string_view key, std::string_view fallback) const;
+
+    bool SaveGame(std::string_view slot) const;
+    bool LoadGame(std::string_view slot) const;
+
+    void PlaySound(std::string_view path, float volume = 1.0f) const;
+
+    void SetBool(EntityId id, std::string_view name, bool value) const;
+    void SetFloat(EntityId id, std::string_view name, float value) const;
+    void SetTrigger(EntityId id, std::string_view name) const;
+    bool GetBool(EntityId id, std::string_view name) const;
+    float GetFloat(EntityId id, std::string_view name) const;
+    std::string AnimatorState(EntityId id) const;
+
+    void SetVelocity(EntityId id, Vec2 velocity) const;
+    Vec2 Velocity(EntityId id) const;
+    // `translation` is the ray direction multiplied by its length.
+    RayHit Raycast(Vec2 origin, Vec2 translation) const;
+
+    bool UiClicked(EntityId id) const;
+    void SetUiText(EntityId id, std::string_view text) const;
+    void SetUiValue(EntityId id, float value) const;
+    std::string UiText(EntityId id) const;
+    float UiValue(EntityId id) const;
+    bool UiHovered(EntityId id) const;
+    bool UiFocused(EntityId id) const;
+    void SetUiColor(EntityId id, Color color) const;
+    void SetUiFill(EntityId id, Color color) const;
+    void SetUiVisible(EntityId id, bool visible) const;
+    bool UiVisible(EntityId id) const;
+    void SetUiTextColor(EntityId id, Color color) const;
+
+    float Time() const;
+    float DeltaTime() const;
+
+    bool Exists(EntityId id) const;
+    EntityId Parent(EntityId id) const;
+    bool SetParent(EntityId id, EntityId parent) const;
+    int ChildCount(EntityId id) const;
+    EntityId ChildAt(EntityId id, int index) const;
+    std::vector<EntityId> Children(EntityId id) const;
+    std::vector<EntityId> FindAll(std::string_view name) const;
+    float WorldRotation(EntityId id) const;
+    Vec2 WorldScale(EntityId id) const;
+    void Translate(EntityId id, Vec2 delta) const;
+
+    bool HasComponent(EntityId id, ComponentKind kind) const;
+    bool AddComponent(EntityId id, ComponentKind kind) const;
+    bool RemoveComponent(EntityId id, ComponentKind kind) const;
+    bool HasBehavior(EntityId id, std::string_view name) const;
+    bool AddBehavior(EntityId id, std::string_view name) const;
+    bool RemoveBehavior(EntityId id, std::string_view name) const;
+
+    Color SpriteTint(EntityId id) const;
+    void SetSpriteTint(EntityId id, Color color) const;
+    int SpriteFrame(EntityId id) const;
+    void SetSpriteFrame(EntityId id, int frame) const;
+    std::string SpriteAnimation(EntityId id) const;
+    void SetSpriteAnimation(EntityId id, std::string_view clip) const;
+    std::string SortingLayer(EntityId id) const;
+    void SetSortingLayer(EntityId id, std::string_view layer) const;
+    int OrderInLayer(EntityId id) const;
+    void SetOrderInLayer(EntityId id, int order) const;
+
+    void ApplyForce(EntityId id, Vec2 force) const;
+    void ApplyImpulse(EntityId id, Vec2 impulse) const;
+    float GravityScale(EntityId id) const;
+    void SetGravityScale(EntityId id, float scale) const;
+    float AngularVelocity(EntityId id) const;
+    void SetAngularVelocity(EntityId id, float radiansPerSecond) const;
+
+    EntityId PrimaryCamera() const;
+    void SetPrimaryCamera(EntityId id) const;
+    float CameraSize(EntityId id) const;
+    void SetCameraSize(EntityId id, float size) const;
+
+    int TileAt(EntityId id, int x, int y) const;
+    void SetTile(EntityId id, int x, int y, int frame) const;
+
+    float ParticleRate(EntityId id) const;
+    void SetParticleRate(EntityId id, float rate) const;
+    int ParticleCount(EntityId id) const;
+    void SetParticleColors(EntityId id, Color start, Color end) const;
+
+    void EmitEvent(std::string_view name, std::string_view payload = {}) const;
+
+private:
+    void Log(int level, const std::string& message) const;
+    std::string Text(const char* (*read)(void* user, EntityId id), EntityId id) const;
+    std::string Arg(std::string_view value) const { return std::string(value); }
+
+    HykoHost* m_Host = nullptr;
+    EntityId m_Entity = kNullEntity;
+};
+
+class Behavior {
+public:
+    virtual ~Behavior() = default;
+    virtual void OnStart(Context& ctx) { (void)ctx; }
+    virtual void OnUpdate(Context& ctx, float dt) {
+        (void)ctx;
+        (void)dt;
+    }
+    virtual void OnDestroy(Context& ctx) { (void)ctx; }
+    virtual void OnCollisionEnter(Context& ctx, EntityId other) {
+        (void)ctx;
+        (void)other;
+    }
+    virtual void OnCollisionExit(Context& ctx, EntityId other) {
+        (void)ctx;
+        (void)other;
+    }
+    virtual void OnEvent(Context& ctx, std::string_view name, std::string_view payload) {
+        (void)ctx;
+        (void)name;
+        (void)payload;
+    }
+};
+
+namespace detail {
+
+inline std::vector<HykoBehaviorDesc>& RegisteredBehaviors() {
+    static std::vector<HykoBehaviorDesc> behaviors;
+    return behaviors;
+}
+
+inline std::vector<std::vector<HykoFieldDesc>>& FieldStorage() {
+    static std::vector<std::vector<HykoFieldDesc>> storage;
+    return storage;
+}
+
+template <typename T>
+void* CreateBehavior() {
+    return new T();
+}
+
+template <typename T>
+void DestroyBehavior(void* instance) {
+    delete static_cast<T*>(instance);
+}
+
+template <typename T>
+void StartThunk(void* instance, HykoHost* host, EntityId entity) {
+    Context ctx(host, entity);
+    static_cast<T*>(instance)->OnStart(ctx);
+}
+
+template <typename T>
+void UpdateThunk(void* instance, HykoHost* host, EntityId entity, float dt) {
+    Context ctx(host, entity);
+    static_cast<T*>(instance)->OnUpdate(ctx, dt);
+}
+
+template <typename T>
+void DestroyThunk(void* instance, HykoHost* host, EntityId entity) {
+    Context ctx(host, entity);
+    static_cast<T*>(instance)->OnDestroy(ctx);
+}
+
+template <typename T>
+void EnterThunk(void* instance, HykoHost* host, EntityId entity, EntityId other) {
+    Context ctx(host, entity);
+    static_cast<T*>(instance)->OnCollisionEnter(ctx, other);
+}
+
+template <typename T>
+void ExitThunk(void* instance, HykoHost* host, EntityId entity, EntityId other) {
+    Context ctx(host, entity);
+    static_cast<T*>(instance)->OnCollisionExit(ctx, other);
+}
+
+template <typename T>
+void EventThunk(void* instance, HykoHost* host, EntityId entity, const char* name, const char* payload) {
+    Context ctx(host, entity);
+    static_cast<T*>(instance)->OnEvent(
+        ctx,
+        name != nullptr ? std::string_view(name) : std::string_view(),
+        payload != nullptr ? std::string_view(payload) : std::string_view());
+}
+
+template <typename M>
+constexpr int FieldTypeOf() {
+    if constexpr (std::is_same_v<M, bool>) {
+        return HykoFieldBool;
+    } else if constexpr (std::is_same_v<M, EntityId>) {
+        return HykoFieldEntity;
+    } else if constexpr (std::is_same_v<M, int>) {
+        return HykoFieldInt;
+    } else if constexpr (std::is_same_v<M, float>) {
+        return HykoFieldFloat;
+    } else if constexpr (std::is_same_v<M, std::string>) {
+        return HykoFieldString;
+    } else if constexpr (std::is_same_v<M, Vec2>) {
+        return HykoFieldVec2;
+    } else {
+        static_assert(sizeof(M) == 0, "Hyko fields support bool, int, float, Vec2, string, and EntityId");
+        return -1;
+    }
+}
+
+template <typename T, auto Member>
+void FieldGet(const void* instance, HykoValue* out) {
+    *out = {};
+    const auto& value = static_cast<const T*>(instance)->*Member;
+    using M = std::remove_cvref_t<decltype(value)>;
+    out->type = FieldTypeOf<M>();
+    if constexpr (std::is_same_v<M, bool>) {
+        out->boolean = value ? 1 : 0;
+    } else if constexpr (std::is_same_v<M, EntityId>) {
+        out->entity = value;
+    } else if constexpr (std::is_same_v<M, int>) {
+        out->integer = value;
+    } else if constexpr (std::is_same_v<M, float>) {
+        out->number = value;
+    } else if constexpr (std::is_same_v<M, std::string>) {
+        out->string = value.c_str();
+    } else if constexpr (std::is_same_v<M, Vec2>) {
+        out->x = value.x;
+        out->y = value.y;
+    }
+}
+
+template <typename T, auto Member>
+void FieldSet(void* instance, const HykoValue* in) {
+    auto& value = static_cast<T*>(instance)->*Member;
+    using M = std::remove_cvref_t<decltype(value)>;
+    if constexpr (std::is_same_v<M, bool>) {
+        value = in->boolean != 0;
+    } else if constexpr (std::is_same_v<M, EntityId>) {
+        value = in->entity;
+    } else if constexpr (std::is_same_v<M, int>) {
+        value = in->integer;
+    } else if constexpr (std::is_same_v<M, float>) {
+        value = in->number;
+    } else if constexpr (std::is_same_v<M, std::string>) {
+        value = in->string != nullptr ? in->string : "";
+    } else if constexpr (std::is_same_v<M, Vec2>) {
+        value.x = in->x;
+        value.y = in->y;
+    }
+}
+
+template <typename T, auto Member>
+HykoFieldDesc MakeField(const char* name) {
+    using M = std::remove_cvref_t<decltype(std::declval<const T&>().*Member)>;
+    HykoFieldDesc desc;
+    desc.name = name;
+    desc.type = FieldTypeOf<M>();
+    desc.get = &FieldGet<T, Member>;
+    desc.set = &FieldSet<T, Member>;
+    return desc;
+}
+
+template <typename T>
+void RegisterBehavior(const char* name, std::initializer_list<HykoFieldDesc> fields) {
+    std::vector<HykoFieldDesc>& stored = FieldStorage().emplace_back(fields.begin(), fields.end());
+    HykoBehaviorDesc desc;
+    desc.name = name;
+    desc.create = &CreateBehavior<T>;
+    desc.destroy = &DestroyBehavior<T>;
+    desc.onStart = &StartThunk<T>;
+    desc.onUpdate = &UpdateThunk<T>;
+    desc.onDestroy = &DestroyThunk<T>;
+    desc.onCollisionEnter = &EnterThunk<T>;
+    desc.onCollisionExit = &ExitThunk<T>;
+    desc.fields = stored.empty() ? nullptr : stored.data();
+    desc.fieldCount = static_cast<int>(stored.size());
+    desc.onEvent = &EventThunk<T>;
+    RegisteredBehaviors().push_back(desc);
+}
+
+inline void ExportBehaviors(HykoRegisterApi* api) {
+    if (api == nullptr || api->add == nullptr) {
+        return;
+    }
+    for (const HykoBehaviorDesc& desc : RegisteredBehaviors()) {
+        api->add(api->user, &desc);
+    }
+}
+
+}  // namespace detail
+
+inline void Context::Log(int level, const std::string& message) const {
+    if (m_Host != nullptr && m_Host->log != nullptr) {
+        m_Host->log(m_Host->user, level, message.c_str());
+    }
+}
+
+inline EntityId Context::Create(std::string_view name, EntityId parent) const {
+    if (m_Host == nullptr || m_Host->createEntity == nullptr) {
+        return kNullEntity;
+    }
+    const std::string text = Arg(name);
+    return m_Host->createEntity(m_Host->user, text.c_str(), parent);
+}
+
+inline void Context::Destroy(EntityId id) const {
+    if (m_Host != nullptr && m_Host->destroyEntity != nullptr) {
+        m_Host->destroyEntity(m_Host->user, id);
+    }
+}
+
+inline EntityId Context::Find(std::string_view name) const {
+    if (m_Host == nullptr || m_Host->findEntity == nullptr) {
+        return kNullEntity;
+    }
+    const std::string text = Arg(name);
+    return m_Host->findEntity(m_Host->user, text.c_str());
+}
+
+inline std::string Context::Text(const char* (*read)(void*, EntityId), EntityId id) const {
+    if (m_Host == nullptr || read == nullptr) {
+        return {};
+    }
+    const char* value = read(m_Host->user, id);
+    return value != nullptr ? std::string(value) : std::string();
+}
+
+inline std::string Context::Name(EntityId id) const {
+    return Text(m_Host != nullptr ? m_Host->entityName : nullptr, id);
+}
+
+inline void Context::SetName(EntityId id, std::string_view name) const {
+    if (m_Host == nullptr || m_Host->setEntityName == nullptr) {
+        return;
+    }
+    const std::string text = Arg(name);
+    m_Host->setEntityName(m_Host->user, id, text.c_str());
+}
+
+inline Vec2 Context::Position(EntityId id) const {
+    Vec2 value;
+    if (m_Host == nullptr || m_Host->getPosition == nullptr) {
+        return value;
+    }
+    HykoVec2 raw;
+    if (m_Host->getPosition(m_Host->user, id, &raw) != 0) {
+        value.x = raw.x;
+        value.y = raw.y;
+    }
+    return value;
+}
+
+inline void Context::SetPosition(EntityId id, Vec2 value) const {
+    if (m_Host == nullptr || m_Host->setPosition == nullptr) {
+        return;
+    }
+    const HykoVec2 raw{value.x, value.y};
+    m_Host->setPosition(m_Host->user, id, &raw);
+}
+
+inline float Context::Rotation(EntityId id) const {
+    if (m_Host == nullptr || m_Host->getRotation == nullptr) {
+        return 0.0f;
+    }
+    float radians = 0.0f;
+    if (m_Host->getRotation(m_Host->user, id, &radians) == 0) {
+        return 0.0f;
+    }
+    return radians;
+}
+
+inline void Context::SetRotation(EntityId id, float radians) const {
+    if (m_Host != nullptr && m_Host->setRotation != nullptr) {
+        m_Host->setRotation(m_Host->user, id, radians);
+    }
+}
+
+inline Vec2 Context::Scale(EntityId id) const {
+    Vec2 value{1.0f, 1.0f};
+    if (m_Host == nullptr || m_Host->getScale == nullptr) {
+        return value;
+    }
+    HykoVec2 raw;
+    if (m_Host->getScale(m_Host->user, id, &raw) != 0) {
+        value.x = raw.x;
+        value.y = raw.y;
+    }
+    return value;
+}
+
+inline void Context::SetScale(EntityId id, Vec2 value) const {
+    if (m_Host == nullptr || m_Host->setScale == nullptr) {
+        return;
+    }
+    const HykoVec2 raw{value.x, value.y};
+    m_Host->setScale(m_Host->user, id, &raw);
+}
+
+inline Vec2 Context::WorldPosition(EntityId id) const {
+    Vec2 value;
+    if (m_Host == nullptr || m_Host->getWorldPosition == nullptr) {
+        return value;
+    }
+    HykoVec2 raw;
+    if (m_Host->getWorldPosition(m_Host->user, id, &raw) != 0) {
+        value.x = raw.x;
+        value.y = raw.y;
+    }
+    return value;
+}
+
+inline std::string Context::Sprite(EntityId id) const {
+    return Text(m_Host != nullptr ? m_Host->spritePath : nullptr, id);
+}
+
+inline void Context::SetSprite(EntityId id, std::string_view path) const {
+    if (m_Host == nullptr || m_Host->setSpritePath == nullptr) {
+        return;
+    }
+    const std::string text = Arg(path);
+    m_Host->setSpritePath(m_Host->user, id, text.c_str());
+}
+
+inline bool Context::IsActionHeld(std::string_view name) const {
+    if (m_Host == nullptr || m_Host->isActionHeld == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(name);
+    return m_Host->isActionHeld(m_Host->user, text.c_str()) != 0;
+}
+
+inline bool Context::IsActionPressed(std::string_view name) const {
+    if (m_Host == nullptr || m_Host->isActionPressed == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(name);
+    return m_Host->isActionPressed(m_Host->user, text.c_str()) != 0;
+}
+
+inline bool Context::IsActionReleased(std::string_view name) const {
+    if (m_Host == nullptr || m_Host->isActionReleased == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(name);
+    return m_Host->isActionReleased(m_Host->user, text.c_str()) != 0;
+}
+
+inline float Context::ActionValue(std::string_view name) const {
+    if (m_Host == nullptr || m_Host->actionValue == nullptr) {
+        return 0.0f;
+    }
+    const std::string text = Arg(name);
+    return m_Host->actionValue(m_Host->user, text.c_str());
+}
+
+inline PointerState Context::Pointer() const {
+    PointerState state;
+    if (m_Host == nullptr || m_Host->pointer == nullptr) {
+        return state;
+    }
+    HykoPointer raw;
+    m_Host->pointer(m_Host->user, &raw);
+    state.over = raw.over != 0;
+    state.world = Vec2{raw.worldX, raw.worldY};
+    state.left = raw.left != 0;
+    state.right = raw.right != 0;
+    state.middle = raw.middle != 0;
+    state.scrollY = raw.scrollY;
+    return state;
+}
+
+inline EntityId Context::Instantiate(std::string_view path, Vec2 position) const {
+    if (m_Host == nullptr || m_Host->instantiate == nullptr) {
+        return kNullEntity;
+    }
+    const std::string text = Arg(path);
+    const HykoVec2 raw{position.x, position.y};
+    return m_Host->instantiate(m_Host->user, text.c_str(), &raw);
+}
+
+inline bool Context::LoadScene(std::string_view id) const {
+    if (m_Host == nullptr || m_Host->loadScene == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(id);
+    return m_Host->loadScene(m_Host->user, text.c_str()) != 0;
+}
+
+inline void Context::DontDestroy(EntityId id) const {
+    if (m_Host == nullptr || m_Host->dontDestroy == nullptr) {
+        return;
+    }
+    m_Host->dontDestroy(m_Host->user, id);
+}
+
+inline void Context::SetProgressBool(std::string_view key, bool value) const {
+    if (m_Host == nullptr || m_Host->setProgressBool == nullptr) {
+        return;
+    }
+    const std::string text = Arg(key);
+    m_Host->setProgressBool(m_Host->user, text.c_str(), value ? 1 : 0);
+}
+
+inline void Context::SetProgressInt(std::string_view key, int value) const {
+    if (m_Host == nullptr || m_Host->setProgressInt == nullptr) {
+        return;
+    }
+    const std::string text = Arg(key);
+    m_Host->setProgressInt(m_Host->user, text.c_str(), value);
+}
+
+inline void Context::SetProgressFloat(std::string_view key, float value) const {
+    if (m_Host == nullptr || m_Host->setProgressFloat == nullptr) {
+        return;
+    }
+    const std::string text = Arg(key);
+    m_Host->setProgressFloat(m_Host->user, text.c_str(), value);
+}
+
+inline void Context::SetProgressVec2(std::string_view key, Vec2 value) const {
+    if (m_Host == nullptr || m_Host->setProgressVec2 == nullptr) {
+        return;
+    }
+    const std::string text = Arg(key);
+    const HykoVec2 raw{value.x, value.y};
+    m_Host->setProgressVec2(m_Host->user, text.c_str(), &raw);
+}
+
+inline void Context::SetProgressString(std::string_view key, std::string_view value) const {
+    if (m_Host == nullptr || m_Host->setProgressString == nullptr) {
+        return;
+    }
+    const std::string keyText = Arg(key);
+    const std::string valueText = Arg(value);
+    m_Host->setProgressString(m_Host->user, keyText.c_str(), valueText.c_str());
+}
+
+inline bool Context::ProgressBool(std::string_view key, bool fallback) const {
+    if (m_Host == nullptr || m_Host->getProgressBool == nullptr) {
+        return fallback;
+    }
+    const std::string text = Arg(key);
+    return m_Host->getProgressBool(m_Host->user, text.c_str(), fallback ? 1 : 0) != 0;
+}
+
+inline int Context::ProgressInt(std::string_view key, int fallback) const {
+    if (m_Host == nullptr || m_Host->getProgressInt == nullptr) {
+        return fallback;
+    }
+    const std::string text = Arg(key);
+    return m_Host->getProgressInt(m_Host->user, text.c_str(), fallback);
+}
+
+inline float Context::ProgressFloat(std::string_view key, float fallback) const {
+    if (m_Host == nullptr || m_Host->getProgressFloat == nullptr) {
+        return fallback;
+    }
+    const std::string text = Arg(key);
+    return m_Host->getProgressFloat(m_Host->user, text.c_str(), fallback);
+}
+
+inline Vec2 Context::ProgressVec2(std::string_view key, Vec2 fallback) const {
+    if (m_Host == nullptr || m_Host->getProgressVec2 == nullptr) {
+        return fallback;
+    }
+    const std::string text = Arg(key);
+    const HykoVec2 rawFallback{fallback.x, fallback.y};
+    HykoVec2 out{};
+    m_Host->getProgressVec2(m_Host->user, text.c_str(), &out, &rawFallback);
+    return Vec2{out.x, out.y};
+}
+
+inline std::string Context::ProgressString(std::string_view key, std::string_view fallback) const {
+    if (m_Host == nullptr || m_Host->getProgressString == nullptr) {
+        return std::string(fallback);
+    }
+    const std::string keyText = Arg(key);
+    const std::string fallbackText = Arg(fallback);
+    const char* value = m_Host->getProgressString(m_Host->user, keyText.c_str(), fallbackText.c_str());
+    return value != nullptr ? std::string(value) : std::string(fallback);
+}
+
+inline bool Context::SaveGame(std::string_view slot) const {
+    if (m_Host == nullptr || m_Host->saveGame == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(slot);
+    return m_Host->saveGame(m_Host->user, text.c_str()) != 0;
+}
+
+inline bool Context::LoadGame(std::string_view slot) const {
+    if (m_Host == nullptr || m_Host->loadGame == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(slot);
+    return m_Host->loadGame(m_Host->user, text.c_str()) != 0;
+}
+
+inline void Context::PlaySound(std::string_view path, float volume) const {
+    if (m_Host == nullptr || m_Host->playSound == nullptr) {
+        return;
+    }
+    const std::string text = Arg(path);
+    m_Host->playSound(m_Host->user, text.c_str(), volume);
+}
+
+inline void Context::SetBool(EntityId id, std::string_view name, bool value) const {
+    if (m_Host == nullptr || m_Host->setBool == nullptr) {
+        return;
+    }
+    const std::string text = Arg(name);
+    m_Host->setBool(m_Host->user, id, text.c_str(), value ? 1 : 0);
+}
+
+inline void Context::SetFloat(EntityId id, std::string_view name, float value) const {
+    if (m_Host == nullptr || m_Host->setFloat == nullptr) {
+        return;
+    }
+    const std::string text = Arg(name);
+    m_Host->setFloat(m_Host->user, id, text.c_str(), value);
+}
+
+inline void Context::SetTrigger(EntityId id, std::string_view name) const {
+    if (m_Host == nullptr || m_Host->setTrigger == nullptr) {
+        return;
+    }
+    const std::string text = Arg(name);
+    m_Host->setTrigger(m_Host->user, id, text.c_str());
+}
+
+inline bool Context::GetBool(EntityId id, std::string_view name) const {
+    if (m_Host == nullptr || m_Host->getBool == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(name);
+    return m_Host->getBool(m_Host->user, id, text.c_str()) != 0;
+}
+
+inline float Context::GetFloat(EntityId id, std::string_view name) const {
+    if (m_Host == nullptr || m_Host->getFloat == nullptr) {
+        return 0.0f;
+    }
+    const std::string text = Arg(name);
+    return m_Host->getFloat(m_Host->user, id, text.c_str());
+}
+
+inline std::string Context::AnimatorState(EntityId id) const {
+    if (m_Host == nullptr || m_Host->animatorState == nullptr) {
+        return {};
+    }
+    const char* value = m_Host->animatorState(m_Host->user, id);
+    return value != nullptr ? std::string(value) : std::string();
+}
+
+inline void Context::SetVelocity(EntityId id, Vec2 velocity) const {
+    if (m_Host == nullptr || m_Host->setVelocity == nullptr) {
+        return;
+    }
+    const HykoVec2 raw{velocity.x, velocity.y};
+    m_Host->setVelocity(m_Host->user, id, &raw);
+}
+
+inline Vec2 Context::Velocity(EntityId id) const {
+    Vec2 value;
+    if (m_Host == nullptr || m_Host->getVelocity == nullptr) {
+        return value;
+    }
+    HykoVec2 raw;
+    if (m_Host->getVelocity(m_Host->user, id, &raw) != 0) {
+        value.x = raw.x;
+        value.y = raw.y;
+    }
+    return value;
+}
+
+inline RayHit Context::Raycast(Vec2 origin, Vec2 translation) const {
+    RayHit hit;
+    if (m_Host == nullptr || m_Host->raycast == nullptr) {
+        return hit;
+    }
+    const HykoVec2 from{origin.x, origin.y};
+    const HykoVec2 delta{translation.x, translation.y};
+    HykoRayHit raw;
+    m_Host->raycast(m_Host->user, &from, &delta, &raw);
+    hit.hit = raw.hit != 0;
+    hit.entity = raw.entity;
+    hit.point = Vec2{raw.x, raw.y};
+    hit.normal = Vec2{raw.nx, raw.ny};
+    hit.fraction = raw.fraction;
+    return hit;
+}
+
+inline bool Context::UiClicked(EntityId id) const {
+    if (m_Host == nullptr || m_Host->uiClicked == nullptr) {
+        return false;
+    }
+    return m_Host->uiClicked(m_Host->user, id) != 0;
+}
+
+inline void Context::SetUiText(EntityId id, std::string_view text) const {
+    if (m_Host == nullptr || m_Host->setUiText == nullptr) {
+        return;
+    }
+    const std::string copy = Arg(text);
+    m_Host->setUiText(m_Host->user, id, copy.c_str());
+}
+
+inline void Context::SetUiValue(EntityId id, float value) const {
+    if (m_Host != nullptr && m_Host->setUiValue != nullptr) {
+        m_Host->setUiValue(m_Host->user, id, value);
+    }
+}
+
+inline std::string Context::UiText(EntityId id) const {
+    return Text(m_Host != nullptr ? m_Host->getUiText : nullptr, id);
+}
+
+inline float Context::UiValue(EntityId id) const {
+    if (m_Host == nullptr || m_Host->getUiValue == nullptr) {
+        return 0.0f;
+    }
+    return m_Host->getUiValue(m_Host->user, id);
+}
+
+inline bool Context::UiHovered(EntityId id) const {
+    if (m_Host == nullptr || m_Host->uiHovered == nullptr) {
+        return false;
+    }
+    return m_Host->uiHovered(m_Host->user, id) != 0;
+}
+
+inline bool Context::UiFocused(EntityId id) const {
+    if (m_Host == nullptr || m_Host->uiFocused == nullptr) {
+        return false;
+    }
+    return m_Host->uiFocused(m_Host->user, id) != 0;
+}
+
+inline void Context::SetUiColor(EntityId id, Color color) const {
+    if (m_Host == nullptr || m_Host->setUiColor == nullptr) {
+        return;
+    }
+    const HykoColor raw{color.r, color.g, color.b, color.a};
+    m_Host->setUiColor(m_Host->user, id, &raw);
+}
+
+inline void Context::SetUiFill(EntityId id, Color color) const {
+    if (m_Host == nullptr || m_Host->setUiFill == nullptr) {
+        return;
+    }
+    const HykoColor raw{color.r, color.g, color.b, color.a};
+    m_Host->setUiFill(m_Host->user, id, &raw);
+}
+
+inline void Context::SetUiVisible(EntityId id, bool visible) const {
+    if (m_Host == nullptr || m_Host->setUiVisible == nullptr) {
+        return;
+    }
+    m_Host->setUiVisible(m_Host->user, id, visible ? 1 : 0);
+}
+
+inline bool Context::UiVisible(EntityId id) const {
+    if (m_Host == nullptr || m_Host->uiVisible == nullptr) {
+        return false;
+    }
+    return m_Host->uiVisible(m_Host->user, id) != 0;
+}
+
+inline void Context::SetUiTextColor(EntityId id, Color color) const {
+    if (m_Host == nullptr || m_Host->setUiTextColor == nullptr) {
+        return;
+    }
+    const HykoColor raw{color.r, color.g, color.b, color.a};
+    m_Host->setUiTextColor(m_Host->user, id, &raw);
+}
+
+inline float Context::Time() const {
+    if (m_Host == nullptr || m_Host->time == nullptr) {
+        return 0.0f;
+    }
+    return m_Host->time(m_Host->user);
+}
+
+inline float Context::DeltaTime() const {
+    if (m_Host == nullptr || m_Host->deltaTime == nullptr) {
+        return 0.0f;
+    }
+    return m_Host->deltaTime(m_Host->user);
+}
+
+inline bool Context::Exists(EntityId id) const {
+    if (m_Host == nullptr || m_Host->entityExists == nullptr) {
+        return false;
+    }
+    return m_Host->entityExists(m_Host->user, id) != 0;
+}
+
+inline EntityId Context::Parent(EntityId id) const {
+    if (m_Host == nullptr || m_Host->getParent == nullptr) {
+        return kNullEntity;
+    }
+    return m_Host->getParent(m_Host->user, id);
+}
+
+inline bool Context::SetParent(EntityId id, EntityId parent) const {
+    if (m_Host == nullptr || m_Host->setParent == nullptr) {
+        return false;
+    }
+    return m_Host->setParent(m_Host->user, id, parent) != 0;
+}
+
+inline int Context::ChildCount(EntityId id) const {
+    if (m_Host == nullptr || m_Host->childCount == nullptr) {
+        return 0;
+    }
+    return m_Host->childCount(m_Host->user, id);
+}
+
+inline EntityId Context::ChildAt(EntityId id, int index) const {
+    if (m_Host == nullptr || m_Host->childAt == nullptr) {
+        return kNullEntity;
+    }
+    return m_Host->childAt(m_Host->user, id, index);
+}
+
+inline std::vector<EntityId> Context::Children(EntityId id) const {
+    std::vector<EntityId> result;
+    const int count = ChildCount(id);
+    result.reserve(static_cast<std::size_t>(count > 0 ? count : 0));
+    for (int index = 0; index < count; ++index) {
+        const EntityId child = ChildAt(id, index);
+        if (child != kNullEntity) {
+            result.push_back(child);
+        }
+    }
+    return result;
+}
+
+inline std::vector<EntityId> Context::FindAll(std::string_view name) const {
+    std::vector<EntityId> result;
+    if (m_Host == nullptr || m_Host->findEntitiesCount == nullptr || m_Host->findEntitiesAt == nullptr) {
+        return result;
+    }
+    const std::string text = Arg(name);
+    const int count = m_Host->findEntitiesCount(m_Host->user, text.c_str());
+    result.reserve(static_cast<std::size_t>(count > 0 ? count : 0));
+    for (int index = 0; index < count; ++index) {
+        const EntityId found = m_Host->findEntitiesAt(m_Host->user, text.c_str(), index);
+        if (found != kNullEntity) {
+            result.push_back(found);
+        }
+    }
+    return result;
+}
+
+inline float Context::WorldRotation(EntityId id) const {
+    if (m_Host == nullptr || m_Host->getWorldRotation == nullptr) {
+        return 0.0f;
+    }
+    float radians = 0.0f;
+    if (m_Host->getWorldRotation(m_Host->user, id, &radians) == 0) {
+        return 0.0f;
+    }
+    return radians;
+}
+
+inline Vec2 Context::WorldScale(EntityId id) const {
+    Vec2 value{1.0f, 1.0f};
+    if (m_Host == nullptr || m_Host->getWorldScale == nullptr) {
+        return value;
+    }
+    HykoVec2 raw;
+    if (m_Host->getWorldScale(m_Host->user, id, &raw) != 0) {
+        value.x = raw.x;
+        value.y = raw.y;
+    }
+    return value;
+}
+
+inline void Context::Translate(EntityId id, Vec2 delta) const {
+    SetPosition(id, Position(id) + delta);
+}
+
+inline bool Context::HasComponent(EntityId id, ComponentKind kind) const {
+    if (m_Host == nullptr || m_Host->hasComponent == nullptr) {
+        return false;
+    }
+    return m_Host->hasComponent(m_Host->user, id, static_cast<int>(kind)) != 0;
+}
+
+inline bool Context::AddComponent(EntityId id, ComponentKind kind) const {
+    if (m_Host == nullptr || m_Host->addComponent == nullptr) {
+        return false;
+    }
+    return m_Host->addComponent(m_Host->user, id, static_cast<int>(kind)) != 0;
+}
+
+inline bool Context::RemoveComponent(EntityId id, ComponentKind kind) const {
+    if (m_Host == nullptr || m_Host->removeComponent == nullptr) {
+        return false;
+    }
+    return m_Host->removeComponent(m_Host->user, id, static_cast<int>(kind)) != 0;
+}
+
+inline bool Context::HasBehavior(EntityId id, std::string_view name) const {
+    if (m_Host == nullptr || m_Host->hasBehavior == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(name);
+    return m_Host->hasBehavior(m_Host->user, id, text.c_str()) != 0;
+}
+
+inline bool Context::AddBehavior(EntityId id, std::string_view name) const {
+    if (m_Host == nullptr || m_Host->addBehavior == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(name);
+    return m_Host->addBehavior(m_Host->user, id, text.c_str()) != 0;
+}
+
+inline bool Context::RemoveBehavior(EntityId id, std::string_view name) const {
+    if (m_Host == nullptr || m_Host->removeBehavior == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(name);
+    return m_Host->removeBehavior(m_Host->user, id, text.c_str()) != 0;
+}
+
+inline Color Context::SpriteTint(EntityId id) const {
+    Color value;
+    if (m_Host == nullptr || m_Host->getSpriteTint == nullptr) {
+        return value;
+    }
+    HykoColor raw;
+    if (m_Host->getSpriteTint(m_Host->user, id, &raw) != 0) {
+        value = Color{raw.r, raw.g, raw.b, raw.a};
+    }
+    return value;
+}
+
+inline void Context::SetSpriteTint(EntityId id, Color color) const {
+    if (m_Host == nullptr || m_Host->setSpriteTint == nullptr) {
+        return;
+    }
+    const HykoColor raw{color.r, color.g, color.b, color.a};
+    m_Host->setSpriteTint(m_Host->user, id, &raw);
+}
+
+inline int Context::SpriteFrame(EntityId id) const {
+    if (m_Host == nullptr || m_Host->getSpriteFrame == nullptr) {
+        return 0;
+    }
+    return m_Host->getSpriteFrame(m_Host->user, id);
+}
+
+inline void Context::SetSpriteFrame(EntityId id, int frame) const {
+    if (m_Host != nullptr && m_Host->setSpriteFrame != nullptr) {
+        m_Host->setSpriteFrame(m_Host->user, id, frame);
+    }
+}
+
+inline std::string Context::SpriteAnimation(EntityId id) const {
+    return Text(m_Host != nullptr ? m_Host->getSpriteAnimation : nullptr, id);
+}
+
+inline void Context::SetSpriteAnimation(EntityId id, std::string_view clip) const {
+    if (m_Host == nullptr || m_Host->setSpriteAnimation == nullptr) {
+        return;
+    }
+    const std::string text = Arg(clip);
+    m_Host->setSpriteAnimation(m_Host->user, id, text.c_str());
+}
+
+inline std::string Context::SortingLayer(EntityId id) const {
+    return Text(m_Host != nullptr ? m_Host->getSortingLayer : nullptr, id);
+}
+
+inline void Context::SetSortingLayer(EntityId id, std::string_view layer) const {
+    if (m_Host == nullptr || m_Host->setSortingLayer == nullptr) {
+        return;
+    }
+    const std::string text = Arg(layer);
+    m_Host->setSortingLayer(m_Host->user, id, text.c_str());
+}
+
+inline int Context::OrderInLayer(EntityId id) const {
+    if (m_Host == nullptr || m_Host->getOrderInLayer == nullptr) {
+        return 0;
+    }
+    return m_Host->getOrderInLayer(m_Host->user, id);
+}
+
+inline void Context::SetOrderInLayer(EntityId id, int order) const {
+    if (m_Host != nullptr && m_Host->setOrderInLayer != nullptr) {
+        m_Host->setOrderInLayer(m_Host->user, id, order);
+    }
+}
+
+inline void Context::ApplyForce(EntityId id, Vec2 force) const {
+    if (m_Host == nullptr || m_Host->applyForce == nullptr) {
+        return;
+    }
+    const HykoVec2 raw{force.x, force.y};
+    m_Host->applyForce(m_Host->user, id, &raw);
+}
+
+inline void Context::ApplyImpulse(EntityId id, Vec2 impulse) const {
+    if (m_Host == nullptr || m_Host->applyImpulse == nullptr) {
+        return;
+    }
+    const HykoVec2 raw{impulse.x, impulse.y};
+    m_Host->applyImpulse(m_Host->user, id, &raw);
+}
+
+inline float Context::GravityScale(EntityId id) const {
+    if (m_Host == nullptr || m_Host->getGravityScale == nullptr) {
+        return 0.0f;
+    }
+    return m_Host->getGravityScale(m_Host->user, id);
+}
+
+inline void Context::SetGravityScale(EntityId id, float scale) const {
+    if (m_Host != nullptr && m_Host->setGravityScale != nullptr) {
+        m_Host->setGravityScale(m_Host->user, id, scale);
+    }
+}
+
+inline float Context::AngularVelocity(EntityId id) const {
+    if (m_Host == nullptr || m_Host->getAngularVelocity == nullptr) {
+        return 0.0f;
+    }
+    return m_Host->getAngularVelocity(m_Host->user, id);
+}
+
+inline void Context::SetAngularVelocity(EntityId id, float radiansPerSecond) const {
+    if (m_Host != nullptr && m_Host->setAngularVelocity != nullptr) {
+        m_Host->setAngularVelocity(m_Host->user, id, radiansPerSecond);
+    }
+}
+
+inline EntityId Context::PrimaryCamera() const {
+    if (m_Host == nullptr || m_Host->primaryCamera == nullptr) {
+        return kNullEntity;
+    }
+    return m_Host->primaryCamera(m_Host->user);
+}
+
+inline void Context::SetPrimaryCamera(EntityId id) const {
+    if (m_Host != nullptr && m_Host->setPrimaryCamera != nullptr) {
+        m_Host->setPrimaryCamera(m_Host->user, id);
+    }
+}
+
+inline float Context::CameraSize(EntityId id) const {
+    if (m_Host == nullptr || m_Host->getCameraSize == nullptr) {
+        return 0.0f;
+    }
+    return m_Host->getCameraSize(m_Host->user, id);
+}
+
+inline void Context::SetCameraSize(EntityId id, float size) const {
+    if (m_Host != nullptr && m_Host->setCameraSize != nullptr) {
+        m_Host->setCameraSize(m_Host->user, id, size);
+    }
+}
+
+inline int Context::TileAt(EntityId id, int x, int y) const {
+    if (m_Host == nullptr || m_Host->tileAt == nullptr) {
+        return -1;
+    }
+    return m_Host->tileAt(m_Host->user, id, x, y);
+}
+
+inline void Context::SetTile(EntityId id, int x, int y, int frame) const {
+    if (m_Host != nullptr && m_Host->setTile != nullptr) {
+        m_Host->setTile(m_Host->user, id, x, y, frame);
+    }
+}
+
+inline float Context::ParticleRate(EntityId id) const {
+    if (m_Host == nullptr || m_Host->getParticleRate == nullptr) {
+        return 0.0f;
+    }
+    return m_Host->getParticleRate(m_Host->user, id);
+}
+
+inline void Context::SetParticleRate(EntityId id, float rate) const {
+    if (m_Host != nullptr && m_Host->setParticleRate != nullptr) {
+        m_Host->setParticleRate(m_Host->user, id, rate);
+    }
+}
+
+inline int Context::ParticleCount(EntityId id) const {
+    if (m_Host == nullptr || m_Host->particleCount == nullptr) {
+        return 0;
+    }
+    return m_Host->particleCount(m_Host->user, id);
+}
+
+inline void Context::SetParticleColors(EntityId id, Color start, Color end) const {
+    if (m_Host == nullptr || m_Host->setParticleColors == nullptr) {
+        return;
+    }
+    const HykoColor s{start.r, start.g, start.b, start.a};
+    const HykoColor e{end.r, end.g, end.b, end.a};
+    m_Host->setParticleColors(m_Host->user, id, &s, &e);
+}
+
+inline void Context::EmitEvent(std::string_view name, std::string_view payload) const {
+    if (m_Host == nullptr || m_Host->emitEvent == nullptr) {
+        return;
+    }
+    const std::string nameText = Arg(name);
+    const std::string payloadText = Arg(payload);
+    m_Host->emitEvent(m_Host->user, nameText.c_str(), payloadText.c_str());
+}
+
+}  // namespace hyko
+
+#define HYKO_FIELD(member) hyko::detail::MakeField<self_type, &self_type::member>(#member)
+
+#define HYKO_BEHAVIOR(Type, ...) \
+    [[maybe_unused]] static const bool hyko_behavior_##Type##_registered = [] { \
+        using self_type = Type; \
+        static_cast<void>(sizeof(self_type)); \
+        hyko::detail::RegisterBehavior<Type>(#Type, {__VA_ARGS__}); \
+        return true; \
+    }()
+
+#define HYKO_EXPORT_BEHAVIORS() \
+    extern "C" HYKO_SCRIPT_EXPORT void HykoRegister(hyko::HykoRegisterApi* api) { hyko::detail::ExportBehaviors(api); }

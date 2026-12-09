@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "actions": {
+    "quit": [
+      { "key": "Escape" }
+    ],
+    "jump": [
+      { "key": "Space" },
+      { "padButton": "A" }
+    ],
+    "move_horizontal": [
+      { "key": "A", "scale": -1 },
+      { "key": "D", "scale": 1 },
+      { "key": "Left", "scale": -1 },
+      { "key": "Right", "scale": 1 },
+      { "padAxis": "LeftX", "deadzone": 0.15 }
+    ],
+    "move_vertical": [
+      { "key": "W", "scale": 1 },
+      { "key": "S", "scale": -1 },
+      { "key": "Up", "scale": 1 },
+      { "key": "Down", "scale": -1 },
+      { "padAxis": "LeftY", "scale": -1, "deadzone": 0.15 }
+    ],
+    "ui_left": [
+      { "key": "Left" },
+      { "padButton": "DpadLeft" },
+      { "padAxis": "LeftX", "scale": -1, "deadzone": 0.5 }
+    ],
+    "ui_right": [
+      { "key": "Right" },
+      { "padButton": "DpadRight" },
+      { "padAxis": "LeftX", "deadzone": 0.5 }
+    ],
+    "ui_up": [
+      { "key": "Up" },
+      { "padButton": "DpadUp" },
+      { "padAxis": "LeftY", "scale": -1, "deadzone": 0.5 }
+    ],
+    "ui_down": [
+      { "key": "Down" },
+      { "padButton": "DpadDown" },
+      { "padAxis": "LeftY", "deadzone": 0.5 }
+    ],
+    "ui_submit": [
+      { "key": "Enter" },
+      { "padButton": "A" }
+    ],
+    "ui_click": [
+      { "mouseButton": "Left" }
+    ]
+  }
+}

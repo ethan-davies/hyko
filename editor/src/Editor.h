@@ -1,0 +1,321 @@
+#pragma once
+
+#include "EditorConfig.h"
+#include "Exporter.h"
+#include "History.h"
+#include "InputEditor.h"
+#include "PerformanceMonitor.h"
+#include "Project.h"
+#include "ScriptBuild.h"
+#include "SpriteEditor.h"
+#include "SpritePicker.h"
+#include "UiEditor.h"
+
+#include "hyko/ActionMap.h"
+#include "hyko/AudioEngine.h"
+#include "hyko/EventBus.h"
+#include "hyko/Font.h"
+#include "hyko/Framebuffer.h"
+#include "hyko/Log.h"
+#include "hyko/PhysicsWorld.h"
+#include "hyko/Renderer2D.h"
+#include "hyko/ResourceManager.h"
+#include "hyko/Prefab.h"
+#include "hyko/Scene.h"
+#include "hyko/SceneSerializer.h"
+#include "hyko/ScriptRuntime.h"
+#include "hyko/Window.h"
+
+#include <glm/vec2.hpp>
+#include <glm/vec4.hpp>
+
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+class Editor {
+public:
+    explicit Editor(bool smoke);
+    ~Editor();
+
+    Editor(const Editor&) = delete;
+    Editor& operator=(const Editor&) = delete;
+
+    void Run();
+
+private:
+    void InitImGui();
+    enum class GizmoMode { Translate, Rotate, Scale };
+    enum class GizmoHandle { None, Center, AxisX, AxisY, Ring, Corner0, Corner1, Corner2, Corner3 };
+
+    struct GizmoLayout {
+        bool valid = false;
+        glm::vec2 origin{0.0f, 0.0f};
+        glm::vec2 axisX{0.0f, 0.0f};
+        glm::vec2 axisY{0.0f, 0.0f};
+        glm::vec2 corners[4]{};
+        float ringRadius = 56.0f;
+    };
+
+    enum class PendingAction { None, NewScene, Open, OpenRecent, Exit, NewProject, OpenProject };
+    enum class FileDialog { None, Open, Save };
+    enum class ProjectPrompt { None, Required, Create };
+    enum class FolderRequest { None, CreateLocation, OpenProject, ExportGame };
+
+    struct Checkpoint {
+        hyko::Scene scene;
+        glm::vec4 clearColor{41.0f / 255.0f, 41.0f / 255.0f, 41.0f / 255.0f, 1.0f};
+        hyko::EntityId selected = hyko::kNullEntity;
+    };
+
+    void UpdateTitle();
+    void HandleShortcuts();
+    void RecordHistory();
+    void CommitIfChanged(const Checkpoint& before);
+    void StoreCheckpoint();
+    void CloseGesture();
+    void Undo();
+    void Redo();
+    void AfterHistory();
+    DocumentPointers DocumentBinding();
+    hyko::SceneAssetLookup AssetLookup();
+    glm::vec4 ClearColorVec() const;
+    void ApplyClearColor(const glm::vec4& color);
+    std::string DocumentLabel() const;
+    void Request(PendingAction action);
+    void Perform(PendingAction action);
+    void NewDocument();
+    void BeginFileDialog(FileDialog dialog);
+    bool Save();
+    bool SaveDocument(const std::filesystem::path& path);
+    bool LoadDocument(const std::filesystem::path& path);
+    void FinishDialogAction();
+    void RememberRecent(const std::filesystem::path& path);
+    void TryRestoreProject();
+    void RememberLastProject();
+    void ApplyProject(Project project);
+    void LoadProjectInput();
+    void DrawProjectUi();
+    void ServiceFolderPicker();
+    void OpenSpritePickerForSprite(hyko::EntityId entityId);
+    void OpenSpritePickerForParticles(hyko::EntityId entityId);
+    void OpenSpritePickerForUi(hyko::EntityId entityId);
+    bool LoadUiFont(const std::filesystem::path& path);
+    void BrowseUiFont();
+    std::filesystem::path ProjectAssets() const;
+    std::filesystem::path ScenesDirectory() const;
+    std::string MakeAssetId(const std::filesystem::path& path) const;
+    std::filesystem::path ResolveAsset(std::string_view id) const;
+    void CreateContentSprite(const std::filesystem::path& directory);
+    void DrawDocumentPopups();
+    void OpenExportDialog();
+    void DrawExportPopup();
+    void ServiceFileDialog();
+    void BeginPlay();
+    void StartPlay();
+    void StopPlay();
+    void BindScriptHost();
+    void BuildScripts(bool forceConfigure = false);
+    void CompileScriptsIfNeeded();
+    void PollScriptBuild();
+    void LoadProjectScripts();
+    void DrawScripts(hyko::Entity& entity);
+    bool AddBehavior(hyko::EntityId id, const std::string& name);
+    std::string BehaviorForSource(const std::filesystem::path& path) const;
+    void ServicePrefabDialog();
+    void DropPrefab(const std::filesystem::path& path, const glm::vec2& world);
+    void EnsurePrimaryCamera();
+    hyko::OrthographicCamera GameCamera(int width, int height) const;
+    hyko::ViewportPointer PlayPointer() const;
+
+    void UpdateEditorCamera();
+    void UpdateGizmos();
+    void PaintTilemap();
+    void RenderScene();
+    void RenderUi();
+    void DrawDockspace();
+    void DrawViewport();
+    void DrawHighlight();
+    void DrawCameraFrames();
+    void DrawGizmos();
+    void DrawHierarchy();
+    void DrawHierarchyNode(hyko::EntityId id);
+    void DrawCreateEntityMenu(hyko::EntityId parent);
+    void HandleHierarchyDrop(hyko::EntityId target, bool allowInsertAfter);
+    void DrawProperties();
+    void DrawViewportSettings();
+    void DrawLayers();
+    void DrawSorting(std::string& layer, int& order);
+    void DrawFramePalette(hyko::SpriteHandle asset, int& selected);
+    void DrawContentBrowser();
+    void DrawConsole();
+    void DrawGrid();
+    void DrawColliderOverlay(const hyko::OrthographicCamera& camera);
+    void DrawAnimatorLabels(const hyko::OrthographicCamera& camera);
+    bool MouseInViewport() const;
+    bool TileEraseActive() const;
+    bool MouseWorld(glm::vec2& out) const;
+    glm::vec2 WorldToViewport(const glm::vec2& world) const;
+    GizmoLayout BuildGizmoLayout() const;
+    GizmoHandle PickGizmo(const GizmoLayout& layout, const glm::vec2& mouse) const;
+    void BeginGizmoDrag(GizmoHandle handle);
+    void ApplyGizmoDrag();
+    void OnViewportClick();
+    hyko::EntityId PickEntityAt(const glm::vec2& world) const;
+    bool CameraViewCorners(const hyko::Entity& entity, glm::vec2 corners[4]) const;
+    void ClickSelect();
+    void AssignSprite(hyko::SpriteComponent& sprite, hyko::SpriteHandle asset);
+    void AssignTileSprite(hyko::TilemapComponent& tilemap, hyko::SpriteHandle asset);
+
+    hyko::EntityId CreateEntity(hyko::EntityId parent);
+    hyko::EntityId CreateCamera(hyko::EntityId parent);
+    hyko::EntityId CreateShape(hyko::EntityId parent, hyko::ShapeKind kind);
+    void DestroyEntity(hyko::EntityId id);
+    void CopyEntity(hyko::EntityId id);
+    hyko::EntityId PasteEntity(hyko::EntityId parent = hyko::kNullEntity);
+    hyko::EntityId DuplicateEntity(hyko::EntityId id);
+    bool HasEntityClipboard() const { return !m_EntityClipboard.empty(); }
+    std::string NextEntityName(std::string_view base = "Entity") const;
+    void BeginRename(hyko::EntityId id);
+    bool m_Smoke = false;
+    std::shared_ptr<std::vector<hyko::LogMessage>> m_Lines;
+    // Destroyed after the window. Window stays ahead of the GL resources.
+    hyko::EventBus m_Events;
+    hyko::ActionMap m_Actions;
+    hyko::Window m_Window;
+    hyko::ResourceManager m_Resources;
+    InputEditor m_InputEditor;
+    PerformanceMonitor m_Performance;
+    SpriteEditor m_SpriteEditor;
+    SpritePicker m_SpritePicker;
+    UiEditor m_UiEditor;
+    hyko::AudioEngine m_Audio;
+    hyko::Framebuffer m_Framebuffer;
+    hyko::Renderer2D m_Renderer;
+    hyko::Scene m_Scene;
+    hyko::ScriptRuntime m_Scripts;
+    std::unique_ptr<hyko::PhysicsWorld> m_Physics;
+    std::unique_ptr<hyko::Font> m_Font;
+    std::filesystem::path m_FontPath;
+    History m_History;
+    Checkpoint m_Checkpoint;
+    Checkpoint m_Capture;
+    bool m_Capturing = false;
+    bool m_Playing = false;
+    hyko::Scene m_PlaySnapshot;
+    hyko::EntityId m_PlaySelected = hyko::kNullEntity;
+    std::filesystem::path m_ScenePath;
+    EditorConfig m_Config;
+    std::optional<Project> m_Project;
+    std::vector<std::filesystem::path> m_Recent;
+    std::filesystem::path m_RecentTarget;
+    std::filesystem::path m_BrowserDir;
+    std::filesystem::path m_ContentDir;
+    std::filesystem::path m_SelectedContent;
+    std::filesystem::path m_ProjectLocation;
+    ProjectPrompt m_ProjectPrompt = ProjectPrompt::None;
+    FolderRequest m_FolderRequest = FolderRequest::None;
+    bool m_ArmProjectPopup = false;
+    bool m_ProjectLocationChosen = false;
+
+    struct ClipboardEntry {
+        hyko::Entity entity;
+        int parentIndex = -1;
+    };
+    std::vector<ClipboardEntry> m_EntityClipboard;
+
+    bool m_OpenExportPopup = false;
+    std::array<char, 128> m_ExportAppName{};
+    std::array<char, 128> m_ExportWindowTitle{};
+    int m_ExportWindowSize[2] = {1280, 720};
+    std::filesystem::path m_ExportOutputParent;
+    std::filesystem::path m_ExportStartScene;
+    std::vector<std::filesystem::path> m_ExportScenes;
+    mutable std::mutex m_ExportMutex;
+    std::thread m_ExportThread;
+    bool m_ExportRunning = false;
+    bool m_ExportDone = false;
+    float m_ExportProgress = 0.0f;
+    std::string m_ExportStatus;
+    ExportResult m_ExportResult;
+    bool m_OpenNewFolder = false;
+    char m_ContentFilter[128] = {};
+    char m_ProjectName[128] = {};
+    char m_NewContentFolder[128] = {};
+    std::string m_ProjectError;
+    PendingAction m_Pending = PendingAction::None;
+    PendingAction m_AfterSave = PendingAction::None;
+    FileDialog m_FileDialog = FileDialog::None;
+    bool m_OpenUnsaved = false;
+    bool m_OpenFileDialog = false;
+    bool m_CloseConfirmed = false;
+    char m_FileName[512] = {};
+    hyko::OrthographicCamera m_Camera;
+    glm::vec2 m_SavedCameraPosition{0.0f, 0.0f};
+    float m_SavedCameraSize = hyko::CameraComponent::kDefaultOrthographicSize;
+    bool m_WarnedMissingCamera = false;
+    float m_PlayScrollY = 0.0f;
+    float m_ClearColor[4] = {41.0f / 255.0f, 41.0f / 255.0f, 41.0f / 255.0f, 1.0f};
+    float m_GridColor[4] = {1.0f, 1.0f, 1.0f, 10.0f / 255.0f};
+    glm::vec4 m_SavedClearColor = glm::vec4(0.0f);
+    bool m_ImGuiReady = false;
+    bool m_ViewportHovered = false;
+    bool m_ViewportFocused = false;
+    int m_ViewportWidth = 0;
+    int m_ViewportHeight = 0;
+    glm::vec2 m_ViewportMin{0.0f, 0.0f};
+    glm::vec2 m_ViewportMax{0.0f, 0.0f};
+    float m_LastMouseX = 0.0f;
+    float m_LastMouseY = 0.0f;
+    bool m_Panning = false;
+    bool m_HandledViewportClick = false;
+    int m_PaintButton = -1;
+    bool m_VSync = true;
+    bool m_Wireframe = false;
+    bool m_ShowColliders = false;
+    bool m_ShowAnimatorStates = true;
+    bool m_ShowUiInViewport = true;
+    bool m_LiveParticles = false;
+    bool m_ShowLayers = false;
+    bool m_ShowViewportSettings = false;
+    std::vector<std::string> m_HiddenLayers;
+    GizmoMode m_GizmoMode = GizmoMode::Translate;
+    GizmoHandle m_ActiveHandle = GizmoHandle::None;
+    glm::vec2 m_DragStartMouseWorld{0.0f, 0.0f};
+    glm::vec2 m_DragStartEntityWorld{0.0f, 0.0f};
+    glm::vec2 m_DragStartScale{1.0f, 1.0f};
+    glm::vec2 m_DragCorner{0.5f, 0.5f};
+    float m_DragStartRotation = 0.0f;
+    float m_DragStartWorldRotation = 0.0f;
+    float m_DragStartAngle = 0.0f;
+    double m_LastTime = 0.0;
+    bool m_HasLastTime = false;
+    float m_FrameSeconds = 0.0f;
+    hyko::EntityId m_Selected = hyko::kNullEntity;
+    hyko::EntityId m_Renaming = hyko::kNullEntity;
+    hyko::EntityId m_NameEditId = hyko::kNullEntity;
+    bool m_RenameFocus = false;
+    int m_BrushFrame = 0;
+    int m_LayerEdit = -1;
+    char m_LayerEditText[64] = {};
+    char m_NewLayer[64] = {};
+    char m_RenameBuffer[128] = {};
+    char m_NameBuffer[128] = {};
+    char m_ComponentQuery[128] = {};
+    bool m_FocusComponentSearch = false;
+    char m_CreateEntityQuery[128] = {};
+    bool m_FocusCreateEntitySearch = false;
+    ScriptBuild m_ScriptBuild;
+    ScriptBuild::SourceSnapshot m_ScriptSnapshot;
+    bool m_ScriptSnapshotValid = false;
+    bool m_ScriptRebuildQueued = false;
+    bool m_PlayAfterScripts = false;
+    float m_ScriptPoll = 0.0f;
+    hyko::Subscription m_WindowFocusSub;
+    bool m_SavePrefab = false;
+};

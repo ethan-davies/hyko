@@ -1,0 +1,485 @@
+#include "hyko/ActionMap.h"
+#include "hyko/AssetPath.h"
+#include "hyko/Behavior.h"
+#include "hyko/EventBus.h"
+#include "hyko/Input.h"
+#include "hyko/PhysicsWorld.h"
+#include "hyko/ScriptRuntime.h"
+
+#include <cmath>
+#include <filesystem>
+#include <iostream>
+#include <string>
+
+namespace {
+
+int g_Failures = 0;
+int g_Destroyed = 0;
+
+void Expect(bool condition, const char* expression) {
+    if (condition) {
+        return;
+    }
+    std::cerr << "FAIL " << expression << '\n';
+    ++g_Failures;
+}
+
+#define CHECK(condition) Expect(static_cast<bool>(condition), #condition)
+
+struct Counter : hyko::Behavior {
+    int starts = 0;
+    int updates = 0;
+
+    void OnStart(hyko::Context&) override { starts += 1; }
+    void OnUpdate(hyko::Context&, float) override { updates += 1; }
+    void OnDestroy(hyko::Context&) override { g_Destroyed += 1; }
+};
+
+HYKO_BEHAVIOR(Counter, HYKO_FIELD(starts), HYKO_FIELD(updates));
+
+struct Bumper : hyko::Behavior {
+    int hits = 0;
+    int exits = 0;
+
+    void OnCollisionEnter(hyko::Context&, hyko::EntityId) override { hits += 1; }
+    void OnCollisionExit(hyko::Context&, hyko::EntityId) override { exits += 1; }
+};
+
+HYKO_BEHAVIOR(Bumper, HYKO_FIELD(hits), HYKO_FIELD(exits));
+
+struct Destroyer : hyko::Behavior {
+    void OnUpdate(hyko::Context& ctx, float) override { ctx.Destroy(ctx.Entity()); }
+    void OnDestroy(hyko::Context&) override { g_Destroyed += 1; }
+};
+
+HYKO_BEHAVIOR(Destroyer);
+
+struct Jumper : hyko::Behavior {
+    int jumped = 0;
+
+    void OnUpdate(hyko::Context& ctx, float) override {
+        if (ctx.IsActionHeld("jump")) {
+            jumped += 1;
+        }
+    }
+};
+
+HYKO_BEHAVIOR(Jumper, HYKO_FIELD(jumped));
+
+struct Spawner : hyko::Behavior {
+    void OnStart(hyko::Context& ctx) override { ctx.Instantiate("prefabs/box.prefab", {4.0f, 5.0f}); }
+};
+
+HYKO_BEHAVIOR(Spawner);
+
+struct EventListener : hyko::Behavior {
+    int received = 0;
+    std::string lastName;
+    std::string lastPayload;
+
+    void OnEvent(hyko::Context&, std::string_view name, std::string_view payload) override {
+        ++received;
+        lastName = std::string(name);
+        lastPayload = std::string(payload);
+    }
+};
+
+HYKO_BEHAVIOR(EventListener, HYKO_FIELD(received), HYKO_FIELD(lastName), HYKO_FIELD(lastPayload));
+
+struct ApiTester : hyko::Behavior {
+    bool passed = false;
+    float elapsed = 0.0f;
+    float lastDt = 0.0f;
+
+    void OnUpdate(hyko::Context& ctx, float dt) override {
+        elapsed = ctx.Time();
+        lastDt = ctx.DeltaTime();
+
+        const hyko::EntityId self = ctx.Entity();
+        bool ok = ctx.Exists(self) && !ctx.Exists(hyko::kNullEntity);
+
+        // Hierarchy & transforms
+        const hyko::EntityId child = ctx.Create("Child", self);
+        ctx.SetPosition(self, {1.0f, 2.0f});
+        ctx.Translate(self, {3.0f, 4.0f});
+        ctx.SetRotation(self, 0.5f);
+        ctx.SetScale(self, {2.0f, 3.0f});
+        ok = ok && ctx.Parent(child) == self && ctx.ChildCount(self) == 1 && ctx.ChildAt(self, 0) == child;
+        ok = ok && ctx.Children(self).size() == 1;
+        ok = ok && std::abs(ctx.WorldRotation(child) - 0.5f) < 1e-4f;
+        ok = ok && std::abs(ctx.WorldScale(child).x - 2.0f) < 1e-4f && std::abs(ctx.WorldScale(child).y - 3.0f) < 1e-4f;
+
+        const hyko::EntityId dup = ctx.Create("Child");
+        ok = ok && ctx.FindAll("Child").size() == 2;
+        ok = ok && ctx.SetParent(dup, self) && ctx.ChildCount(self) == 2;
+
+        // Components & Sprite
+        ok = ok && !ctx.HasComponent(child, hyko::ComponentKind::Sprite);
+        ok = ok && ctx.AddComponent(child, hyko::ComponentKind::Sprite);
+        ok = ok && ctx.HasComponent(child, hyko::ComponentKind::Sprite);
+        ctx.SetSpriteTint(child, {0.2f, 0.4f, 0.6f, 0.8f});
+        const hyko::Color tint = ctx.SpriteTint(child);
+        ok = ok && std::abs(tint.r - 0.2f) < 1e-4f && std::abs(tint.a - 0.8f) < 1e-4f;
+        ctx.SetSpriteFrame(child, 3);
+        ok = ok && ctx.SpriteFrame(child) == 3;
+        ctx.SetSpriteAnimation(child, "run");
+        ok = ok && ctx.SpriteAnimation(child) == "run";
+        ctx.SetSortingLayer(child, "Foreground");
+        ctx.SetOrderInLayer(child, 7);
+        ok = ok && ctx.SortingLayer(child) == "Foreground" && ctx.OrderInLayer(child) == 7;
+
+        // Behaviors at runtime
+        ok = ok && !ctx.HasBehavior(child, "EventListener");
+        ok = ok && ctx.AddBehavior(child, "EventListener");
+        ok = ok && ctx.HasBehavior(child, "EventListener");
+
+        // Camera
+        ok = ok && ctx.AddComponent(child, hyko::ComponentKind::Camera);
+        ctx.SetPrimaryCamera(child);
+        ctx.SetCameraSize(child, 14.0f);
+        ok = ok && ctx.PrimaryCamera() == child && std::abs(ctx.CameraSize(child) - 14.0f) < 1e-4f;
+
+        // Tilemap
+        ok = ok && ctx.AddComponent(child, hyko::ComponentKind::Tilemap);
+        ctx.SetTile(child, 2, 3, 5);
+        ok = ok && ctx.TileAt(child, 2, 3) == 5;
+
+        // Particles
+        ok = ok && ctx.AddComponent(child, hyko::ComponentKind::ParticleEmitter);
+        ctx.SetParticleRate(child, 25.0f);
+        ctx.SetParticleColors(child, {1.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f, 0.0f});
+        ok = ok && std::abs(ctx.ParticleRate(child) - 25.0f) < 1e-4f && ctx.ParticleCount(child) >= 0;
+
+        // UI
+        ok = ok && ctx.AddComponent(child, hyko::ComponentKind::Ui);
+        ctx.SetUiText(child, "Score: 10");
+        ctx.SetUiValue(child, 0.75f);
+        ctx.SetUiColor(child, {0.1f, 0.2f, 0.3f, 1.0f});
+        ctx.SetUiFill(child, {0.4f, 0.5f, 0.6f, 1.0f});
+        ok = ok && ctx.UiText(child) == "Score: 10" && std::abs(ctx.UiValue(child) - 0.75f) < 1e-4f;
+        ok = ok && !ctx.UiHovered(child) && !ctx.UiFocused(child);
+
+        // Physics
+        ok = ok && ctx.AddComponent(child, hyko::ComponentKind::BoxCollider);
+        ok = ok && ctx.AddComponent(child, hyko::ComponentKind::Rigidbody);
+        ctx.SetGravityScale(child, 0.5f);
+        ctx.SetAngularVelocity(child, 2.5f);
+        ctx.ApplyImpulse(child, {1.0f, 2.0f});
+        ctx.ApplyForce(child, {0.0f, 5.0f});
+        ok = ok && std::abs(ctx.GravityScale(child) - 0.5f) < 1e-4f;
+        ok = ok && std::abs(ctx.AngularVelocity(child) - 2.5f) < 1e-4f;
+
+        // Component removal
+        ok = ok && ctx.RemoveComponent(child, hyko::ComponentKind::Tilemap);
+        ok = ok && !ctx.HasComponent(child, hyko::ComponentKind::Tilemap);
+
+        // Emit custom event
+        ctx.EmitEvent("score_changed", "10");
+
+        passed = ok && std::abs(dt - lastDt) < 1e-5f;
+    }
+};
+
+HYKO_BEHAVIOR(ApiTester, HYKO_FIELD(passed), HYKO_FIELD(elapsed), HYKO_FIELD(lastDt));
+
+HYKO_EXPORT_BEHAVIORS()
+
+void RegisterAll(hyko::ScriptRuntime& runtime) {
+    hyko::HykoRegisterApi api;
+    api.user = &runtime;
+    api.add = [](void* user, const hyko::HykoBehaviorDesc* desc) {
+        static_cast<hyko::ScriptRuntime*>(user)->Register(*desc);
+    };
+    HykoRegister(&api);
+}
+
+const hyko::ScriptField* FindField(const hyko::Entity& entity, const char* behavior, const char* name) {
+    for (const hyko::ScriptComponent& script : entity.scripts) {
+        if (script.behavior != behavior) {
+            continue;
+        }
+        for (const hyko::ScriptField& field : script.fields) {
+            if (field.name == name) {
+                return &field;
+            }
+        }
+    }
+    return nullptr;
+}
+
+void AddBehavior(hyko::Scene& scene, hyko::ScriptRuntime& runtime, hyko::EntityId id, const char* name) {
+    hyko::ScriptComponent component;
+    component.behavior = name;
+    CHECK(runtime.FillDefaults(component));
+    CHECK(scene.AddScript(id, std::move(component)));
+}
+
+void CheckCounter() {
+    g_Destroyed = 0;
+    hyko::Scene scene;
+    hyko::ScriptRuntime runtime;
+    hyko::ScriptRuntime::Services services;
+    services.scene = &scene;
+    runtime.Bind(std::move(services));
+    RegisterAll(runtime);
+
+    const hyko::EntityId id = scene.CreateEntity("Counter");
+    AddBehavior(scene, runtime, id, "Counter");
+    runtime.Start();
+    runtime.PullFields(id);
+    CHECK(FindField(*scene.Find(id), "Counter", "starts")->integer == 1);
+    CHECK(FindField(*scene.Find(id), "Counter", "updates")->integer == 0);
+    runtime.Tick(0.016f);
+    runtime.Tick(0.016f);
+    runtime.PullFields(id);
+    CHECK(FindField(*scene.Find(id), "Counter", "starts")->integer == 1);
+    CHECK(FindField(*scene.Find(id), "Counter", "updates")->integer == 2);
+    runtime.Stop();
+    CHECK(g_Destroyed == 1);
+    CHECK(scene.Find(id) != nullptr);
+}
+
+void CheckDestroy() {
+    g_Destroyed = 0;
+    hyko::Scene scene;
+    hyko::ScriptRuntime runtime;
+    hyko::ScriptRuntime::Services services;
+    services.scene = &scene;
+    runtime.Bind(std::move(services));
+    RegisterAll(runtime);
+
+    const hyko::EntityId id = scene.CreateEntity("Gone");
+    AddBehavior(scene, runtime, id, "Destroyer");
+    runtime.Start();
+    runtime.Tick(0.016f);
+    CHECK(scene.Find(id) == nullptr);
+    CHECK(g_Destroyed == 1);
+    runtime.Stop();
+    CHECK(g_Destroyed == 1);
+}
+
+void CheckCollision() {
+    hyko::Scene scene;
+    hyko::ScriptRuntime runtime;
+    hyko::ScriptRuntime::Services services;
+    services.scene = &scene;
+    runtime.Bind(std::move(services));
+    RegisterAll(runtime);
+
+    const hyko::EntityId first = scene.CreateEntity("A");
+    const hyko::EntityId second = scene.CreateEntity("B");
+    CHECK(scene.AddComponent(first, hyko::ComponentType::BoxCollider));
+    CHECK(scene.AddComponent(second, hyko::ComponentType::BoxCollider));
+    AddBehavior(scene, runtime, first, "Bumper");
+    AddBehavior(scene, runtime, second, "Bumper");
+    runtime.Start();
+    runtime.Tick(0.016f);
+    runtime.PullFields(first);
+    runtime.PullFields(second);
+    CHECK(FindField(*scene.Find(first), "Bumper", "hits")->integer == 1);
+    CHECK(FindField(*scene.Find(second), "Bumper", "hits")->integer == 1);
+    runtime.Tick(0.016f);
+    runtime.PullFields(first);
+    CHECK(FindField(*scene.Find(first), "Bumper", "hits")->integer == 1);
+    CHECK(FindField(*scene.Find(first), "Bumper", "exits")->integer == 0);
+
+    scene.Find(second)->transform->position = {10.0f, 0.0f};
+    runtime.Tick(0.016f);
+    runtime.PullFields(first);
+    runtime.PullFields(second);
+    CHECK(FindField(*scene.Find(first), "Bumper", "exits")->integer == 1);
+    CHECK(FindField(*scene.Find(second), "Bumper", "exits")->integer == 1);
+    runtime.Stop();
+}
+
+void CheckJump() {
+    hyko::ActionMap actions;
+    CHECK(actions.Load(hyko::AssetPath("input.json")));
+    hyko::EventBus bus;
+    hyko::InputSnapshot snapshot;
+    snapshot.keys[static_cast<std::size_t>(hyko::Key::Space)] = true;
+    actions.Update(snapshot, bus);
+
+    hyko::Scene scene;
+    hyko::ScriptRuntime runtime;
+    hyko::ScriptRuntime::Services services;
+    services.scene = &scene;
+    services.actions = &actions;
+    runtime.Bind(std::move(services));
+    RegisterAll(runtime);
+
+    const hyko::EntityId id = scene.CreateEntity("Jumper");
+    AddBehavior(scene, runtime, id, "Jumper");
+    runtime.Start();
+    runtime.Tick(0.016f);
+    runtime.PullFields(id);
+    CHECK(FindField(*scene.Find(id), "Jumper", "jumped")->integer == 1);
+    runtime.Stop();
+}
+
+void CheckSpawn() {
+    hyko::Scene scene;
+    hyko::ScriptRuntime runtime;
+    hyko::ScriptRuntime::Services services;
+    services.scene = &scene;
+    services.instantiate = [&](std::string_view path, hyko::Vec2 position) {
+        CHECK(path == "prefabs/box.prefab");
+        CHECK(position.x == 4.0f);
+        CHECK(position.y == 5.0f);
+        const hyko::EntityId id = scene.CreateEntity("Spawned");
+        scene.Find(id)->transform->position = {position.x, position.y};
+        hyko::ScriptComponent component;
+        component.behavior = "Counter";
+        CHECK(runtime.FillDefaults(component));
+        CHECK(scene.AddScript(id, std::move(component)));
+        return id;
+    };
+    runtime.Bind(std::move(services));
+    RegisterAll(runtime);
+
+    const hyko::EntityId id = scene.CreateEntity("Spawner");
+    AddBehavior(scene, runtime, id, "Spawner");
+    runtime.Start();
+    const hyko::Entity* spawned = nullptr;
+    for (const hyko::Entity& entity : scene.Entities()) {
+        if (entity.name == "Spawned") {
+            spawned = &entity;
+        }
+    }
+    CHECK(spawned != nullptr);
+    if (spawned != nullptr) {
+        CHECK(spawned->transform->position.x == 4.0f);
+        runtime.PullFields(spawned->id);
+        const hyko::Entity* again = scene.Find(spawned->id);
+        CHECK(again != nullptr);
+        CHECK(FindField(*again, "Counter", "starts")->integer == 1);
+    }
+    runtime.Stop();
+}
+
+std::filesystem::path LibraryPath(const char* argv0) {
+    const std::filesystem::path directory = std::filesystem::absolute(argv0).parent_path();
+    const char* names[] = {
+        "sample_behaviors.dll",
+        "libsample_behaviors.dll",
+        "sample_behaviors.so",
+        "libsample_behaviors.so",
+        "sample_behaviors.dylib",
+        "libsample_behaviors.dylib",
+    };
+    for (const char* name : names) {
+        const std::filesystem::path candidate = directory / name;
+        std::error_code error;
+        if (std::filesystem::is_regular_file(candidate, error) && !error) {
+            return candidate;
+        }
+    }
+    return directory / names[0];
+}
+
+void CheckLibrary(const std::filesystem::path& library) {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(library, error) || error) {
+        std::cerr << "FAIL missing sample library " << library.generic_string() << '\n';
+        ++g_Failures;
+        return;
+    }
+
+    hyko::Scene scene;
+    hyko::ScriptRuntime runtime;
+    hyko::ScriptRuntime::Services services;
+    services.scene = &scene;
+    runtime.Bind(std::move(services));
+    CHECK(runtime.Load(library));
+    CHECK(runtime.HasBehavior("Sample"));
+
+    const hyko::EntityId id = scene.CreateEntity("Mover");
+    AddBehavior(scene, runtime, id, "Sample");
+    const hyko::ScriptField* speed = FindField(*scene.Find(id), "Sample", "speed");
+    CHECK(speed != nullptr && speed->number == 1.0f);
+    runtime.Start();
+    runtime.Tick(1.0f);
+    runtime.PullFields(id);
+    CHECK(scene.Find(id)->transform->position.x == 1.0f);
+    CHECK(FindField(*scene.Find(id), "Sample", "ticks")->integer == 1);
+
+    CHECK(runtime.Load(library));
+    runtime.Tick(1.0f);
+    runtime.PullFields(id);
+    CHECK(scene.Find(id)->transform->position.x == 2.0f);
+    CHECK(FindField(*scene.Find(id), "Sample", "ticks")->integer == 2);
+    runtime.Stop();
+    runtime.Unload();
+    CHECK(runtime.Load(library));
+    runtime.Unload();
+}
+
+void CheckVec2Math() {
+    const hyko::Vec2 a{3.0f, 4.0f};
+    const hyko::Vec2 b{1.0f, -2.0f};
+    CHECK((a + b) == (hyko::Vec2{4.0f, 2.0f}));
+    CHECK((a - b) == (hyko::Vec2{2.0f, 6.0f}));
+    CHECK((a * 2.0f) == (hyko::Vec2{6.0f, 8.0f}));
+    CHECK((2.0f * a) == (hyko::Vec2{6.0f, 8.0f}));
+    CHECK((-b) == (hyko::Vec2{-1.0f, 2.0f}));
+    CHECK(std::abs(a.Length() - 5.0f) < 1e-5f);
+    CHECK(std::abs(a.Normalized().Length() - 1.0f) < 1e-5f);
+    CHECK(std::abs(hyko::Vec2::Dot(a, b) - (-5.0f)) < 1e-5f);
+    CHECK(std::abs(hyko::Vec2::Distance({0.0f, 0.0f}, a) - 5.0f) < 1e-5f);
+    CHECK(hyko::Vec2::Lerp({0.0f, 0.0f}, {10.0f, 20.0f}, 0.5f) == (hyko::Vec2{5.0f, 10.0f}));
+}
+
+void CheckExpandedApi() {
+    hyko::Scene scene;
+    hyko::PhysicsWorld physics;
+    hyko::ScriptRuntime runtime;
+    hyko::ScriptRuntime::Services services;
+    services.scene = &scene;
+    services.physics = &physics;
+    runtime.Bind(std::move(services));
+    RegisterAll(runtime);
+
+    const hyko::EntityId root = scene.CreateEntity("Tester");
+    AddBehavior(scene, runtime, root, "ApiTester");
+    runtime.Start();
+    runtime.Tick(0.25f);
+    physics.Step(scene, 0.25f, nullptr);
+    runtime.PullFields(root);
+
+    const hyko::Entity* tester = scene.Find(root);
+    CHECK(tester != nullptr);
+    CHECK(FindField(*tester, "ApiTester", "passed")->boolean == true);
+    CHECK(std::abs(FindField(*tester, "ApiTester", "elapsed")->number - 0.25f) < 1e-5f);
+
+    // Check that dynamically added EventListener on Child received the emitted event.
+    const std::vector<hyko::EntityId> children = scene.Children(root);
+    CHECK(children.size() == 2);
+    if (!children.empty()) {
+        runtime.PullFields(children[0]);
+        const hyko::Entity* child = scene.Find(children[0]);
+        CHECK(child != nullptr);
+        CHECK(FindField(*child, "EventListener", "received")->integer == 1);
+        CHECK(FindField(*child, "EventListener", "lastName")->text == "score_changed");
+        CHECK(FindField(*child, "EventListener", "lastPayload")->text == "10");
+    }
+    runtime.Stop();
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    CheckCounter();
+    CheckDestroy();
+    CheckCollision();
+    CheckJump();
+    CheckSpawn();
+    CheckVec2Math();
+    CheckExpandedApi();
+    CheckLibrary(LibraryPath(argc > 0 ? argv[0] : "scripts"));
+    if (g_Failures != 0) {
+        std::cerr << g_Failures << " script checks failed\n";
+        return 1;
+    }
+    std::cout << "script checks passed\n";
+    return 0;
+}

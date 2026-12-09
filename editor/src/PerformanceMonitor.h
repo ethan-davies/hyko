@@ -1,0 +1,50 @@
+#pragma once
+
+#include "hyko/Renderer2D.h"
+#include "hyko/ResourceManager.h"
+#include "hyko/Scene.h"
+
+#include <array>
+#include <cstddef>
+
+struct FrameProfileSample {
+    float frameMs = 0.0f;
+    float fps = 0.0f;
+    float inputMs = 0.0f;
+    float scriptsMs = 0.0f;
+    float physicsMs = 0.0f;
+    float sceneUpdateMs = 0.0f;
+    float renderMs = 0.0f;
+    float uiMs = 0.0f;
+    float swapMs = 0.0f;
+    std::uint32_t drawCalls = 0;
+    std::uint32_t quads = 0;
+};
+
+class PerformanceMonitor {
+public:
+    static constexpr std::size_t kHistorySize = 240;
+
+    void Record(const FrameProfileSample& sample);
+    void Draw(const hyko::Scene& scene, const hyko::ResourceManager& resources);
+
+    bool IsTimingOpen() const { return m_TimingOpen; }
+    void SetTimingOpen(bool open) { m_TimingOpen = open; }
+    bool IsRendererOpen() const { return m_RendererOpen; }
+    void SetRendererOpen(bool open) { m_RendererOpen = open; }
+
+private:
+    void DrawTimingWindow();
+    void DrawRendererWindow(const hyko::Scene& scene, const hyko::ResourceManager& resources);
+
+    bool m_TimingOpen = false;
+    bool m_RendererOpen = false;
+    bool m_Paused = false;
+    std::array<float, kHistorySize> m_FrameMs{};
+    std::array<float, kHistorySize> m_Fps{};
+    std::array<float, kHistorySize> m_DrawCalls{};
+    std::array<float, kHistorySize> m_Quads{};
+    std::size_t m_Cursor = 0;
+    std::size_t m_Count = 0;
+    FrameProfileSample m_Last{};
+};

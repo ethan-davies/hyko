@@ -1,0 +1,1514 @@
+#include "Editor.h"
+
+#include "EditorUtil.h"
+
+#include "hyko/AssetPath.h"
+
+#include "hyko/SpriteAsset.h"
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+namespace {
+
+constexpr float kPi = 3.14159265f;
+
+void SectionNote(const char* text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s", text);
+    ImGui::PopStyleColor();
+}
+
+void ClampField(float* value, float minValue, float maxValue) {
+    if (maxValue > minValue) {
+        *value = std::clamp(*value, minValue, maxValue);
+    }
+}
+
+void ClampField(int* value, int minValue, int maxValue) {
+    if (maxValue > minValue) {
+        *value = std::clamp(*value, minValue, maxValue);
+    }
+}
+
+void DragHandle(const char* label, ImU32 color) {
+    const float height = ImGui::GetFrameHeight();
+    const ImVec2 text = ImGui::CalcTextSize(label);
+    const float width = std::max(text.x + 10.0f, height);
+    ImGui::InvisibleButton("##drag", ImVec2(width, height));
+    const ImVec2 min = ImGui::GetItemRectMin();
+    const ImVec2 max = ImGui::GetItemRectMax();
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
+    const ImU32 frame = ImGui::GetColorU32(ImGui::IsItemActive() ? ImGuiCol_FrameBgActive : ImGuiCol_FrameBg);
+    drawList->AddRectFilled(min, max, frame, ImGui::GetStyle().FrameRounding);
+    drawList->AddText(
+        ImVec2(min.x + (width - text.x) * 0.5f, min.y + (height - text.y) * 0.5f),
+        color,
+        label);
+    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+    }
+}
+
+bool ScrubFloat(float* value, float speed, float minValue, float maxValue) {
+    if (!ImGui::IsItemActive()) {
+        return false;
+    }
+    const float delta = ImGui::GetIO().MouseDelta.x * speed;
+    if (delta == 0.0f) {
+        return false;
+    }
+    *value += delta;
+    ClampField(value, minValue, maxValue);
+    return true;
+}
+
+bool ScrubInt(int* value, float speed, int minValue, int maxValue) {
+    ImGuiStorage* storage = ImGui::GetStateStorage();
+    const ImGuiID accumId = ImGui::GetID("##scrub");
+    if (!ImGui::IsItemActive()) {
+        storage->SetFloat(accumId, 0.0f);
+        return false;
+    }
+    float accum = storage->GetFloat(accumId, 0.0f) + ImGui::GetIO().MouseDelta.x * speed;
+    const int steps = static_cast<int>(std::trunc(accum));
+    if (steps == 0) {
+        storage->SetFloat(accumId, accum);
+        return false;
+    }
+    *value += steps;
+    accum -= static_cast<float>(steps);
+    storage->SetFloat(accumId, accum);
+    ClampField(value, minValue, maxValue);
+    return true;
+}
+
+bool DragLabeled(const char* id, const char* axis, float* value, float speed, float minValue, float maxValue) {
+    ImGui::PushID(id);
+    const ImU32 color = axis[0] == 'Y' ? IM_COL32(90, 190, 90, 255) : IM_COL32(210, 80, 80, 255);
+    DragHandle(axis, color);
+    const bool dragged = ScrubFloat(value, speed, minValue, maxValue);
+    ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+    ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x));
+    const bool typed = ImGui::InputFloat("##value", value, 0.0f, 0.0f, "%.3f");
+    if (typed) {
+        ClampField(value, minValue, maxValue);
+    }
+    ImGui::PopID();
+    return dragged || typed;
+}
+
+bool DragInputFloat(
+    const char* id,
+    const char* label,
+    float* value,
+    float speed,
+    float minValue,
+    float maxValue,
+    const char* format) {
+    ImGui::PushID(id);
+    DragHandle(label, ImGui::GetColorU32(ImGuiCol_Text));
+    const bool dragged = ScrubFloat(value, speed, minValue, maxValue);
+    ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+    ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x));
+    const bool typed = ImGui::InputFloat("##value", value, 0.0f, 0.0f, format);
+    if (typed) {
+        ClampField(value, minValue, maxValue);
+    }
+    ImGui::PopID();
+    return dragged || typed;
+}
+
+bool DragInputInt(const char* id, const char* label, int* value, float speed, int minValue, int maxValue) {
+    ImGui::PushID(id);
+    DragHandle(label, ImGui::GetColorU32(ImGuiCol_Text));
+    const bool dragged = ScrubInt(value, speed, minValue, maxValue);
+    ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+    ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x));
+    const bool typed = ImGui::InputInt("##value", value, 0, 0);
+    if (typed) {
+        ClampField(value, minValue, maxValue);
+    }
+    ImGui::PopID();
+    return dragged || typed;
+}
+
+struct AxisEdit {
+    bool x = false;
+    bool y = false;
+};
+
+AxisEdit DragAxes(const char* id, float* xy, float speed, float minValue, float maxValue) {
+    AxisEdit edit;
+    if (ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingStretchSame)) {
+        ImGui::TableNextColumn();
+        edit.x = DragLabeled("x", "X", &xy[0], speed, minValue, maxValue);
+        ImGui::TableNextColumn();
+        edit.y = DragLabeled("y", "Y", &xy[1], speed, minValue, maxValue);
+        ImGui::EndTable();
+    }
+    return edit;
+}
+
+struct SectionMenu {
+    bool open = false;
+    bool reset = false;
+    bool remove = false;
+};
+
+SectionMenu DrawSectionHeader(const char* label, bool canRemove) {
+    SectionMenu result;
+    result.open = ImGui::CollapsingHeader(label, ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
+    const ImVec2 min = ImGui::GetItemRectMin();
+    const ImVec2 max = ImGui::GetItemRectMax();
+    const float height = max.y - min.y;
+    const float button = std::max(4.0f, height - 4.0f);
+    const ImVec2 saved = ImGui::GetCursorScreenPos();
+    ImGui::SetCursorScreenPos(ImVec2(max.x - button - 4.0f, min.y + (height - button) * 0.5f));
+    ImGui::PushID(label);
+    const bool pressed = ImGui::InvisibleButton("##section-menu", ImVec2(button, button));
+    const bool hovered = ImGui::IsItemHovered();
+    const ImVec2 buttonMin = ImGui::GetItemRectMin();
+    const ImVec2 buttonMax = ImGui::GetItemRectMax();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    if (hovered || ImGui::IsPopupOpen("section-menu")) {
+        draw->AddRectFilled(buttonMin, buttonMax, ImGui::GetColorU32(ImGuiCol_HeaderHovered), 3.0f);
+    }
+    if (hovered) {
+        ImGui::SetTooltip(canRemove ? "Reset or remove" : "Reset");
+    }
+    const ImU32 dot = ImGui::GetColorU32(ImGuiCol_Text);
+    const float centerX = (buttonMin.x + buttonMax.x) * 0.5f;
+    const float centerY = (buttonMin.y + buttonMax.y) * 0.5f;
+    draw->AddCircleFilled(ImVec2(centerX, centerY - 3.6f), 1.35f, dot);
+    draw->AddCircleFilled(ImVec2(centerX, centerY), 1.35f, dot);
+    draw->AddCircleFilled(ImVec2(centerX, centerY + 3.6f), 1.35f, dot);
+    if (pressed) {
+        ImGui::OpenPopup("section-menu");
+    }
+    if (ImGui::BeginPopup("section-menu")) {
+        if (ImGui::MenuItem("Reset")) {
+            result.reset = true;
+        }
+        if (canRemove && ImGui::MenuItem("Remove")) {
+            result.remove = true;
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+    ImGui::SetCursorScreenPos(saved);
+    return result;
+}
+
+bool EditText(const char* id, std::string& text, std::size_t capacity = 64) {
+    std::string buffer(capacity, '\0');
+    std::snprintf(buffer.data(), capacity, "%s", text.c_str());
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::InputText(id, buffer.data(), capacity)) {
+        text = buffer.c_str();
+        return true;
+    }
+    return false;
+}
+
+void DrawClipField(const char* id, std::string& clip, const hyko::SpriteAsset* asset) {
+    if (asset == nullptr) {
+        EditText(id, clip);
+        return;
+    }
+    const std::string preview = clip.empty() ? std::string("None") : clip;
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (!ImGui::BeginCombo(id, preview.c_str())) {
+        return;
+    }
+    if (ImGui::Selectable("None", clip.empty())) {
+        clip.clear();
+    }
+    for (const hyko::SpriteClip& item : asset->Clips()) {
+        if (ImGui::Selectable(item.name.c_str(), clip == item.name)) {
+            clip = item.name;
+        }
+    }
+    ImGui::EndCombo();
+}
+
+void DrawAnimatorEditor(hyko::AnimatorComponent& animator, const hyko::SpriteAsset* asset) {
+    ImGui::TextUnformatted("Entry");
+    if (animator.states.empty()) {
+        EditText("##entry", animator.entry);
+    } else {
+        const std::string preview = animator.entry.empty() ? std::string("None") : animator.entry;
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::BeginCombo("##entry", preview.c_str())) {
+            for (const hyko::AnimatorState& state : animator.states) {
+                if (ImGui::Selectable(state.name.c_str(), animator.entry == state.name)) {
+                    animator.entry = state.name;
+                }
+            }
+            ImGui::EndCombo();
+        }
+    }
+
+    ImGui::SeparatorText("Parameters");
+    for (int index = 0; index < static_cast<int>(animator.parameters.size()); ++index) {
+        hyko::AnimatorParameter& parameter = animator.parameters[static_cast<std::size_t>(index)];
+        ImGui::PushID(index);
+        EditText("##param", parameter.name);
+        const char* types[] = {"Bool", "Float", "Trigger"};
+        int type = static_cast<int>(parameter.type);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::Combo("##type", &type, types, 3)) {
+            parameter.type = static_cast<hyko::AnimatorParamType>(type);
+        }
+        if (parameter.type == hyko::AnimatorParamType::Bool) {
+            ImGui::Checkbox("Default", &parameter.boolean);
+        } else if (parameter.type == hyko::AnimatorParamType::Float) {
+            DragInputFloat("default", "Default", &parameter.number, 0.02f, 0.0f, 0.0f, "%.3f");
+        }
+        if (ImGui::SmallButton("Remove parameter")) {
+            animator.parameters.erase(animator.parameters.begin() + index);
+            ImGui::PopID();
+            break;
+        }
+        ImGui::PopID();
+    }
+    if (ImGui::Button("Add parameter")) {
+        hyko::AnimatorParameter parameter;
+        parameter.name = "param";
+        animator.parameters.push_back(std::move(parameter));
+    }
+
+    ImGui::SeparatorText("States");
+    for (int index = 0; index < static_cast<int>(animator.states.size()); ++index) {
+        hyko::AnimatorState& state = animator.states[static_cast<std::size_t>(index)];
+        ImGui::PushID(index + 1000);
+        const std::string title = state.name.empty() ? std::string("State") : state.name;
+        if (ImGui::TreeNodeEx("state", ImGuiTreeNodeFlags_DefaultOpen, "%s", title.c_str())) {
+            ImGui::TextUnformatted("Name");
+            EditText("##state-name", state.name);
+            ImGui::TextUnformatted("Clip");
+            DrawClipField("##clip", state.clip, asset);
+            for (int edge = 0; edge < static_cast<int>(state.transitions.size()); ++edge) {
+                hyko::AnimatorTransition& transition = state.transitions[static_cast<std::size_t>(edge)];
+                ImGui::PushID(edge);
+                ImGui::TextUnformatted("To");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::BeginCombo("##to", transition.to.empty() ? "State" : transition.to.c_str())) {
+                    for (const hyko::AnimatorState& other : animator.states) {
+                        if (other.name == state.name) {
+                            continue;
+                        }
+                        if (ImGui::Selectable(other.name.c_str(), transition.to == other.name)) {
+                            transition.to = other.name;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                for (int test = 0; test < static_cast<int>(transition.conditions.size()); ++test) {
+                    hyko::AnimatorCondition& condition = transition.conditions[static_cast<std::size_t>(test)];
+                    ImGui::PushID(test);
+                    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
+                    if (ImGui::BeginCombo("##param", condition.parameter.empty() ? "Parameter" : condition.parameter.c_str())) {
+                        for (const hyko::AnimatorParameter& parameter : animator.parameters) {
+                            if (ImGui::Selectable(parameter.name.c_str(), condition.parameter == parameter.name)) {
+                                condition.parameter = parameter.name;
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                    ImGui::SameLine();
+                    const char* ops[] = {"Greater", "Less", "True", "False"};
+                    int op = static_cast<int>(condition.op);
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    if (ImGui::Combo("##op", &op, ops, 4)) {
+                        condition.op = static_cast<hyko::AnimatorCompare>(op);
+                    }
+                    if (condition.op == hyko::AnimatorCompare::Greater || condition.op == hyko::AnimatorCompare::Less) {
+                        DragInputFloat("threshold", "Threshold", &condition.threshold, 0.02f, 0.0f, 0.0f, "%.3f");
+                    }
+                    if (ImGui::SmallButton("Remove condition")) {
+                        transition.conditions.erase(transition.conditions.begin() + test);
+                        ImGui::PopID();
+                        break;
+                    }
+                    ImGui::PopID();
+                }
+                if (ImGui::SmallButton("Add condition")) {
+                    transition.conditions.push_back(hyko::AnimatorCondition{});
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Remove transition")) {
+                    state.transitions.erase(state.transitions.begin() + edge);
+                    ImGui::PopID();
+                    break;
+                }
+                ImGui::PopID();
+            }
+            if (ImGui::SmallButton("Add transition")) {
+                state.transitions.push_back(hyko::AnimatorTransition{});
+            }
+            if (ImGui::SmallButton("Remove state")) {
+                if (animator.entry == state.name) {
+                    animator.entry.clear();
+                }
+                animator.states.erase(animator.states.begin() + index);
+                ImGui::TreePop();
+                ImGui::PopID();
+                break;
+            }
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
+    if (ImGui::Button("Add state")) {
+        hyko::AnimatorState state;
+        state.name = "State";
+        animator.states.push_back(std::move(state));
+    }
+}
+
+void DrawUiEditor(
+    hyko::UiComponent& widget,
+    const hyko::Aabb& parentBounds,
+    const hyko::ResourceManager& resources,
+    const std::function<void()>& openUiEditor,
+    const std::function<void()>& pickSprite) {
+    if (openUiEditor && ImGui::Button("Open in UI Editor", ImVec2(-FLT_MIN, 0.0f))) {
+        openUiEditor();
+    }
+    ImGui::Spacing();
+    const char* kinds[] = {"Panel", "Label", "Button", "Bar", "Image"};
+    int kind = static_cast<int>(widget.kind);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::Combo("##kind", &kind, kinds, 5)) {
+        widget.kind = static_cast<hyko::UiWidget>(kind);
+    }
+    ImGui::Checkbox("Visible", &widget.visible);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::DragInt("Z-Order", &widget.zOrder, 0.2f);
+
+    ImGui::TextUnformatted("Anchor presets");
+    UiEditor::DrawAnchorPresets(widget, parentBounds, true);
+
+    ImGui::TextUnformatted("Anchor min");
+    DragAxes("anchor-min", &widget.anchorMin.x, 0.01f, 0.0f, 1.0f);
+    ImGui::TextUnformatted("Anchor max");
+    DragAxes("anchor-max", &widget.anchorMax.x, 0.01f, 0.0f, 1.0f);
+    ImGui::TextUnformatted("Pivot");
+    DragAxes("pivot", &widget.pivot.x, 0.01f, 0.0f, 1.0f);
+    ImGui::TextUnformatted("Offset");
+    DragAxes("offset", &widget.offset.x, 0.02f, 0.0f, 0.0f);
+    ImGui::TextUnformatted("Size");
+    DragAxes("size", &widget.size.x, 0.02f, -100.0f, 100.0f);
+    float color[4] = {widget.color.r, widget.color.g, widget.color.b, widget.color.a};
+    if (ImGui::ColorEdit4("Color", color, ImGuiColorEditFlags_AlphaBar)) {
+        widget.color = glm::vec4(color[0], color[1], color[2], color[3]);
+    }
+    if (widget.kind == hyko::UiWidget::Button) {
+        float hover[4] = {widget.hoverColor.r, widget.hoverColor.g, widget.hoverColor.b, widget.hoverColor.a};
+        if (ImGui::ColorEdit4("Hover Color", hover, ImGuiColorEditFlags_AlphaBar)) {
+            widget.hoverColor = glm::vec4(hover[0], hover[1], hover[2], hover[3]);
+        }
+    }
+    if (widget.kind != hyko::UiWidget::Label) {
+        DragInputFloat("border-width", "Border", &widget.borderWidth, 0.01f, 0.0f, 2.0f, "%.2f");
+        widget.borderWidth = std::max(widget.borderWidth, 0.0f);
+        if (widget.borderWidth > 0.0f) {
+            float border[4] = {widget.borderColor.r, widget.borderColor.g, widget.borderColor.b, widget.borderColor.a};
+            if (ImGui::ColorEdit4("Border Color", border, ImGuiColorEditFlags_AlphaBar)) {
+                widget.borderColor = glm::vec4(border[0], border[1], border[2], border[3]);
+            }
+        }
+    }
+    if (widget.kind == hyko::UiWidget::Image || widget.kind == hyko::UiWidget::Panel || widget.kind == hyko::UiWidget::Button) {
+        ImGui::TextDisabled("Sprite: %s", widget.spritePath.empty() ? "(none)" : widget.spritePath.c_str());
+        if (pickSprite && ImGui::SmallButton("Pick Sprite...")) {
+            pickSprite();
+        }
+        if (!widget.spritePath.empty()) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Clear##ui-sprite")) {
+                widget.spritePath.clear();
+                widget.asset = {};
+                widget.frame = 0;
+            }
+            if (const hyko::SpriteAsset* sprite = resources.Get(widget.asset)) {
+                const int maxFrame = std::max(sprite->FrameCount() - 1, 0);
+                if (maxFrame > 0) {
+                    ImGui::SliderInt("Frame##ui-frame", &widget.frame, 0, maxFrame);
+                }
+            }
+        }
+    }
+    if (widget.kind == hyko::UiWidget::Bar) {
+        float fill[4] = {widget.fill.r, widget.fill.g, widget.fill.b, widget.fill.a};
+        if (ImGui::ColorEdit4("Fill", fill, ImGuiColorEditFlags_AlphaBar)) {
+            widget.fill = glm::vec4(fill[0], fill[1], fill[2], fill[3]);
+        }
+        DragInputFloat("value", "Value", &widget.value, 0.01f, 0.0f, 1.0f, "%.2f");
+    }
+    if (widget.kind == hyko::UiWidget::Label || widget.kind == hyko::UiWidget::Button || widget.kind == hyko::UiWidget::Bar) {
+        ImGui::TextUnformatted("Text");
+        EditText("##ui-text", widget.text, 128);
+        DragInputFloat("text-size", "Text size", &widget.textSize, 0.01f, 0.05f, 8.0f, "%.2f");
+        if (widget.kind != hyko::UiWidget::Label) {
+            float tc[4] = {widget.textColor.r, widget.textColor.g, widget.textColor.b, widget.textColor.a};
+            if (ImGui::ColorEdit4("Text Color", tc, ImGuiColorEditFlags_AlphaBar)) {
+                widget.textColor = glm::vec4(tc[0], tc[1], tc[2], tc[3]);
+            }
+        }
+        const char* aligns[] = {"Left", "Center", "Right"};
+        int alignIdx = static_cast<int>(widget.textAlign);
+        if (ImGui::Combo("Text Align", &alignIdx, aligns, 3)) {
+            widget.textAlign = static_cast<hyko::TextAlign>(alignIdx);
+        }
+    }
+}
+
+}  // namespace
+
+void Editor::DrawProperties() {
+    ImGui::Begin("Properties");
+    if (m_Playing) {
+        ImGui::BeginDisabled();
+    }
+
+    hyko::Entity* entity = m_Scene.Find(m_Selected);
+    if (entity == nullptr) {
+        ImGui::SeparatorText("Entity");
+        ImGui::TextUnformatted("No entity selected");
+    } else {
+        ImGui::SeparatorText("Entity");
+        const ImGuiID nameId = ImGui::GetID("##name");
+        const bool editingName = ImGui::GetActiveID() == nameId;
+        if (m_NameEditId != entity->id ||
+            (!editingName && std::strcmp(m_NameBuffer, entity->name.c_str()) != 0)) {
+            m_NameEditId = entity->id;
+            std::snprintf(m_NameBuffer, sizeof(m_NameBuffer), "%s", entity->name.c_str());
+        }
+        ImGui::TextUnformatted("Name");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::InputText("##name", m_NameBuffer, sizeof(m_NameBuffer))) {
+            if (m_NameBuffer[0] != '\0') {
+                m_Scene.Rename(entity->id, m_NameBuffer);
+            }
+        }
+
+        if (!m_Playing && !entity->transform) {
+            m_Scene.AddComponent(entity->id, hyko::ComponentType::Transform);
+        }
+        if (entity->transform) {
+            ImGui::PushID("Transform");
+            const SectionMenu menu = DrawSectionHeader("Transform", false);
+            if (menu.open) {
+                hyko::TransformComponent& transform = *entity->transform;
+                if (menu.reset) {
+                    transform.position = glm::vec2(0.0f);
+                    transform.rotation = 0.0f;
+                    transform.scale = glm::vec2(1.0f);
+                }
+                ImGui::TextUnformatted("Position");
+                DragAxes("position", &transform.position.x, 0.05f, 0.0f, 0.0f);
+                float degrees = transform.rotation * (180.0f / kPi);
+                if (DragInputFloat("rotation", "Degrees", &degrees, 0.4f, 0.0f, 0.0f, "%.2f")) {
+                    transform.rotation = degrees * (kPi / 180.0f);
+                }
+                ImGui::TextUnformatted("Scale");
+                const AxisEdit scaleEdit = DragAxes("scale", &transform.scale.x, 0.02f, 0.0f, 0.0f);
+                if (ImGui::GetIO().KeyShift && scaleEdit.x) {
+                    transform.scale.y = transform.scale.x;
+                } else if (ImGui::GetIO().KeyShift && scaleEdit.y) {
+                    transform.scale.x = transform.scale.y;
+                }
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->shape) {
+            ImGui::PushID("Shape");
+            const SectionMenu menu = DrawSectionHeader("Shape", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::Shape);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->shape = hyko::ShapeComponent{};
+                }
+                hyko::ShapeComponent& shape = *entity->shape;
+                static constexpr const char* kShapeKinds[] = {
+                    "Square",
+                    "Circle",
+                    "Triangle",
+                    "Diamond",
+                    "Hexagon",
+                    "Star",
+                };
+                int kindIndex = static_cast<int>(shape.kind);
+                ImGui::TextUnformatted("Kind");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::Combo("##kind", &kindIndex, kShapeKinds, IM_ARRAYSIZE(kShapeKinds))) {
+                    shape.kind = static_cast<hyko::ShapeKind>(kindIndex);
+                }
+                ImGui::TextUnformatted("Color");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                ImGui::ColorEdit4("##color", &shape.color.x, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_NoLabel);
+                DrawSorting(shape.sortingLayer, shape.orderInLayer);
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->sprite) {
+            ImGui::PushID("Sprite");
+            const SectionMenu menu = DrawSectionHeader("Sprite", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::Sprite);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->sprite = hyko::SpriteComponent{};
+                }
+                hyko::SpriteComponent& sprite = *entity->sprite;
+
+                const hyko::SpriteAsset* spriteAsset = m_Resources.Get(sprite.asset);
+                std::string spriteLabel = "No sprite";
+                if (spriteAsset != nullptr) {
+                    spriteLabel = spriteAsset->DisplayName();
+                } else if (!sprite.spritePath.empty()) {
+                    spriteLabel = sprite.spritePath;
+                }
+                ImGui::TextUnformatted("Sprite");
+                if (spriteAsset != nullptr && spriteAsset->GetTexture() != nullptr) {
+                    const hyko::TextureRegion frame = spriteAsset->Frame(0);
+                    ImGui::Image(
+                        static_cast<ImTextureID>(spriteAsset->GetTexture()->Id()),
+                        ImVec2(36.0f, 36.0f),
+                        ImVec2(frame.uvMin.x, frame.uvMax.y),
+                        ImVec2(frame.uvMax.x, frame.uvMin.y));
+                    ImGui::SameLine();
+                }
+                ImGui::BeginGroup();
+                ImGui::TextUnformatted(spriteLabel.c_str());
+                if (spriteAsset != nullptr && !spriteAsset->Path().empty()) {
+                    ImGui::TextDisabled("%s", spriteAsset->Path().filename().string().c_str());
+                }
+                ImGui::EndGroup();
+                if (ImGui::BeginDragDropTarget()) {
+                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kAssetPayload)) {
+                        const char* text = static_cast<const char*>(payload->Data);
+                        if (text != nullptr) {
+                            const std::filesystem::path path(text);
+                            if (IsSpritePath(path)) {
+                                AssignSprite(sprite, m_Resources.LoadSprite(path));
+                            }
+                        }
+                    }
+                    ImGui::EndDragDropTarget();
+                }
+                if (ImGui::Button("Select Sprite...")) {
+                    OpenSpritePickerForSprite(entity->id);
+                }
+                if (!sprite.spritePath.empty()) {
+                    ImGui::SameLine();
+                }
+                if (!sprite.spritePath.empty() && ImGui::Button("Clear Sprite")) {
+                    sprite.spritePath.clear();
+                    sprite.asset = {};
+                    sprite.animation.clear();
+                    sprite.frame = 0;
+                    sprite.accumulator = 0.0f;
+                    sprite.framesPerSecond = 0.0f;
+                }
+
+                if (spriteAsset != nullptr) {
+                    ImGui::TextUnformatted("Animation");
+                    const std::string preview = sprite.animation.empty() ? std::string("None") : sprite.animation;
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    if (ImGui::BeginCombo("##animation", preview.c_str())) {
+                        if (ImGui::Selectable("None", sprite.animation.empty())) {
+                            sprite.animation.clear();
+                            sprite.frame = 0;
+                            sprite.accumulator = 0.0f;
+                        }
+                        for (const hyko::SpriteClip& clip : spriteAsset->Clips()) {
+                            if (ImGui::Selectable(clip.name.c_str(), sprite.animation == clip.name)) {
+                                sprite.animation = clip.name;
+                                sprite.frame = 0;
+                                sprite.accumulator = 0.0f;
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                    if (sprite.animation.empty()) {
+                        int frame = sprite.frame;
+                        const int last = std::max(0, spriteAsset->FrameCount() - 1);
+                        if (DragInputInt("frame", "Frame", &frame, 0.15f, 0, last)) {
+                            sprite.frame = frame;
+                        }
+                    } else {
+                        float fps = sprite.framesPerSecond;
+                        if (DragInputFloat("fps", "Frames/sec", &fps, 0.05f, 0.0f, 120.0f, "%.2f")) {
+                            sprite.framesPerSecond = fps;
+                        }
+                        ImGui::TextDisabled("0 uses the animation's own speed");
+                    }
+                }
+
+                ImGui::TextUnformatted("Layer");
+                DrawSorting(sprite.sortingLayer, sprite.orderInLayer);
+                if (ImGui::Button("Edit Sprite", ImVec2(-FLT_MIN, 0.0f))) {
+                    m_SpriteEditor.Show();
+                    if (!sprite.spritePath.empty()) {
+                        const std::filesystem::path full = ResolveAsset(sprite.spritePath);
+                        m_SpriteEditor.OpenFile(full);
+                    }
+                }
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->particles) {
+            ImGui::PushID("Particles");
+            if (m_Playing) {
+                // Keep the emitter controls editable when "Live edit" is enabled.
+                ImGui::EndDisabled();
+                ImGui::Checkbox("Live edit", &m_LiveParticles);
+                if (!m_LiveParticles) {
+                    ImGui::BeginDisabled();
+                }
+            }
+
+            ImGui::PushID("Particles emitter");
+            const SectionMenu menu = DrawSectionHeader("Particles", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::ParticleEmitter);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->particles = hyko::ParticleEmitterComponent{};
+                }
+                hyko::ParticleEmitterComponent& emitter = *entity->particles;
+
+                ImGui::TextUnformatted("Spawn");
+                DragInputFloat("spawn-rate", "Rate", &emitter.spawnRate, 0.2f, 0.0f, 1000.0f, "%.2f");
+                DragInputFloat("lifetime", "Lifetime", &emitter.lifetime, 0.05f, 0.0f, 60.0f, "%.2f");
+
+                ImGui::SeparatorText("Velocity");
+                {
+                    AxisEdit edit = DragAxes("velocity", &emitter.velocity.x, 0.02f, -50.0f, 50.0f);
+                    (void)edit;
+                }
+                {
+                    AxisEdit edit = DragAxes("velocity-variance", &emitter.velocityVariance.x, 0.02f, 0.0f, 50.0f);
+                    (void)edit;
+                }
+                DragInputFloat("gravity", "Gravity", &emitter.gravityScale, 0.02f, -50.0f, 50.0f, "%.2f");
+
+                ImGui::SeparatorText("Appearance");
+                float c0[4] = {emitter.colorStart.r, emitter.colorStart.g, emitter.colorStart.b, emitter.colorStart.a};
+                if (ImGui::ColorEdit4("Color start", c0, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_NoLabel)) {
+                    emitter.colorStart = glm::vec4(c0[0], c0[1], c0[2], c0[3]);
+                }
+                float c1[4] = {emitter.colorEnd.r, emitter.colorEnd.g, emitter.colorEnd.b, emitter.colorEnd.a};
+                if (ImGui::ColorEdit4("Color end", c1, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_NoLabel)) {
+                    emitter.colorEnd = glm::vec4(c1[0], c1[1], c1[2], c1[3]);
+                }
+                DragInputFloat("size-start", "Size start", &emitter.sizeStart, 0.02f, 0.0f, 100.0f, "%.2f");
+                DragInputFloat("size-end", "Size end", &emitter.sizeEnd, 0.02f, 0.0f, 100.0f, "%.2f");
+
+                ImGui::SeparatorText("Pool");
+                DragInputInt("max-particles", "Max particles", &emitter.maxParticles, 1.0f, 1, 4096);
+
+                ImGui::SeparatorText("Sprite (optional)");
+                const hyko::SpriteAsset* asset = !emitter.spritePath.empty() ? m_Resources.Get(emitter.asset) : nullptr;
+                std::string label = emitter.spritePath.empty() ? "None" : (asset != nullptr ? asset->DisplayName() : emitter.spritePath);
+                if (asset != nullptr && asset->GetTexture() != nullptr) {
+                    const hyko::TextureRegion frame = asset->Frame(0);
+                    ImGui::Image(
+                        static_cast<ImTextureID>(asset->GetTexture()->Id()),
+                        ImVec2(32.0f, 32.0f),
+                        ImVec2(frame.uvMin.x, frame.uvMax.y),
+                        ImVec2(frame.uvMax.x, frame.uvMin.y));
+                    ImGui::SameLine();
+                }
+                ImGui::TextUnformatted(label.c_str());
+                if (ImGui::BeginDragDropTarget()) {
+                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kAssetPayload)) {
+                        const char* text = static_cast<const char*>(payload->Data);
+                        if (text != nullptr) {
+                            const std::filesystem::path path(text);
+                            if (IsSpritePath(path)) {
+                                const hyko::SpriteHandle handle = m_Resources.LoadSprite(path);
+                                const hyko::SpriteAsset* loaded = m_Resources.Get(handle);
+                                if (loaded != nullptr) {
+                                    emitter.spritePath = MakeAssetId(loaded->Path());
+                                    emitter.asset = handle;
+                                    emitter.frame = 0;
+                                }
+                            }
+                        }
+                    }
+                    ImGui::EndDragDropTarget();
+                }
+                if (ImGui::Button("Select Sprite...##particle")) {
+                    OpenSpritePickerForParticles(entity->id);
+                }
+                if (!emitter.spritePath.empty()) {
+                    ImGui::SameLine();
+                }
+                if (!emitter.spritePath.empty() && ImGui::Button("Clear Sprite")) {
+                    emitter.spritePath.clear();
+                    emitter.asset = {};
+                    emitter.frame = 0;
+                }
+
+                if (asset != nullptr) {
+                    int frame = emitter.frame;
+                    const int last = std::max(0, asset->FrameCount() - 1);
+                    if (DragInputInt("particle-frame", "Frame", &frame, 0.15f, 0, last)) {
+                        emitter.frame = frame;
+                    }
+                }
+
+                ImGui::SeparatorText("Sorting");
+                DrawSorting(emitter.sortingLayer, emitter.orderInLayer);
+            }
+
+            if (m_Playing) {
+                if (!m_LiveParticles) {
+                    ImGui::EndDisabled();
+                }
+                ImGui::BeginDisabled();
+            }
+            ImGui::PopID();
+            ImGui::PopID();
+        }
+
+        if (entity->tilemap) {
+            ImGui::PushID("Tilemap");
+            const SectionMenu menu = DrawSectionHeader("Tilemap", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::Tilemap);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    hyko::TilemapComponent map;
+                    map.cells.assign(static_cast<std::size_t>(map.columns * map.rows), -1);
+                    *entity->tilemap = std::move(map);
+                }
+                hyko::TilemapComponent& map = *entity->tilemap;
+                const hyko::SpriteAsset* mapAsset = m_Resources.Get(map.asset);
+                std::string spriteLabel = "No sprite";
+                if (mapAsset != nullptr && !mapAsset->Path().empty()) {
+                    spriteLabel = mapAsset->Path().filename().string();
+                } else if (!map.spritePath.empty()) {
+                    spriteLabel = map.spritePath;
+                }
+                ImGui::TextUnformatted(spriteLabel.c_str());
+                if (ImGui::BeginDragDropTarget()) {
+                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kAssetPayload)) {
+                        const char* text = static_cast<const char*>(payload->Data);
+                        if (text != nullptr) {
+                            const std::filesystem::path path(text);
+                            if (IsSpritePath(path)) {
+                                AssignTileSprite(map, m_Resources.LoadSprite(path));
+                            }
+                        }
+                    }
+                    ImGui::EndDragDropTarget();
+                }
+                int columns = map.columns;
+                if (DragInputInt("columns", "Columns", &columns, 0.15f, 1, 256)) {
+                    map.Resize(columns, map.rows);
+                }
+                int rows = map.rows;
+                if (DragInputInt("rows", "Rows", &rows, 0.15f, 1, 256)) {
+                    map.Resize(map.columns, rows);
+                }
+                DragInputFloat("tile-size", "Tile size", &map.tileSize, 0.01f, 0.05f, 64.0f, "%.3f");
+                ImGui::TextUnformatted("Layer");
+                DrawSorting(map.sortingLayer, map.orderInLayer);
+                if (mapAsset != nullptr) {
+                    ImGui::TextUnformatted("Brush");
+                    DrawFramePalette(map.asset, m_BrushFrame);
+                } else {
+                    ImGui::TextDisabled("Drop a sprite to paint tiles");
+                }
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->camera) {
+            ImGui::PushID("Camera");
+            const SectionMenu menu = DrawSectionHeader("Camera", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::Camera);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    const bool primary = entity->camera->primary;
+                    *entity->camera = hyko::CameraComponent{};
+                    entity->camera->primary = primary;
+                }
+                hyko::CameraComponent& camera = *entity->camera;
+                float size = camera.orthographicSize;
+                if (DragInputFloat("ortho-size", "Size", &size, 0.05f, 0.05f, 200.0f, "%.2f")) {
+                    camera.orthographicSize = size;
+                }
+                bool primary = camera.primary;
+                if (ImGui::Checkbox("Primary", &primary)) {
+                    if (primary) {
+                        for (const hyko::Entity& other : m_Scene.Entities()) {
+                            if (other.id == entity->id || !other.camera) {
+                                continue;
+                            }
+                            hyko::Entity* mutableOther = m_Scene.Find(other.id);
+                            if (mutableOther != nullptr && mutableOther->camera) {
+                                mutableOther->camera->primary = false;
+                            }
+                        }
+                    }
+                    camera.primary = primary;
+                }
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->collider) {
+            ImGui::PushID("BoxCollider");
+            const SectionMenu menu = DrawSectionHeader("Box Collider", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::BoxCollider);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->collider = hyko::BoxColliderComponent{};
+                }
+                hyko::BoxColliderComponent& collider = *entity->collider;
+                ImGui::TextUnformatted("Offset");
+                DragAxes("offset", &collider.offset.x, 0.02f, 0.0f, 0.0f);
+                ImGui::TextUnformatted("Half size");
+                DragAxes("extents", &collider.halfExtents.x, 0.02f, 0.0f, 100.0f);
+                collider.halfExtents.x = std::max(collider.halfExtents.x, 0.0f);
+                collider.halfExtents.y = std::max(collider.halfExtents.y, 0.0f);
+                DragInputFloat("friction", "Friction", &collider.friction, 0.01f, 0.0f, 5.0f, "%.2f");
+                DragInputFloat("restitution", "Bounce", &collider.restitution, 0.01f, 0.0f, 1.0f, "%.2f");
+                DragInputFloat("density", "Density", &collider.density, 0.01f, 0.0f, 50.0f, "%.2f");
+                ImGui::Checkbox("Sensor", &collider.sensor);
+                ImGui::Checkbox("One way", &collider.oneWay);
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->rigidbody) {
+            ImGui::PushID("Rigidbody");
+            const SectionMenu menu = DrawSectionHeader("Rigidbody", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::Rigidbody);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->rigidbody = hyko::RigidbodyComponent{};
+                }
+                hyko::RigidbodyComponent& body = *entity->rigidbody;
+                const char* types[] = {"Static", "Kinematic", "Dynamic"};
+                int type = static_cast<int>(body.type);
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::Combo("##body-type", &type, types, 3)) {
+                    body.type = static_cast<hyko::BodyType>(type);
+                }
+                DragInputFloat("gravity", "Gravity", &body.gravityScale, 0.01f, -10.0f, 10.0f, "%.2f");
+                DragInputFloat("damping", "Damping", &body.linearDamping, 0.01f, 0.0f, 20.0f, "%.2f");
+                ImGui::Checkbox("Fixed rotation", &body.fixedRotation);
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->animator) {
+            ImGui::PushID("Animator");
+            const SectionMenu menu = DrawSectionHeader("Animator", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::Animator);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->animator = hyko::DefaultAnimator();
+                }
+                const hyko::SpriteAsset* clips = entity->sprite ? m_Resources.Get(entity->sprite->asset) : nullptr;
+                DrawAnimatorEditor(*entity->animator, clips);
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->ui) {
+            ImGui::PushID("Ui");
+            const SectionMenu menu = DrawSectionHeader("UI", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::Ui);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->ui = hyko::UiComponent{};
+                }
+                const int fbW = m_Framebuffer.Width() > 0 ? m_Framebuffer.Width() : 1280;
+                const int fbH = m_Framebuffer.Height() > 0 ? m_Framebuffer.Height() : 720;
+                const hyko::OrthographicCamera gameView = GameCamera(fbW, fbH);
+                hyko::Aabb parentBounds;
+                const glm::vec2 half(gameView.HalfWidth(), gameView.OrthographicSize());
+                parentBounds.min = gameView.Position() - half;
+                parentBounds.max = gameView.Position() + half;
+                if (entity->parent != hyko::kNullEntity) {
+                    hyko::EntityId cursor = entity->parent;
+                    int guard = 0;
+                    while (cursor != hyko::kNullEntity && guard < 64) {
+                        const hyko::Entity* ancestor = m_Scene.Find(cursor);
+                        if (ancestor == nullptr) {
+                            break;
+                        }
+                        if (ancestor->ui) {
+                            parentBounds = m_Scene.UiEntityRect(ancestor->id, gameView);
+                            break;
+                        }
+                        cursor = ancestor->parent;
+                        ++guard;
+                    }
+                }
+                DrawUiEditor(
+                    *entity->ui,
+                    parentBounds,
+                    m_Resources,
+                    [this]() { m_UiEditor.Show(); },
+                    [this, id = entity->id]() { OpenSpritePickerForUi(id); });
+            }
+            ImGui::PopID();
+        }
+    }
+
+    if (m_Playing) {
+        ImGui::EndDisabled();
+    }
+    if (entity != nullptr) {
+        DrawScripts(*entity);
+        ImGui::Dummy(ImVec2(0.0f, 8.0f));
+        if (m_Playing) {
+            ImGui::BeginDisabled();
+        }
+        if (ImGui::Button("Add Component", ImVec2(-FLT_MIN, 0.0f))) {
+            m_ComponentQuery[0] = '\0';
+            m_FocusComponentSearch = true;
+            ImGui::OpenPopup("AddComponent");
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("Search for a component, or drop a script file here.");
+        }
+        ImGui::SetNextWindowSizeConstraints(ImVec2(240.0f, 0.0f), ImVec2(360.0f, 320.0f));
+        if (ImGui::BeginPopup("AddComponent")) {
+            if (m_FocusComponentSearch) {
+                ImGui::SetKeyboardFocusHere();
+                m_FocusComponentSearch = false;
+            }
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::InputTextWithHint("##component-search", "Search components", m_ComponentQuery, sizeof(m_ComponentQuery));
+            const std::string query = LowerCopy(m_ComponentQuery);
+            const auto matches = [&](const std::string& name) {
+                return query.empty() || LowerCopy(name).find(query) != std::string::npos;
+            };
+            bool builtinListed = false;
+            if (!entity->shape && matches("Shape")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Shape")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::Shape);
+                }
+            }
+            if (!entity->sprite && matches("Sprite")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Sprite")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::Sprite);
+                }
+            }
+            if (!entity->collider && matches("Box Collider")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Box Collider")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::BoxCollider);
+                }
+            }
+            if (!entity->rigidbody && matches("Rigidbody")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Rigidbody")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::Rigidbody);
+                }
+            }
+            if (!entity->animator && matches("Animator")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Animator")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::Animator);
+                }
+            }
+            if (!entity->ui && matches("UI")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("UI")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::Ui);
+                }
+            }
+            if (!entity->particles && matches("Particles")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Particles")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::ParticleEmitter);
+                }
+            }
+            const std::vector<std::string>& behaviors = m_Scripts.BehaviorNames();
+            int available = 0;
+            for (const std::string& name : behaviors) {
+                bool present = false;
+                for (const hyko::ScriptComponent& script : entity->scripts) {
+                    if (script.behavior == name) {
+                        present = true;
+                        break;
+                    }
+                }
+                if (!present) {
+                    ++available;
+                }
+            }
+            const bool browseAll = query.empty() && available <= 8;
+            int shown = 0;
+            int hidden = 0;
+            if (!behaviors.empty() && (browseAll || !query.empty())) {
+                ImGui::Separator();
+            }
+            for (const std::string& name : behaviors) {
+                bool present = false;
+                for (const hyko::ScriptComponent& script : entity->scripts) {
+                    if (script.behavior == name) {
+                        present = true;
+                        break;
+                    }
+                }
+                if (present || !matches(name + " (Script)")) {
+                    continue;
+                }
+                if (!browseAll && query.empty()) {
+                    continue;
+                }
+                if (shown >= 12) {
+                    ++hidden;
+                    continue;
+                }
+                ++shown;
+                const std::string label = name + " (Script)";
+                if (ImGui::MenuItem(label.c_str())) {
+                    AddBehavior(entity->id, name);
+                }
+            }
+            if (behaviors.empty()) {
+                ImGui::Separator();
+                ImGui::TextDisabled(m_ScriptBuild.Running() ? "Compiling scripts..." : "No behaviors compiled");
+            } else if (query.empty() && available > 8) {
+                ImGui::Separator();
+                ImGui::TextDisabled("Type to search %d scripts", available);
+            } else if (hidden > 0) {
+                ImGui::TextDisabled("%d more. Keep typing.", hidden);
+            } else if (!query.empty() && shown == 0 && !builtinListed) {
+                ImGui::TextDisabled("No matches");
+            }
+            ImGui::EndPopup();
+        }
+        if (m_Playing) {
+            ImGui::EndDisabled();
+        }
+        if (!m_Playing) {
+            const ImRect dropRect = ImGui::GetCurrentWindow()->InnerRect;
+            if (ImGui::BeginDragDropTargetCustom(dropRect, ImGui::GetID("property-script-drop"))) {
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kScriptPayload)) {
+                    const char* text = static_cast<const char*>(payload->Data);
+                    if (text != nullptr) {
+                        const std::string behavior = BehaviorForSource(std::filesystem::path(text));
+                        if (behavior.empty()) {
+                            hyko::Warn("{} is not a loaded behavior", std::filesystem::path(text).filename().string());
+                        } else {
+                            AddBehavior(entity->id, behavior);
+                        }
+                    }
+                }
+                ImGui::EndDragDropTarget();
+            }
+        }
+    }
+    ImGui::End();
+}
+
+void Editor::DrawScripts(hyko::Entity& entity) {
+    for (std::size_t index = 0; index < entity.scripts.size();) {
+        hyko::ScriptComponent& script = entity.scripts[index];
+        ImGui::PushID(static_cast<int>(index));
+        m_Scripts.MergeFields(script);
+        const std::string header = script.behavior + " (Script)###" + script.behavior;
+        const SectionMenu menu = DrawSectionHeader(header.c_str(), true);
+        if (menu.remove) {
+            if (m_Playing) {
+                m_Scripts.RemoveInstance(entity.id, script.behavior);
+            }
+            const std::string behavior = script.behavior;
+            ImGui::PopID();
+            m_Scene.RemoveScript(entity.id, behavior);
+            continue;
+        }
+        if (menu.reset) {
+            m_Scripts.FillDefaults(script);
+            if (m_Playing) {
+                m_Scripts.PushFields(entity.id);
+            }
+        }
+        if (menu.open) {
+            if (!m_Scripts.HasBehavior(script.behavior)) {
+                ImGui::TextColored(
+                    ImVec4(0.95f, 0.75f, 0.25f, 1.0f),
+                    "Behavior '%s' is not loaded. Build scripts.",
+                    script.behavior.c_str());
+            }
+            bool changed = false;
+            for (hyko::ScriptField& field : script.fields) {
+                ImGui::PushID(field.name.c_str());
+                switch (field.type) {
+                case hyko::ScriptFieldType::Bool:
+                    changed = ImGui::Checkbox(field.name.c_str(), &field.boolean) || changed;
+                    break;
+                case hyko::ScriptFieldType::Int:
+                    changed = DragInputInt(field.name.c_str(), field.name.c_str(), &field.integer, 0.15f, 0, 0) || changed;
+                    break;
+                case hyko::ScriptFieldType::Float:
+                    changed =
+                        DragInputFloat(field.name.c_str(), field.name.c_str(), &field.number, 0.05f, 0.0f, 0.0f, "%.3f") ||
+                        changed;
+                    break;
+                case hyko::ScriptFieldType::Vec2: {
+                    ImGui::TextUnformatted(field.name.c_str());
+                    const AxisEdit edit = DragAxes(field.name.c_str(), &field.vec.x, 0.05f, 0.0f, 0.0f);
+                    changed = edit.x || edit.y || changed;
+                    break;
+                }
+                case hyko::ScriptFieldType::String: {
+                    char buffer[512];
+                    std::snprintf(buffer, sizeof(buffer), "%s", field.text.c_str());
+                    ImGui::TextUnformatted(field.name.c_str());
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    if (ImGui::InputText("##text", buffer, sizeof(buffer))) {
+                        field.text = buffer;
+                        changed = true;
+                    }
+                    break;
+                }
+                case hyko::ScriptFieldType::Entity: {
+                    std::uint64_t value = field.entity;
+                    ImGui::TextUnformatted(field.name.c_str());
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    if (ImGui::InputScalar("##entity", ImGuiDataType_U64, &value)) {
+                        field.entity = value;
+                        changed = true;
+                    }
+                    break;
+                }
+                }
+                ImGui::PopID();
+            }
+            if (changed && m_Playing) {
+                m_Scripts.PushFields(entity.id);
+            }
+        }
+        ImGui::PopID();
+        ++index;
+    }
+}
+
+std::string Editor::BehaviorForSource(const std::filesystem::path& path) const {
+    if (LowerExtension(path) != ".cpp") {
+        return {};
+    }
+    const std::string stem = LowerCopy(path.stem().string());
+    if (stem.empty()) {
+        return {};
+    }
+    for (const std::string& name : m_Scripts.BehaviorNames()) {
+        if (LowerCopy(name) == stem) {
+            return name;
+        }
+    }
+    return {};
+}
+
+bool Editor::AddBehavior(hyko::EntityId id, const std::string& name) {
+    if (m_Playing || name.empty() || !m_Scripts.HasBehavior(name)) {
+        return false;
+    }
+    hyko::ScriptComponent component;
+    component.behavior = name;
+    m_Scripts.FillDefaults(component);
+    return m_Scene.AddScript(id, std::move(component));
+}
+
+void Editor::DrawViewportSettings() {
+    if (!m_ShowViewportSettings) {
+        return;
+    }
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + 180.0f, viewport->Pos.y + 120.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(340.0f, 310.0f), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("Viewport & Debug###HykoViewportSettings", &m_ShowViewportSettings, ImGuiWindowFlags_NoDocking)) {
+        ImGui::End();
+        return;
+    }
+
+    ImGui::SeparatorText("Debug");
+    if (ImGui::Checkbox("VSync", &m_VSync)) {
+        m_Window.SetVSync(m_VSync);
+    }
+    ImGui::Checkbox("Wireframe", &m_Wireframe);
+    ImGui::Checkbox("Colliders", &m_ShowColliders);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Draw a green box around each collider. Overlapping boxes turn red.");
+    }
+    ImGui::Checkbox("Animator states", &m_ShowAnimatorStates);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("While playing, draw each animator state above its entity.");
+    }
+    ImGui::Checkbox("UI overlay", &m_ShowUiInViewport);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Preview scene UI in the editor viewport (anchored to the game camera).");
+    }
+
+    ImGui::SeparatorText("Viewport");
+    SectionNote("Background of the viewport. Reloading the shader recompiles the quad shader; a failed compile keeps the previous one.");
+    ImGui::TextUnformatted("Background");
+    if (m_Playing) {
+        ImGui::BeginDisabled();
+    }
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::ColorEdit4("##clear", m_ClearColor, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_NoLabel);
+    if (m_Playing) {
+        ImGui::EndDisabled();
+    }
+    ImGui::TextUnformatted("Grid color");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::ColorEdit4("##grid-color", m_GridColor, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_NoLabel);
+    ImGui::Spacing();
+    ImGui::Text("UI Font: %s", m_FontPath.empty() ? "(none)" : m_FontPath.filename().string().c_str());
+    if (ImGui::Button("Browse Font...")) {
+        BrowseUiFont();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Reset Font")) {
+        LoadUiFont(hyko::AssetPath("fonts/Roboto-Regular.ttf"));
+    }
+    if (ImGui::Button("Reload Shader", ImVec2(-FLT_MIN, 0.0f))) {
+        if (m_Renderer.ReloadShader()) {
+            hyko::Info("Shader reloaded");
+        }
+    }
+    ImGui::End();
+}
+
+void Editor::DrawLayers() {
+    if (!m_ShowLayers) {
+        return;
+    }
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + 160.0f, viewport->Pos.y + 120.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(360.0f, 340.0f), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("Layers###HykoLayers", &m_ShowLayers, ImGuiWindowFlags_NoDocking)) {
+        ImGui::End();
+        return;
+    }
+    if (m_Playing) {
+        ImGui::BeginDisabled();
+    }
+    const std::vector<hyko::SortingLayer> layers = m_Scene.Layers();
+    for (int index = 0; index < static_cast<int>(layers.size()); ++index) {
+        ImGui::PushID(index);
+        const hyko::SortingLayer& layer = layers[static_cast<std::size_t>(index)];
+        bool visible = std::find(m_HiddenLayers.begin(), m_HiddenLayers.end(), layer.name) == m_HiddenLayers.end();
+        if (ImGui::Checkbox("##visible", &visible)) {
+            if (visible) {
+                m_HiddenLayers.erase(
+                    std::remove(m_HiddenLayers.begin(), m_HiddenLayers.end(), layer.name),
+                    m_HiddenLayers.end());
+            } else {
+                m_HiddenLayers.push_back(layer.name);
+            }
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Show this layer in the viewport");
+        }
+        ImGui::SameLine();
+        bool ySort = layer.ySort;
+        if (ImGui::Checkbox("Y", &ySort)) {
+            m_Scene.SetLayerYSort(layer.name, ySort);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Sort by Y. Sprites that share an order draw lower-on-screen in front.");
+        }
+        ImGui::SameLine();
+        if (ImGui::ArrowButton("up", ImGuiDir_Up) && index > 0) {
+            m_Scene.MoveLayer(index, index - 1);
+            ImGui::PopID();
+            break;
+        }
+        ImGui::SameLine();
+        if (ImGui::ArrowButton("down", ImGuiDir_Down) && index + 1 < static_cast<int>(layers.size())) {
+            m_Scene.MoveLayer(index, index + 1);
+            ImGui::PopID();
+            break;
+        }
+        ImGui::SameLine();
+
+        char buffer[64];
+        if (m_LayerEdit == index) {
+            std::snprintf(buffer, sizeof(buffer), "%s", m_LayerEditText);
+        } else {
+            std::snprintf(buffer, sizeof(buffer), "%s", layer.name.c_str());
+        }
+        ImGui::SetNextItemWidth(std::max(40.0f, ImGui::GetContentRegionAvail().x - 58.0f));
+        if (ImGui::InputText("##layer", buffer, sizeof(buffer))) {
+            m_LayerEdit = index;
+            std::snprintf(m_LayerEditText, sizeof(m_LayerEditText), "%s", buffer);
+        }
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
+            const std::string previous = layer.name;
+            if (m_Scene.RenameLayer(previous, buffer)) {
+                for (std::string& hidden : m_HiddenLayers) {
+                    if (hidden == previous) {
+                        hidden = buffer;
+                    }
+                }
+            }
+            m_LayerEdit = -1;
+        }
+        std::size_t usageCount = 0;
+        for (const hyko::Entity& ent : m_Scene.Entities()) {
+            if (ent.sprite && ent.sprite->sortingLayer == layer.name) {
+                ++usageCount;
+            }
+            if (ent.shape && ent.shape->sortingLayer == layer.name) {
+                ++usageCount;
+            }
+            if (ent.particles && ent.particles->sortingLayer == layer.name) {
+                ++usageCount;
+            }
+            if (ent.tilemap && ent.tilemap->sortingLayer == layer.name) {
+                ++usageCount;
+            }
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("%zu", usageCount);
+        ImGui::SameLine();
+        const bool canDelete = layer.name != "Default" && layers.size() > 1 && !m_Scene.LayerInUse(layer.name);
+        if (!canDelete) {
+            ImGui::BeginDisabled();
+        }
+        if (ImGui::Button("X")) {
+            m_Scene.RemoveLayer(layer.name);
+            m_HiddenLayers.erase(
+                std::remove(m_HiddenLayers.begin(), m_HiddenLayers.end(), layer.name),
+                m_HiddenLayers.end());
+            if (!canDelete) {
+                ImGui::EndDisabled();
+            }
+            ImGui::PopID();
+            break;
+        }
+        if (!canDelete) {
+            ImGui::EndDisabled();
+        }
+        ImGui::PopID();
+    }
+
+    ImGui::Separator();
+    ImGui::SetNextItemWidth(std::max(40.0f, ImGui::GetContentRegionAvail().x - 48.0f));
+    ImGui::InputTextWithHint("##new-layer", "New layer", m_NewLayer, sizeof(m_NewLayer));
+    ImGui::SameLine();
+    if (ImGui::Button("Add") && m_NewLayer[0] != '\0') {
+        if (m_Scene.AddLayer(m_NewLayer)) {
+            m_NewLayer[0] = '\0';
+        }
+    }
+    if (m_Playing) {
+        ImGui::EndDisabled();
+    }
+    ImGui::End();
+}
+
+void Editor::DrawSorting(std::string& layer, int& order) {
+    const std::vector<hyko::SortingLayer> layers = m_Scene.Layers();
+    std::string preview = layer.empty() ? std::string("Default") : layer;
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("##sorting-layer", preview.c_str())) {
+        for (const hyko::SortingLayer& entry : layers) {
+            if (ImGui::Selectable(entry.name.c_str(), entry.name == layer)) {
+                layer = entry.name;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    DragInputInt("order", "Order", &order, 0.2f, -1000, 1000);
+}
+
+void Editor::DrawFramePalette(hyko::SpriteHandle handle, int& selected) {
+    const hyko::SpriteAsset* asset = m_Resources.Get(handle);
+    if (asset == nullptr || asset->GetTexture() == nullptr || asset->FrameCount() <= 0) {
+        return;
+    }
+    selected = std::clamp(selected, 0, asset->FrameCount() - 1);
+    const ImTextureID texture = static_cast<ImTextureID>(asset->GetTexture()->Id());
+    const float thumb = 36.0f;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const int perRow = std::max(1, static_cast<int>(avail / (thumb + 6.0f)));
+    for (int index = 0; index < asset->FrameCount(); ++index) {
+        if (index % perRow != 0) {
+            ImGui::SameLine();
+        }
+        const hyko::TextureRegion frame = asset->Frame(index);
+        ImGui::PushID(index);
+        ImGui::Image(
+            texture,
+            ImVec2(thumb, thumb),
+            ImVec2(frame.uvMin.x, frame.uvMax.y),
+            ImVec2(frame.uvMax.x, frame.uvMin.y));
+        if (index == selected) {
+            ImGui::GetWindowDrawList()->AddRect(
+                ImGui::GetItemRectMin(),
+                ImGui::GetItemRectMax(),
+                IM_COL32(80, 220, 255, 255),
+                0.0f,
+                0,
+                2.0f);
+        }
+        if (ImGui::IsItemClicked()) {
+            selected = index;
+        }
+        ImGui::PopID();
+    }
+}
+
+void Editor::AssignSprite(hyko::SpriteComponent& sprite, hyko::SpriteHandle asset) {
+    const hyko::SpriteAsset* loaded = m_Resources.Get(asset);
+    if (loaded == nullptr) {
+        return;
+    }
+    sprite.spritePath = MakeAssetId(loaded->Path());
+    sprite.asset = asset;
+    if (!loaded->Metadata().defaultClip.empty() && loaded->FindClip(loaded->Metadata().defaultClip) != nullptr) {
+        sprite.animation = loaded->Metadata().defaultClip;
+    } else {
+        sprite.animation.clear();
+    }
+    sprite.frame = 0;
+    sprite.accumulator = 0.0f;
+    sprite.framesPerSecond = 0.0f;
+    sprite.subTexture = {};
+}
+
+void Editor::AssignTileSprite(hyko::TilemapComponent& tilemap, hyko::SpriteHandle asset) {
+    const hyko::SpriteAsset* loaded = m_Resources.Get(asset);
+    if (loaded == nullptr) {
+        return;
+    }
+    tilemap.spritePath = MakeAssetId(loaded->Path());
+    tilemap.asset = asset;
+    m_BrushFrame = 0;
+}
