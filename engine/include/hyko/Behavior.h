@@ -464,6 +464,10 @@ struct HykoHost {
     void (*setSpriteFrame)(void* user, EntityId id, int frame) = nullptr;
     const char* (*getSpriteAnimation)(void* user, EntityId id) = nullptr;
     void (*setSpriteAnimation)(void* user, EntityId id, const char* clip) = nullptr;
+    int (*getSpriteFlipX)(void* user, EntityId id) = nullptr;
+    void (*setSpriteFlipX)(void* user, EntityId id, int flip) = nullptr;
+    int (*getSpriteFlipY)(void* user, EntityId id) = nullptr;
+    void (*setSpriteFlipY)(void* user, EntityId id, int flip) = nullptr;
     const char* (*getSortingLayer)(void* user, EntityId id) = nullptr;
     void (*setSortingLayer)(void* user, EntityId id, const char* layer) = nullptr;
     int (*getOrderInLayer)(void* user, EntityId id) = nullptr;
@@ -824,6 +828,10 @@ public:
     void SetSpriteFrame(EntityId id, int frame) const;
     std::string SpriteAnimation(EntityId id) const;
     void SetSpriteAnimation(EntityId id, std::string_view clip) const;
+    bool SpriteFlipX(EntityId id) const;
+    void SetSpriteFlipX(EntityId id, bool flip) const;
+    bool SpriteFlipY(EntityId id) const;
+    void SetSpriteFlipY(EntityId id, bool flip) const;
     std::string SortingLayer(EntityId id) const;
     void SetSortingLayer(EntityId id, std::string_view layer) const;
     int OrderInLayer(EntityId id) const;
@@ -2025,6 +2033,26 @@ inline void Context::SetSpriteAnimation(EntityId id, std::string_view clip) cons
     }
     const std::string text = Arg(clip);
     m_Host->setSpriteAnimation(m_Host->user, id, text.c_str());
+}
+
+inline bool Context::SpriteFlipX(EntityId id) const {
+    return m_Host != nullptr && m_Host->getSpriteFlipX != nullptr && m_Host->getSpriteFlipX(m_Host->user, id) != 0;
+}
+
+inline void Context::SetSpriteFlipX(EntityId id, bool flip) const {
+    if (m_Host != nullptr && m_Host->setSpriteFlipX != nullptr) {
+        m_Host->setSpriteFlipX(m_Host->user, id, flip ? 1 : 0);
+    }
+}
+
+inline bool Context::SpriteFlipY(EntityId id) const {
+    return m_Host != nullptr && m_Host->getSpriteFlipY != nullptr && m_Host->getSpriteFlipY(m_Host->user, id) != 0;
+}
+
+inline void Context::SetSpriteFlipY(EntityId id, bool flip) const {
+    if (m_Host != nullptr && m_Host->setSpriteFlipY != nullptr) {
+        m_Host->setSpriteFlipY(m_Host->user, id, flip ? 1 : 0);
+    }
 }
 
 inline std::string Context::SortingLayer(EntityId id) const {

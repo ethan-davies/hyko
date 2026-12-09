@@ -7,6 +7,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/vec3.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -102,6 +103,22 @@ void Renderer2D::Begin(const Camera& camera, bool resetStats) {
     }
 
     m_BatchActive = true;
+    if (camera.Projection() == ProjectionMode::Orthographic) {
+        glm::vec3 corners[4];
+        camera.ViewRectCorners(corners);
+        Aabb bounds;
+        bounds.min = glm::vec2(corners[0].x, corners[0].y);
+        bounds.max = bounds.min;
+        for (int i = 1; i < 4; ++i) {
+            bounds.min.x = std::min(bounds.min.x, corners[i].x);
+            bounds.min.y = std::min(bounds.min.y, corners[i].y);
+            bounds.max.x = std::max(bounds.max.x, corners[i].x);
+            bounds.max.y = std::max(bounds.max.y, corners[i].y);
+        }
+        m_CullBounds = bounds;
+    } else {
+        m_CullBounds.reset();
+    }
     shader->Bind();
     shader->SetMat4("u_ViewProjection", camera.ViewProjection());
 
@@ -131,7 +148,7 @@ void Renderer2D::DrawQuad(
     const glm::vec2& scale,
     const glm::vec4& tint,
     const Texture* texture) {
-    DrawQuad(FlatTransform(position, rotationRadians, scale), tint, texture);
+    Submit2D(position, 0.0f, rotationRadians, scale, tint, texture, glm::vec2(0.0f, 0.0f), glm::vec2(1.0f, 1.0f));
 }
 
 void Renderer2D::DrawQuad(
@@ -142,7 +159,7 @@ void Renderer2D::DrawQuad(
     const Texture* texture,
     const glm::vec2& uvMin,
     const glm::vec2& uvMax) {
-    DrawQuad(FlatTransform(position, rotationRadians, scale), tint, texture, uvMin, uvMax);
+    Submit2D(position, 0.0f, rotationRadians, scale, tint, texture, uvMin, uvMax);
 }
 
 void Renderer2D::DrawTriangle(const glm::mat4& transform, const glm::vec4& color) {
@@ -280,20 +297,101 @@ void Renderer2D::SubmitLocalQuad(const glm::vec2 local[4], const glm::mat4& tran
         Flush();
     }
     const int slot = FindTextureSlot(m_White);
+    const float texIndex = static_cast<float>(slot);
+    const glm::vec3 axisX(transform[0]);
+    const glm::vec3 axisY(transform[1]);
+    const glm::vec3 origin(transform[3]);
+
     Vertex* vertex = &m_Vertices[static_cast<std::size_t>(m_QuadCount) * 4];
     for (int corner = 0; corner < 4; ++corner) {
-        const glm::vec4 world = transform * glm::vec4(local[corner], 0.0f, 1.0f);
-        vertex[corner].position[0] = world.x;
-        vertex[corner].position[1] = world.y;
-        vertex[corner].position[2] = world.z;
+        const float lx = local[corner].x;
+        const float ly = local[corner].y;
+        vertex[corner].position[0] = origin.x + axisX.x * lx + axisY.x * ly;
+        vertex[corner].position[1] = origin.y + axisX.y * lx + axisY.y * ly;
+        vertex[corner].position[2] = origin.z + axisX.z * lx + axisY.z * ly;
         vertex[corner].color[0] = color.x;
         vertex[corner].color[1] = color.y;
         vertex[corner].color[2] = color.z;
         vertex[corner].color[3] = color.w;
         vertex[corner].texCoord[0] = 0.0f;
         vertex[corner].texCoord[1] = 0.0f;
-        vertex[corner].texIndex = static_cast<float>(slot);
+        vertex[corner].texIndex = texIndex;
     }
+    ++m_QuadCount;
+    ++m_Stats.quadCount;
+}
+
+void Renderer2D::Submit2D(
+    const glm::vec2& position,
+    float z,
+    float rotationRadians,
+    const glm::vec2& scale,
+    const glm::vec4& tint,
+    const Texture* texture,
+    const glm::vec2& uvMin,
+    const glm::vec2& uvMax) {
+    if (!m_BatchActive) {
+        return;
+    }
+
+    if (texture == nullptr) {
+        texture = &m_White;
+    }
+    if (m_QuadCount >= kMaxQuads) {
+        Flush();
+    }
+    const int slot = FindTextureSlot(*texture);
+    const float texIndex = static_cast<float>(slot);
+
+    const float hx = scale.x * 0.5f;
+    const float hy = scale.y * 0.5f;
+    float rx = hx;
+    float ry = 0.0f;
+    float ux = 0.0f;
+    float uy = hy;
+    if (rotationRadians != 0.0f) {
+        const float c = std::cos(rotationRadians);
+        const float s = std::sin(rotationRadians);
+        rx = c * hx;
+        ry = s * hx;
+        ux = -s * hy;
+        uy = c * hy;
+    }
+
+    Vertex* vertex = &m_Vertices[static_cast<std::size_t>(m_QuadCount) * 4];
+    // Bottom-left
+    vertex[0].position[0] = position.x - rx - ux;
+    vertex[0].position[1] = position.y - ry - uy;
+    vertex[0].position[2] = z;
+    vertex[0].texCoord[0] = uvMin.x;
+    vertex[0].texCoord[1] = uvMin.y;
+    // Bottom-right
+    vertex[1].position[0] = position.x + rx - ux;
+    vertex[1].position[1] = position.y + ry - uy;
+    vertex[1].position[2] = z;
+    vertex[1].texCoord[0] = uvMax.x;
+    vertex[1].texCoord[1] = uvMin.y;
+    // Top-right
+    vertex[2].position[0] = position.x + rx + ux;
+    vertex[2].position[1] = position.y + ry + uy;
+    vertex[2].position[2] = z;
+    vertex[2].texCoord[0] = uvMax.x;
+    vertex[2].texCoord[1] = uvMax.y;
+    // Top-left
+    vertex[3].position[0] = position.x - rx + ux;
+    vertex[3].position[1] = position.y - ry + uy;
+    vertex[3].position[2] = z;
+    vertex[3].texCoord[0] = uvMin.x;
+    vertex[3].texCoord[1] = uvMax.y;
+
+    for (int corner = 0; corner < 4; ++corner) {
+        vertex[corner].color[0] = tint.x;
+        vertex[corner].color[1] = tint.y;
+        vertex[corner].color[2] = tint.z;
+        vertex[corner].color[3] = tint.w;
+        vertex[corner].texIndex = texIndex;
+    }
+
     ++m_QuadCount;
     ++m_Stats.quadCount;
 }
@@ -315,33 +413,44 @@ void Renderer2D::Submit(
         Flush();
     }
     const int slot = FindTextureSlot(*texture);
+    const float texIndex = static_cast<float>(slot);
 
-    const glm::vec4 local[4] = {
-        {-0.5f, -0.5f, 0.0f, 1.0f},
-        {0.5f, -0.5f, 0.0f, 1.0f},
-        {0.5f, 0.5f, 0.0f, 1.0f},
-        {-0.5f, 0.5f, 0.0f, 1.0f},
-    };
-    const glm::vec2 uv[4] = {
-        uvMin,
-        glm::vec2(uvMax.x, uvMin.y),
-        uvMax,
-        glm::vec2(uvMin.x, uvMax.y),
-    };
+    const glm::vec3 halfX = glm::vec3(transform[0]) * 0.5f;
+    const glm::vec3 halfY = glm::vec3(transform[1]) * 0.5f;
+    const glm::vec3 origin(transform[3]);
 
     Vertex* vertex = &m_Vertices[static_cast<std::size_t>(m_QuadCount) * 4];
+    // Bottom-left (-0.5, -0.5)
+    vertex[0].position[0] = origin.x - halfX.x - halfY.x;
+    vertex[0].position[1] = origin.y - halfX.y - halfY.y;
+    vertex[0].position[2] = origin.z - halfX.z - halfY.z;
+    vertex[0].texCoord[0] = uvMin.x;
+    vertex[0].texCoord[1] = uvMin.y;
+    // Bottom-right (+0.5, -0.5)
+    vertex[1].position[0] = origin.x + halfX.x - halfY.x;
+    vertex[1].position[1] = origin.y + halfX.y - halfY.y;
+    vertex[1].position[2] = origin.z + halfX.z - halfY.z;
+    vertex[1].texCoord[0] = uvMax.x;
+    vertex[1].texCoord[1] = uvMin.y;
+    // Top-right (+0.5, +0.5)
+    vertex[2].position[0] = origin.x + halfX.x + halfY.x;
+    vertex[2].position[1] = origin.y + halfX.y + halfY.y;
+    vertex[2].position[2] = origin.z + halfX.z + halfY.z;
+    vertex[2].texCoord[0] = uvMax.x;
+    vertex[2].texCoord[1] = uvMax.y;
+    // Top-left (-0.5, +0.5)
+    vertex[3].position[0] = origin.x - halfX.x + halfY.x;
+    vertex[3].position[1] = origin.y - halfX.y + halfY.y;
+    vertex[3].position[2] = origin.z - halfX.z + halfY.z;
+    vertex[3].texCoord[0] = uvMin.x;
+    vertex[3].texCoord[1] = uvMax.y;
+
     for (int corner = 0; corner < 4; ++corner) {
-        const glm::vec4 world = transform * local[corner];
-        vertex[corner].position[0] = world.x;
-        vertex[corner].position[1] = world.y;
-        vertex[corner].position[2] = world.z;
         vertex[corner].color[0] = tint.x;
         vertex[corner].color[1] = tint.y;
         vertex[corner].color[2] = tint.z;
         vertex[corner].color[3] = tint.w;
-        vertex[corner].texCoord[0] = uv[corner].x;
-        vertex[corner].texCoord[1] = uv[corner].y;
-        vertex[corner].texIndex = static_cast<float>(slot);
+        vertex[corner].texIndex = texIndex;
     }
 
     ++m_QuadCount;
@@ -353,6 +462,7 @@ void Renderer2D::End() {
         Flush();
     }
     m_BatchActive = false;
+    m_CullBounds.reset();
     glBindVertexArray(0);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, 0);

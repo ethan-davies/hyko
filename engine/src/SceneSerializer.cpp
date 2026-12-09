@@ -695,6 +695,8 @@ json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
         sprite["accumulator"] = entity.sprite->accumulator;
         sprite["sortingLayer"] = entity.sprite->sortingLayer;
         sprite["order"] = entity.sprite->orderInLayer;
+        sprite["flipX"] = entity.sprite->flipX;
+        sprite["flipY"] = entity.sprite->flipY;
         node["sprite"] = std::move(sprite);
     }
 
@@ -934,6 +936,12 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
         }
         if (value.contains("order")) {
             ReadInt(value.at("order"), sprite.orderInLayer);
+        }
+        if (value.contains("flipX") && value.at("flipX").is_boolean()) {
+            sprite.flipX = value.at("flipX").get<bool>();
+        }
+        if (value.contains("flipY") && value.at("flipY").is_boolean()) {
+            sprite.flipY = value.at("flipY").get<bool>();
         }
         if (!sprite.spritePath.empty()) {
             sprite.asset = ResolveSprite(assets, sprite.spritePath, entity.name);

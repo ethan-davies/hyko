@@ -728,6 +728,10 @@ void Editor::DrawProperties() {
                     }
                 }
 
+                ImGui::Checkbox("Flip X", &sprite.flipX);
+                ImGui::SameLine();
+                ImGui::Checkbox("Flip Y", &sprite.flipY);
+
                 ImGui::TextUnformatted("Layer");
                 DrawSorting(sprite.sortingLayer, sprite.orderInLayer);
                 if (ImGui::Button("Edit Sprite", ImVec2(-FLT_MIN, 0.0f))) {

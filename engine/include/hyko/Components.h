@@ -53,6 +53,8 @@ struct SpriteComponent {
     float accumulator = 0.0f;
     std::string sortingLayer = "Default";
     int orderInLayer = 0;
+    bool flipX = false;
+    bool flipY = false;
     // Direct texture for callers that are not using a sprite file. Ignored while `asset` resolves.
     SubTexture subTexture;
 };

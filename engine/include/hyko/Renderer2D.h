@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hyko/Aabb.h"
 #include "hyko/Camera.h"
 #include "hyko/Handle.h"
 #include "hyko/Shader.h"
@@ -10,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace hyko {
@@ -102,6 +104,8 @@ public:
 
     // Counts since the last Begin that reset them.
     const Statistics& Stats() const { return m_Stats; }
+    // World-space XY cull bounds for the active orthographic camera, or empty for perspective.
+    const std::optional<Aabb>& CullBounds() const { return m_CullBounds; }
 
     bool ReloadShader();
 
@@ -123,6 +127,15 @@ private:
         const Texture* texture,
         const glm::vec2& uvMin,
         const glm::vec2& uvMax);
+    void Submit2D(
+        const glm::vec2& position,
+        float z,
+        float rotationRadians,
+        const glm::vec2& scale,
+        const glm::vec4& tint,
+        const Texture* texture,
+        const glm::vec2& uvMin,
+        const glm::vec2& uvMax);
     void SubmitLocalQuad(const glm::vec2 local[4], const glm::mat4& transform, const glm::vec4& color);
     void Flush();
     void ResetBatch();
@@ -139,6 +152,7 @@ private:
     int m_TextureSlotCount = 0;
     int m_QuadCount = 0;
     bool m_BatchActive = false;
+    std::optional<Aabb> m_CullBounds;
     Statistics m_Stats;
 };
 

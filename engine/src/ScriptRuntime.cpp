@@ -432,6 +432,10 @@ struct ScriptRuntime::Impl {
     void SetSpriteFrame(EntityId id, int frame);
     const char* GetSpriteAnimation(EntityId id);
     void SetSpriteAnimation(EntityId id, const char* clip);
+    int GetSpriteFlipX(EntityId id);
+    void SetSpriteFlipX(EntityId id, int flip);
+    int GetSpriteFlipY(EntityId id);
+    void SetSpriteFlipY(EntityId id, int flip);
     const char* GetSortingLayer(EntityId id);
     void SetSortingLayer(EntityId id, const char* layer);
     int GetOrderInLayer(EntityId id) const;
@@ -582,6 +586,10 @@ void ScriptRuntime::Impl::BuildHost() {
     host.setSpriteAnimation = [](void* user, EntityId id, const char* clip) {
         static_cast<Impl*>(user)->SetSpriteAnimation(id, clip);
     };
+    host.getSpriteFlipX = [](void* user, EntityId id) { return static_cast<Impl*>(user)->GetSpriteFlipX(id); };
+    host.setSpriteFlipX = [](void* user, EntityId id, int flip) { static_cast<Impl*>(user)->SetSpriteFlipX(id, flip); };
+    host.getSpriteFlipY = [](void* user, EntityId id) { return static_cast<Impl*>(user)->GetSpriteFlipY(id); };
+    host.setSpriteFlipY = [](void* user, EntityId id, int flip) { static_cast<Impl*>(user)->SetSpriteFlipY(id, flip); };
     host.getSortingLayer = [](void* user, EntityId id) { return static_cast<Impl*>(user)->GetSortingLayer(id); };
     host.setSortingLayer = [](void* user, EntityId id, const char* layer) {
         static_cast<Impl*>(user)->SetSortingLayer(id, layer);
@@ -2513,6 +2521,42 @@ void ScriptRuntime::Impl::SetSpriteAnimation(EntityId id, const char* clip) {
             entity->sprite->frame = 0;
             entity->sprite->accumulator = 0.0f;
         }
+    }
+}
+
+int ScriptRuntime::Impl::GetSpriteFlipX(EntityId id) {
+    if (services.scene == nullptr) {
+        return 0;
+    }
+    const Entity* entity = services.scene->Find(id);
+    return (entity != nullptr && entity->sprite && entity->sprite->flipX) ? 1 : 0;
+}
+
+void ScriptRuntime::Impl::SetSpriteFlipX(EntityId id, int flip) {
+    if (services.scene == nullptr) {
+        return;
+    }
+    Entity* entity = services.scene->Find(id);
+    if (entity != nullptr && entity->sprite) {
+        entity->sprite->flipX = flip != 0;
+    }
+}
+
+int ScriptRuntime::Impl::GetSpriteFlipY(EntityId id) {
+    if (services.scene == nullptr) {
+        return 0;
+    }
+    const Entity* entity = services.scene->Find(id);
+    return (entity != nullptr && entity->sprite && entity->sprite->flipY) ? 1 : 0;
+}
+
+void ScriptRuntime::Impl::SetSpriteFlipY(EntityId id, int flip) {
+    if (services.scene == nullptr) {
+        return;
+    }
+    Entity* entity = services.scene->Find(id);
+    if (entity != nullptr && entity->sprite) {
+        entity->sprite->flipY = flip != 0;
     }
 }
 

@@ -124,12 +124,41 @@ void CheckStringLayers() {
     std::filesystem::remove(path);
 }
 
+void CheckSpriteFlipRoundTrip() {
+    hyko::Scene scene;
+    const hyko::EntityId a = AddSprite(scene, "FlippedX", glm::vec2(1.0f, 2.0f));
+    scene.Find(a)->sprite->flipX = true;
+    scene.Find(a)->sprite->flipY = false;
+
+    const hyko::EntityId b = AddSprite(scene, "FlippedBoth", glm::vec2(-3.0f, 4.0f));
+    scene.Find(b)->sprite->flipX = true;
+    scene.Find(b)->sprite->flipY = true;
+
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "hyko-sprite-flip.hyko";
+    const glm::vec4 color(0.1f, 0.1f, 0.1f, 1.0f);
+    hyko::SceneAssetLookup lookup;
+    CHECK(hyko::SaveScene(scene, path, lookup, color));
+
+    hyko::Scene loaded;
+    glm::vec4 loadedColor(0.0f);
+    CHECK(hyko::LoadScene(loaded, path, lookup, loadedColor));
+    CHECK(loaded == scene);
+    CHECK(loaded.Find(a) != nullptr && loaded.Find(a)->sprite->flipX && !loaded.Find(a)->sprite->flipY);
+    CHECK(loaded.Find(b) != nullptr && loaded.Find(b)->sprite->flipX && loaded.Find(b)->sprite->flipY);
+
+    loaded.Find(a)->sprite->flipX = false;
+    CHECK(loaded != scene);
+
+    std::filesystem::remove(path);
+}
+
 }  // namespace
 
 int main() {
     CheckOrder();
     CheckRoundTrip();
     CheckStringLayers();
+    CheckSpriteFlipRoundTrip();
 
     if (g_Failures != 0) {
         std::cerr << g_Failures << " check(s) failed\n";

@@ -824,7 +824,8 @@ bool SameSubTexture(const SubTexture& a, const SubTexture& b) {
 bool SameSprite(const SpriteComponent& a, const SpriteComponent& b) {
     return a.tint == b.tint && a.spritePath == b.spritePath && a.asset == b.asset && a.animation == b.animation &&
         a.frame == b.frame && a.framesPerSecond == b.framesPerSecond && a.accumulator == b.accumulator &&
-        a.sortingLayer == b.sortingLayer && a.orderInLayer == b.orderInLayer && SameSubTexture(a.subTexture, b.subTexture);
+        a.sortingLayer == b.sortingLayer && a.orderInLayer == b.orderInLayer && a.flipX == b.flipX &&
+        a.flipY == b.flipY && SameSubTexture(a.subTexture, b.subTexture);
 }
 
 bool SameTilemap(const TilemapComponent& a, const TilemapComponent& b) {
@@ -1403,25 +1404,80 @@ void Scene::AppendDepthFirst(EntityId parent, std::vector<EntityId>& out) const 
     }
 }
 
+namespace {
+
+Aabb WorldQuadBoundsXY(const glm::mat4& transform) {
+    const glm::vec2 halfX(transform[0].x * 0.5f, transform[0].y * 0.5f);
+    const glm::vec2 halfY(transform[1].x * 0.5f, transform[1].y * 0.5f);
+    const glm::vec2 center(transform[3].x, transform[3].y);
+    const glm::vec2 extent(std::abs(halfX.x) + std::abs(halfY.x), std::abs(halfX.y) + std::abs(halfY.y));
+    return Aabb{center - extent, center + extent};
+}
+
+}  // namespace
+
 void Scene::DrawTilemap(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const {
     const TilemapComponent& map = *entity.tilemap;
     const SpriteAsset* asset = resources.Get(map.asset);
-    if (asset == nullptr || map.tileSize <= 0.0f) {
+    if (asset == nullptr || map.tileSize <= 0.0f || map.columns <= 0 || map.rows <= 0) {
         return;
     }
 
     const WorldTransform world = GetWorldTransform(entity.id);
+    int minX = 0;
+    int maxX = map.columns - 1;
+    int minY = 0;
+    int maxY = map.rows - 1;
+
+    if (const std::optional<Aabb>& cull = renderer.CullBounds()) {
+        const float det = glm::determinant(world.matrix);
+        if (std::abs(det) > 1.0e-8f) {
+            const glm::mat4 inv = glm::inverse(world.matrix);
+            const glm::vec2 corners[4] = {
+                {cull->min.x, cull->min.y},
+                {cull->max.x, cull->min.y},
+                {cull->max.x, cull->max.y},
+                {cull->min.x, cull->max.y},
+            };
+            float localMinX = std::numeric_limits<float>::max();
+            float localMinY = std::numeric_limits<float>::max();
+            float localMaxX = std::numeric_limits<float>::lowest();
+            float localMaxY = std::numeric_limits<float>::lowest();
+            for (const glm::vec2& corner : corners) {
+                const glm::vec4 local = inv * glm::vec4(corner.x, corner.y, world.position.z, 1.0f);
+                localMinX = std::min(localMinX, local.x);
+                localMinY = std::min(localMinY, local.y);
+                localMaxX = std::max(localMaxX, local.x);
+                localMaxY = std::max(localMaxY, local.y);
+            }
+            const float invTile = 1.0f / map.tileSize;
+            minX = std::max(0, static_cast<int>(std::floor(localMinX * invTile)));
+            maxX = std::min(map.columns - 1, static_cast<int>(std::floor(localMaxX * invTile)));
+            minY = std::max(0, static_cast<int>(std::floor(localMinY * invTile)));
+            maxY = std::min(map.rows - 1, static_cast<int>(std::floor(localMaxY * invTile)));
+            if (minX > maxX || minY > maxY) {
+                return;
+            }
+        }
+    }
+
     const glm::vec4 tint(1.0f);
-    for (int y = 0; y < map.rows; ++y) {
-        for (int x = 0; x < map.columns; ++x) {
+    const glm::vec4 stepX = world.matrix[0] * map.tileSize;
+    const glm::vec4 stepY = world.matrix[1] * map.tileSize;
+    glm::mat4 tile = world.matrix;
+    tile[0] = stepX;
+    tile[1] = stepY;
+
+    for (int y = minY; y <= maxY; ++y) {
+        const float fy = static_cast<float>(y) + 0.5f;
+        const glm::vec4 rowBase = world.matrix[3] + stepY * fy;
+        for (int x = minX; x <= maxX; ++x) {
             const int frame = map.Get(x, y);
             if (frame < 0) {
                 continue;
             }
-            const glm::vec2 local((static_cast<float>(x) + 0.5f) * map.tileSize, (static_cast<float>(y) + 0.5f) * map.tileSize);
             const TextureRegion region = asset->Frame(frame);
-            const glm::mat4 tile = world.matrix * glm::translate(glm::mat4(1.0f), glm::vec3(local, 0.0f)) *
-                glm::scale(glm::mat4(1.0f), glm::vec3(map.tileSize));
+            tile[3] = rowBase + stepX * (static_cast<float>(x) + 0.5f);
             renderer.DrawQuad(tile, tint, region.texture, region.uvMin, region.uvMax);
         }
     }
@@ -1432,7 +1488,9 @@ void Scene::DrawSprite(const Entity& entity, Renderer2D& renderer, const Resourc
     const Texture* texture = nullptr;
     glm::vec2 uvMin = sprite.subTexture.uvMin;
     glm::vec2 uvMax = sprite.subTexture.uvMax;
+    glm::vec2 pivot(0.5f, 0.5f);
     if (const SpriteAsset* asset = resources.Get(sprite.asset)) {
+        pivot = asset->Metadata().pivot;
         int index = sprite.frame;
         if (!sprite.animation.empty()) {
             const SpriteClip* clip = asset->FindClip(sprite.animation);
@@ -1452,13 +1510,40 @@ void Scene::DrawSprite(const Entity& entity, Renderer2D& renderer, const Resourc
     } else if (sprite.asset.IsNull()) {
         texture = resources.Get(sprite.subTexture.texture);
     }
+
+    if (sprite.flipX) {
+        std::swap(uvMin.x, uvMax.x);
+        pivot.x = 1.0f - pivot.x;
+    }
+    if (sprite.flipY) {
+        std::swap(uvMin.y, uvMax.y);
+        pivot.y = 1.0f - pivot.y;
+    }
+
     const WorldTransform world = GetWorldTransform(entity.id);
-    renderer.DrawQuad(world.matrix, sprite.tint, texture, uvMin, uvMax);
+    glm::mat4 drawTransform = world.matrix;
+    const glm::vec2 pivotOffset(0.5f - pivot.x, 0.5f - pivot.y);
+    if (pivotOffset.x != 0.0f || pivotOffset.y != 0.0f) {
+        drawTransform[3] += drawTransform[0] * pivotOffset.x + drawTransform[1] * pivotOffset.y;
+    }
+
+    if (const std::optional<Aabb>& cull = renderer.CullBounds()) {
+        if (!WorldQuadBoundsXY(drawTransform).Overlaps(*cull)) {
+            return;
+        }
+    }
+
+    renderer.DrawQuad(drawTransform, sprite.tint, texture, uvMin, uvMax);
 }
 
 void Scene::DrawShape(const Entity& entity, Renderer2D& renderer) const {
     const ShapeComponent& shape = *entity.shape;
     const WorldTransform world = GetWorldTransform(entity.id);
+    if (const std::optional<Aabb>& cull = renderer.CullBounds()) {
+        if (!WorldQuadBoundsXY(world.matrix).Overlaps(*cull)) {
+            return;
+        }
+    }
     switch (shape.kind) {
     case ShapeKind::Square:
         renderer.DrawQuad(world.matrix, shape.color, nullptr);
@@ -1496,23 +1581,42 @@ void Scene::DrawParticles(const Entity& entity, Renderer2D& renderer, const Reso
     }
 
     const SpriteAsset* sprite = (!emitter.spritePath.empty()) ? resources.Get(emitter.asset) : nullptr;
+    const TextureRegion region = (sprite != nullptr) ? sprite->Frame(emitter.frame) : TextureRegion{};
     const float emitterZ = GetWorldTransform(entity.id).position.z;
+    const std::optional<Aabb>& cull = renderer.CullBounds();
     for (const Particle& particle : pool.particles) {
         if (particle.age < 0.0f || particle.lifetime <= 0.0f) {
             continue;
         }
         const float t = std::clamp(particle.age / particle.lifetime, 0.0f, 1.0f);
+        const float size = std::max(glm::mix(particle.sizeStart, particle.sizeEnd, t), 0.0f);
+        if (cull) {
+            const float half = size * 0.5f;
+            const Aabb particleBounds{
+                glm::vec2(particle.position.x - half, particle.position.y - half),
+                glm::vec2(particle.position.x + half, particle.position.y + half),
+            };
+            if (!particleBounds.Overlaps(*cull)) {
+                continue;
+            }
+        }
         const glm::vec4 color = glm::mix(particle.colorStart, particle.colorEnd, t);
-        const float size = glm::mix(particle.sizeStart, particle.sizeEnd, t);
-        const glm::vec2 scale(std::max(size, 0.0f), std::max(size, 0.0f));
+        const glm::vec2 scale(size, size);
 
-        const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(particle.position, emitterZ)) *
-            glm::scale(glm::mat4(1.0f), glm::vec3(scale, 1.0f));
-        if (sprite != nullptr) {
-            const TextureRegion region = sprite->Frame(emitter.frame);
-            renderer.DrawQuad(transform, color, region.texture, region.uvMin, region.uvMax);
+        if (emitterZ == 0.0f) {
+            if (sprite != nullptr) {
+                renderer.DrawQuad(particle.position, 0.0f, scale, color, region.texture, region.uvMin, region.uvMax);
+            } else {
+                renderer.DrawQuad(particle.position, 0.0f, scale, color, nullptr);
+            }
         } else {
-            renderer.DrawQuad(transform, color, nullptr);
+            const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(particle.position, emitterZ)) *
+                glm::scale(glm::mat4(1.0f), glm::vec3(scale, 1.0f));
+            if (sprite != nullptr) {
+                renderer.DrawQuad(transform, color, region.texture, region.uvMin, region.uvMax);
+            } else {
+                renderer.DrawQuad(transform, color, nullptr);
+            }
         }
     }
 }
