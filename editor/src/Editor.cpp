@@ -89,7 +89,10 @@ Editor::Editor(bool smoke)
     , m_Framebuffer(m_Window.FramebufferWidth(), m_Window.FramebufferHeight())
     , m_Renderer(
           m_Resources,
-          m_Resources.LoadShader(hyko::AssetPath("shaders/quad.vert"), hyko::AssetPath("shaders/quad.frag"))) {
+          m_Resources.LoadShader(hyko::AssetPath("shaders/quad.vert"), hyko::AssetPath("shaders/quad.frag")))
+    , m_Renderer3D(
+          m_Resources,
+          m_Resources.LoadShader(hyko::AssetPath("shaders/mesh.vert"), hyko::AssetPath("shaders/mesh.frag"))) {
     m_GridShader = m_Resources.LoadShader(hyko::AssetPath("shaders/grid.vert"), hyko::AssetPath("shaders/grid.frag"));
     glGenVertexArrays(1, &m_GridVao);
     m_Window.SetEventBus(&m_Events);
@@ -341,6 +344,9 @@ void Editor::RenderScene() {
         if (m_Wireframe) {
             glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
         }
+        m_Renderer3D.Begin(m_Camera);
+        m_Scene.RenderMeshes(m_Renderer3D, m_Resources);
+        m_Renderer3D.End();
         m_Renderer.Begin(m_Camera);
         if (m_ViewportMode == ViewportMode::View2D) {
             DrawGrid();
@@ -370,6 +376,9 @@ void Editor::RenderScene() {
             glViewport(pass.x, pass.y, pass.width, pass.height);
             glScissor(pass.x, pass.y, pass.width, pass.height);
             glClear(GL_DEPTH_BUFFER_BIT);
+            m_Renderer3D.Begin(pass.camera);
+            m_Scene.RenderMeshes(m_Renderer3D, m_Resources);
+            m_Renderer3D.End();
             m_Renderer.Begin(pass.camera, resetStats);
             resetStats = false;
             m_Scene.Render(m_Renderer, m_Resources, m_HiddenLayers);
@@ -404,6 +413,7 @@ void Editor::RenderUi() {
             m_Scene,
             m_Resources,
             m_Renderer,
+            m_Renderer3D,
             m_Font.get(),
             m_Selected,
             GameCamera(fbW, fbH),

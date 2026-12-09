@@ -1,6 +1,7 @@
 #include "hyko/SceneSerializer.h"
 
 #include "hyko/Log.h"
+#include "hyko/Mesh.h"
 
 #include <nlohmann/json.hpp>
 
@@ -776,6 +777,33 @@ json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
         node["camera"] = std::move(camera);
     }
 
+    if (entity.mesh) {
+        json mesh;
+        mesh["primitive"] = MeshPrimitiveName(entity.mesh->primitive);
+        if (!entity.mesh->meshPath.empty()) {
+            mesh["mesh"] = entity.mesh->meshPath;
+        }
+        node["mesh"] = std::move(mesh);
+    }
+
+    if (entity.material) {
+        json material;
+        material["albedo"] = WriteVec4(entity.material->albedo);
+        if (!entity.material->albedoPath.empty()) {
+            material["albedoTexture"] = entity.material->albedoPath;
+        }
+        material["metallic"] = entity.material->metallic;
+        material["roughness"] = entity.material->roughness;
+        material["emissive"] = WriteVec3(entity.material->emissive);
+        if (!entity.material->shaderVertex.empty()) {
+            material["shaderVertex"] = entity.material->shaderVertex;
+        }
+        if (!entity.material->shaderFragment.empty()) {
+            material["shaderFragment"] = entity.material->shaderFragment;
+        }
+        node["material"] = std::move(material);
+    }
+
     if (entity.particles) {
         const hyko::ParticleEmitterComponent& emitter = *entity.particles;
         json particles;
@@ -1079,6 +1107,60 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
         }
         emitter.maxParticles = std::clamp(emitter.maxParticles, 1, 4096);
         entity.particles = std::move(emitter);
+    }
+
+    if (node.contains("mesh") && node.at("mesh").is_object()) {
+        MeshComponent mesh;
+        const json& value = node.at("mesh");
+        const std::string primitive = ReadString(value, "primitive");
+        if (!MeshPrimitiveFromName(primitive, mesh.primitive)) {
+            mesh.primitive = MeshPrimitive::Cube;
+        }
+        mesh.meshPath = ReadString(value, "mesh");
+        if (!mesh.meshPath.empty() && assets.meshFromId) {
+            mesh.mesh = assets.meshFromId(mesh.meshPath);
+            if (mesh.mesh.IsNull()) {
+                Warn("Entity '{}' is missing mesh '{}'", entity.name, mesh.meshPath);
+            }
+        }
+        entity.mesh = std::move(mesh);
+    }
+
+    if (node.contains("material") && node.at("material").is_object()) {
+        MaterialComponent material;
+        const json& value = node.at("material");
+        if (value.contains("albedo")) {
+            ReadVec4(value.at("albedo"), material.albedo);
+        }
+        material.albedoPath = ReadString(value, "albedoTexture");
+        if (value.contains("metallic") && value.at("metallic").is_number()) {
+            material.metallic = value.at("metallic").get<float>();
+        }
+        if (value.contains("roughness") && value.at("roughness").is_number()) {
+            material.roughness = value.at("roughness").get<float>();
+        }
+        if (value.contains("emissive")) {
+            ReadVec3(value.at("emissive"), material.emissive, 0.0f);
+        }
+        material.shaderVertex = ReadString(value, "shaderVertex");
+        material.shaderFragment = ReadString(value, "shaderFragment");
+        if (!material.albedoPath.empty() && assets.textureFromId) {
+            material.albedoTexture = assets.textureFromId(material.albedoPath);
+            if (material.albedoTexture.IsNull()) {
+                Warn("Entity '{}' is missing texture '{}'", entity.name, material.albedoPath);
+            }
+        }
+        if (!material.shaderVertex.empty() && !material.shaderFragment.empty() && assets.shaderFromPaths) {
+            material.shader = assets.shaderFromPaths(material.shaderVertex, material.shaderFragment);
+            if (material.shader.IsNull()) {
+                Warn(
+                    "Entity '{}' is missing shader '{}' / '{}'",
+                    entity.name,
+                    material.shaderVertex,
+                    material.shaderFragment);
+            }
+        }
+        entity.material = std::move(material);
     }
 
     ReadScripts(node, entity);

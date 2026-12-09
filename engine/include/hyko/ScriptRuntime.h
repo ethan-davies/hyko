@@ -33,6 +33,9 @@ public:
         std::function<std::filesystem::path(std::string_view id)> resolve;
         std::function<EntityId(std::string_view path, Vec2 position)> instantiate;
         std::function<SpriteHandle(std::string_view id)> spriteFromId;
+        std::function<MeshHandle(std::string_view id)> meshFromId;
+        std::function<TextureHandle(std::string_view id)> textureFromId;
+        std::function<ShaderHandle(std::string_view vertex, std::string_view fragment)> shaderFromPaths;
         // Maps a save slot name to a full file path.
         std::function<std::filesystem::path(std::string_view slot)> saveSlotPath;
         // Full path of the mix file used by settings menus. Empty skips save and load.

@@ -1,6 +1,7 @@
 #include "hyko/ResourceManager.h"
 
 #include "hyko/Log.h"
+#include "hyko/Mesh.h"
 #include "hyko/Shader.h"
 #include "hyko/Sound.h"
 #include "hyko/SpriteAsset.h"
@@ -177,6 +178,7 @@ struct ResourceManager::Caches {
     ResourceCache<ShaderTag, Shader> shaders;
     ResourceCache<SoundTag, Sound> sounds;
     ResourceCache<SpriteTag, SpriteAsset> sprites;
+    ResourceCache<MeshTag, Mesh> meshes;
     std::chrono::steady_clock::time_point lastPoll{};
 };
 
@@ -355,12 +357,85 @@ void ResourceManager::Unload(SpriteHandle handle) {
     m_Caches->sprites.Unload(handle);
 }
 
+void ResourceManager::AdoptMeshAlbedo(Mesh& mesh, const MeshData& data, const std::string& key) {
+    mesh.SetDefaultAlbedo({});
+    if (!data.albedoPath.empty()) {
+        mesh.SetDefaultAlbedo(LoadTexture(data.albedoPath));
+        return;
+    }
+    if (!data.embeddedAlbedo || data.embeddedAlbedo->width <= 0 || data.embeddedAlbedo->height <= 0 ||
+        data.embeddedAlbedo->rgba.empty()) {
+        return;
+    }
+    const std::string albedoKey = key + "\n#albedo";
+    if (const TextureHandle existing = m_Caches->textures.Find(albedoKey); !existing.IsNull()) {
+        if (Texture* texture = m_Caches->textures.Get(existing)) {
+            texture->SetPixels(data.embeddedAlbedo->width, data.embeddedAlbedo->height, data.embeddedAlbedo->rgba.data());
+        }
+        mesh.SetDefaultAlbedo(existing);
+        return;
+    }
+    Texture created = Texture::Create(
+        data.embeddedAlbedo->width,
+        data.embeddedAlbedo->height,
+        data.embeddedAlbedo->rgba.data());
+    const TextureHandle handle =
+        m_Caches->textures.Insert(std::make_unique<Texture>(std::move(created)), albedoKey, {});
+    mesh.SetDefaultAlbedo(handle);
+}
+
+MeshHandle ResourceManager::LoadMesh(const std::filesystem::path& path) {
+    const std::string key = Key(path);
+    if (const MeshHandle existing = m_Caches->meshes.Find(key); !existing.IsNull()) {
+        return existing;
+    }
+    const std::optional<MeshData> loaded = MeshData::TryLoad(path);
+    if (!loaded) {
+        return {};
+    }
+    auto mesh = std::make_unique<Mesh>(*loaded);
+    if (mesh->IndexCount() == 0) {
+        return {};
+    }
+    Mesh* raw = mesh.get();
+    const MeshHandle handle = m_Caches->meshes.Insert(std::move(mesh), key, path);
+    if (handle.IsNull()) {
+        return {};
+    }
+    AdoptMeshAlbedo(*raw, *loaded, key);
+    m_Caches->meshes.SetStamp(handle, LatestWrite({path}));
+    return handle;
+}
+
+MeshHandle ResourceManager::Primitive(MeshPrimitive kind) {
+    const std::string key = std::string("primitive:") + MeshPrimitiveName(kind);
+    if (const MeshHandle existing = m_Caches->meshes.Find(key); !existing.IsNull()) {
+        return existing;
+    }
+    const MeshData data = MeshData::Primitive(kind);
+    auto mesh = std::make_unique<Mesh>(data);
+    return m_Caches->meshes.Insert(std::move(mesh), key, {});
+}
+
+Mesh* ResourceManager::Get(MeshHandle handle) {
+    return m_Caches->meshes.Get(handle);
+}
+
+const Mesh* ResourceManager::Get(MeshHandle handle) const {
+    return m_Caches->meshes.Get(handle);
+}
+
+void ResourceManager::Unload(MeshHandle handle) {
+    m_Caches->meshes.Unload(handle);
+}
+
 ResourceManager::ResourceCounts ResourceManager::Counts() const {
     ResourceCounts counts;
     counts.textures = m_Caches->textures.Count();
     counts.sprites = m_Caches->sprites.Count();
     counts.shaders = m_Caches->shaders.Count();
     counts.sounds = m_Caches->sounds.Count();
+    counts.meshes = m_Caches->meshes.Count();
     return counts;
 }
 
@@ -428,6 +503,25 @@ std::vector<SpriteHandle> ResourceManager::ReloadChanged(SpriteHandle skip) {
         attempt = newest;
         Info("Reloaded sprite {}", image.generic_string());
         sprites.push_back(handle);
+    });
+
+    m_Caches->meshes.ForEach([&](MeshHandle, Mesh& mesh, const std::filesystem::path& path, auto& stamp, auto& attempt) {
+        if (path.empty()) {
+            return;
+        }
+        const auto newest = LatestWrite({path});
+        if (newest == std::filesystem::file_time_type{} || newest == stamp || newest == attempt || TooFresh(newest)) {
+            return;
+        }
+        const std::optional<MeshData> loaded = MeshData::TryLoad(path);
+        if (!loaded || !mesh.Upload(*loaded)) {
+            attempt = newest;
+            return;
+        }
+        AdoptMeshAlbedo(mesh, *loaded, Key(path));
+        stamp = newest;
+        attempt = newest;
+        Info("Reloaded mesh {}", path.generic_string());
     });
     return sprites;
 }

@@ -17,6 +17,7 @@
 namespace hyko {
 class Font;
 class Renderer2D;
+class Renderer3D;
 class ResourceManager;
 }  // namespace hyko
 
@@ -26,6 +27,7 @@ public:
         hyko::Scene& scene;
         hyko::ResourceManager& resources;
         hyko::Renderer2D& renderer;
+        hyko::Renderer3D& renderer3D;
         const hyko::Font* font = nullptr;
         hyko::EntityId& selected;
         hyko::Camera gameCamera;

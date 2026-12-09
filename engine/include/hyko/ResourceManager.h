@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hyko/Handle.h"
+#include "hyko/Mesh.h"
 
 #include <filesystem>
 #include <memory>
@@ -15,7 +16,7 @@ class Sound;
 class SpriteAsset;
 class Texture;
 
-// Owns textures, shaders, sounds, and sprites. Callers keep handles.
+// Owns textures, shaders, sounds, sprites, and meshes. Callers keep handles.
 // Get returns null when the handle is null or the asset has been unloaded.
 // That pointer is valid only until Unload of the same slot.
 class ResourceManager {
@@ -48,21 +49,29 @@ public:
     Sound* Get(SoundHandle handle);
     const Sound* Get(SoundHandle handle) const;
 
+    MeshHandle LoadMesh(const std::filesystem::path& path);
+    // Cached built-in. The same primitive always returns the same handle.
+    MeshHandle Primitive(MeshPrimitive kind);
+    Mesh* Get(MeshHandle handle);
+    const Mesh* Get(MeshHandle handle) const;
+
     void Unload(TextureHandle handle);
     void Unload(ShaderHandle handle);
     void Unload(SoundHandle handle);
     void Unload(SpriteHandle handle);
+    void Unload(MeshHandle handle);
 
     struct ResourceCounts {
         std::size_t textures = 0;
         std::size_t sprites = 0;
         std::size_t shaders = 0;
         std::size_t sounds = 0;
+        std::size_t meshes = 0;
     };
 
     ResourceCounts Counts() const;
 
-    // Reloads loaded textures, shaders, and sprites whose files changed.
+    // Reloads loaded textures, shaders, sprites, and meshes whose files changed.
     // Polls about twice a second. A write newer than about 100ms waits so a
     // file mid-save is not read half-written. `skip` is left as it is.
     // Returned sprites were reloaded in place; their handles stay valid.
@@ -70,6 +79,7 @@ public:
 
 private:
     static std::string Key(const std::filesystem::path& path);
+    void AdoptMeshAlbedo(Mesh& mesh, const MeshData& data, const std::string& key);
 
     struct Caches;
     std::unique_ptr<Caches> m_Caches;

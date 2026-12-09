@@ -3,7 +3,7 @@
 #include "EditorUtil.h"
 
 #include "hyko/AssetPath.h"
-
+#include "hyko/Mesh.h"
 #include "hyko/SpriteAsset.h"
 
 #include <imgui.h>
@@ -910,6 +910,114 @@ void Editor::DrawProperties() {
             ImGui::PopID();
         }
 
+        if (entity->mesh) {
+            ImGui::PushID("Mesh");
+            const SectionMenu menu = DrawSectionHeader("Mesh", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::Mesh);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->mesh = hyko::MeshComponent{};
+                }
+                hyko::MeshComponent& mesh = *entity->mesh;
+                const char* kinds[] = {"Cube", "Sphere", "Plane", "Capsule", "Cylinder"};
+                int kindIndex = static_cast<int>(mesh.primitive);
+                ImGui::TextUnformatted("Primitive");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::Combo("##mesh-primitive", &kindIndex, kinds, IM_ARRAYSIZE(kinds))) {
+                    mesh.primitive = static_cast<hyko::MeshPrimitive>(kindIndex);
+                }
+                ImGui::TextUnformatted("Model");
+                const std::string modelLabel = mesh.meshPath.empty() ? std::string("None") : mesh.meshPath;
+                ImGui::TextUnformatted(modelLabel.c_str());
+                if (ImGui::BeginDragDropTarget()) {
+                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kAssetPayload)) {
+                        const char* text = static_cast<const char*>(payload->Data);
+                        if (text != nullptr) {
+                            const std::filesystem::path path(text);
+                            if (IsModelPath(path)) {
+                                mesh.meshPath = MakeAssetId(path);
+                                mesh.mesh = m_Resources.LoadMesh(path);
+                            }
+                        }
+                    }
+                    ImGui::EndDragDropTarget();
+                }
+                if (!mesh.meshPath.empty() && ImGui::Button("Clear Model")) {
+                    mesh.meshPath.clear();
+                    mesh.mesh = {};
+                }
+                if (!mesh.meshPath.empty()) {
+                    SectionNote("The model file is drawn instead of the primitive.");
+                } else {
+                    SectionNote("Drop a .gltf or .glb file to replace the primitive.");
+                }
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->material) {
+            ImGui::PushID("Material");
+            const SectionMenu menu = DrawSectionHeader("Material", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::Material);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->material = hyko::MaterialComponent{};
+                }
+                hyko::MaterialComponent& material = *entity->material;
+                ImGui::TextUnformatted("Albedo");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                ImGui::ColorEdit4("##albedo", &material.albedo.x, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_NoLabel);
+                ImGui::TextUnformatted("Albedo texture");
+                if (EditText("##albedo-path", material.albedoPath, 512)) {
+                    material.albedoTexture = material.albedoPath.empty() ? hyko::TextureHandle{}
+                                                                         : m_Resources.LoadTexture(ResolveAsset(material.albedoPath));
+                }
+                if (ImGui::BeginDragDropTarget()) {
+                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kAssetPayload)) {
+                        const char* text = static_cast<const char*>(payload->Data);
+                        if (text != nullptr) {
+                            const std::filesystem::path path(text);
+                            if (IsImagePath(path)) {
+                                material.albedoPath = MakeAssetId(path);
+                                material.albedoTexture = m_Resources.LoadTexture(path);
+                            }
+                        }
+                    }
+                    ImGui::EndDragDropTarget();
+                }
+                if (!material.albedoPath.empty() && ImGui::SmallButton("Clear texture")) {
+                    material.albedoPath.clear();
+                    material.albedoTexture = {};
+                }
+                DragInputFloat("metallic", "Metallic", &material.metallic, 0.01f, 0.0f, 1.0f, "%.2f");
+                DragInputFloat("roughness", "Roughness", &material.roughness, 0.01f, 0.0f, 1.0f, "%.2f");
+                ImGui::TextUnformatted("Emissive");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                ImGui::ColorEdit3("##emissive", &material.emissive.x, ImGuiColorEditFlags_NoLabel);
+                const auto reloadShader = [&]() {
+                    if (material.shaderVertex.empty() || material.shaderFragment.empty()) {
+                        material.shader = {};
+                        return;
+                    }
+                    material.shader = m_Resources.LoadShader(
+                        ResolveAsset(material.shaderVertex),
+                        ResolveAsset(material.shaderFragment));
+                };
+                ImGui::TextUnformatted("Vertex shader");
+                if (EditText("##shader-vert", material.shaderVertex, 512)) {
+                    reloadShader();
+                }
+                ImGui::TextUnformatted("Fragment shader");
+                if (EditText("##shader-frag", material.shaderFragment, 512)) {
+                    reloadShader();
+                }
+                SectionNote("Leave both shader paths empty to use the built-in lit shader.");
+            }
+            ImGui::PopID();
+        }
+
         if (entity->camera) {
             ImGui::PushID("Camera");
             const SectionMenu menu = DrawSectionHeader("Camera", true);
@@ -1110,6 +1218,18 @@ void Editor::DrawProperties() {
                 return query.empty() || LowerCopy(name).find(query) != std::string::npos;
             };
             bool builtinListed = false;
+            if (!entity->mesh && matches("Mesh")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Mesh")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::Mesh);
+                }
+            }
+            if (!entity->material && matches("Material")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Material")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::Material);
+                }
+            }
             if (!entity->shape && matches("Shape")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Shape")) {

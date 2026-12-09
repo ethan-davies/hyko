@@ -4,7 +4,9 @@
 #include <filesystem>
 #include <string_view>
 
+#include <glm/mat3x3.hpp>
 #include <glm/mat4x4.hpp>
+#include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
 namespace hyko {
@@ -22,7 +24,10 @@ public:
     void Bind() const;
 
     void SetMat4(std::string_view name, const glm::mat4& value) const;
+    void SetMat3(std::string_view name, const glm::mat3& value) const;
     void SetVec4(std::string_view name, const glm::vec4& value) const;
+    void SetVec3(std::string_view name, const glm::vec3& value) const;
+    void SetFloat(std::string_view name, float value) const;
     void SetInt(std::string_view name, int value) const;
     void SetIntArray(std::string_view name, const int* values, int count) const;
 

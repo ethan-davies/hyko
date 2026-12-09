@@ -93,6 +93,8 @@ void Renderer2D::Begin(const Camera& camera, bool resetStats) {
 
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
     Shader* shader = m_Resources.Get(m_Shader);
     if (shader == nullptr || !shader->IsValid()) {
         m_BatchActive = false;

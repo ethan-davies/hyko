@@ -46,6 +46,11 @@ inline bool IsPrefabPath(const std::filesystem::path& path) {
     return LowerExtension(path) == ".prefab";
 }
 
+inline bool IsModelPath(const std::filesystem::path& path) {
+    const std::string extension = LowerExtension(path);
+    return extension == ".gltf" || extension == ".glb";
+}
+
 inline bool IsScriptSource(const std::filesystem::path& path) {
     const std::string extension = LowerExtension(path);
     if (extension == ".cpp" || extension == ".h" || extension == ".hpp" || extension == ".cxx" || extension == ".cc" || extension == ".c") {

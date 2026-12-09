@@ -20,6 +20,7 @@
 #include "hyko/Log.h"
 #include "hyko/PhysicsWorld.h"
 #include "hyko/Renderer2D.h"
+#include "hyko/Renderer3D.h"
 #include "hyko/ResourceManager.h"
 #include "hyko/Prefab.h"
 #include "hyko/Scene.h"
@@ -210,6 +211,7 @@ private:
     hyko::AudioEngine m_Audio;
     hyko::Framebuffer m_Framebuffer;
     hyko::Renderer2D m_Renderer;
+    hyko::Renderer3D m_Renderer3D;
     hyko::Scene m_Scene;
     hyko::ScriptRuntime m_Scripts;
     std::unique_ptr<hyko::PhysicsWorld> m_Physics;

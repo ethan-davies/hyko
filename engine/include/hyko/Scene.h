@@ -24,6 +24,7 @@ class ActionMap;
 class EventBus;
 class Font;
 class Renderer2D;
+class Renderer3D;
 class ResourceManager;
 
 // One camera's slice of a framebuffer. `drawUi` is the pass that world-space UI
@@ -58,6 +59,8 @@ enum class ComponentType {
     Camera,
     ParticleEmitter,
     Shape,
+    Mesh,
+    Material,
 };
 
 // Pointer state for the frame, filled by the editor while playing.
@@ -89,6 +92,8 @@ struct Entity {
     std::optional<AnimatorComponent> animator;
     std::optional<UiComponent> ui;
     std::optional<CameraComponent> camera;
+    std::optional<MeshComponent> mesh;
+    std::optional<MaterialComponent> material;
     std::optional<ParticleEmitterComponent> particles;
     std::vector<ScriptComponent> scripts;
 };
@@ -240,6 +245,9 @@ public:
         Renderer2D& renderer,
         const ResourceManager& resources,
         std::span<const std::string> hidden = {}) const;
+    // Depth-tested meshes. A mesh path that failed to load draws nothing.
+    // An empty path uses the built-in primitive. Missing materials use defaults.
+    void RenderMeshes(Renderer3D& renderer, ResourceManager& resources) const;
     void RenderUi(
         Renderer2D& renderer,
         const Font& font,

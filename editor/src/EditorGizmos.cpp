@@ -1,9 +1,12 @@
 #include "Editor.h"
 
+#include "hyko/Mesh.h"
+
 #include <imgui.h>
 #include <ImGuizmo.h>
 
 #include <glm/geometric.hpp>
+#include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -104,6 +107,59 @@ bool RayTriangle(
     }
     t = glm::dot(ac, q) * inverse;
     return t > 1.0e-4f;
+}
+
+bool RayAabb(const hyko::Ray& ray, const glm::vec3& boxMin, const glm::vec3& boxMax, float& t) {
+    float tMin = 0.0f;
+    float tMax = 1.0e9f;
+    const float origin[3] = {ray.origin.x, ray.origin.y, ray.origin.z};
+    const float direction[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
+    const float lower[3] = {boxMin.x, boxMin.y, boxMin.z};
+    const float upper[3] = {boxMax.x, boxMax.y, boxMax.z};
+    for (int axis = 0; axis < 3; ++axis) {
+        if (std::abs(direction[axis]) < 1.0e-8f) {
+            if (origin[axis] < lower[axis] || origin[axis] > upper[axis]) {
+                return false;
+            }
+            continue;
+        }
+        float enter = (lower[axis] - origin[axis]) / direction[axis];
+        float exit = (upper[axis] - origin[axis]) / direction[axis];
+        if (enter > exit) {
+            std::swap(enter, exit);
+        }
+        tMin = std::max(tMin, enter);
+        tMax = std::min(tMax, exit);
+        if (tMin > tMax) {
+            return false;
+        }
+    }
+    if (tMax < 0.0f) {
+        return false;
+    }
+    t = tMin >= 0.0f ? tMin : tMax;
+    return true;
+}
+
+bool RayMeshBounds(const hyko::Ray& ray, const glm::mat4& world, const hyko::MeshBounds& bounds, float& t) {
+    if (std::abs(glm::determinant(world)) < 1.0e-8f) {
+        return false;
+    }
+    const glm::mat4 inverse = glm::inverse(world);
+    hyko::Ray local;
+    local.origin = glm::vec3(inverse * glm::vec4(ray.origin, 1.0f));
+    local.direction = glm::vec3(inverse * glm::vec4(ray.direction, 0.0f));
+    if (glm::dot(local.direction, local.direction) < 1.0e-12f) {
+        return false;
+    }
+    float localT = 0.0f;
+    if (!RayAabb(local, bounds.min, bounds.max, localT)) {
+        return false;
+    }
+    const glm::vec3 localHit = local.origin + local.direction * localT;
+    const glm::vec3 worldHit = glm::vec3(world * glm::vec4(localHit, 1.0f));
+    t = glm::dot(worldHit - ray.origin, ray.direction);
+    return t >= 0.0f;
 }
 
 bool RayQuad(const hyko::Ray& ray, const glm::vec3 corners[4], float& t) {
@@ -809,6 +865,25 @@ hyko::EntityId Editor::PickEntity3D() const {
 
     hyko::EntityId hit = hyko::kNullEntity;
     float best = 1.0e9f;
+    for (const hyko::Entity& entity : m_Scene.Entities()) {
+        if (!entity.mesh || !entity.transform || !m_Scene.IsActiveInHierarchy(entity.id)) {
+            continue;
+        }
+        hyko::MeshBounds bounds;
+        if (const hyko::Mesh* mesh = m_Resources.Get(entity.mesh->mesh)) {
+            bounds = mesh->Bounds();
+        } else if (entity.mesh->meshPath.empty()) {
+            bounds = hyko::MeshData::PrimitiveBounds(entity.mesh->primitive);
+        } else {
+            continue;
+        }
+        const glm::mat4 world = m_Scene.GetWorldTransform(entity.id).matrix;
+        float t = 0.0f;
+        if (RayMeshBounds(ray, world, bounds, t) && t < best) {
+            best = t;
+            hit = entity.id;
+        }
+    }
     const std::vector<hyko::Drawable> order = m_Scene.Drawables(m_HiddenLayers);
     for (const hyko::Drawable& drawable : order) {
         const hyko::Entity* entity = m_Scene.Find(drawable.id);

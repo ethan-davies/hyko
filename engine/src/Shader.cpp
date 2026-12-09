@@ -109,6 +109,15 @@ void Shader::SetMat4(std::string_view name, const glm::mat4& value) const {
     glUniformMatrix4fv(location, 1, GL_FALSE, glm::value_ptr(value));
 }
 
+void Shader::SetMat3(std::string_view name, const glm::mat3& value) const {
+    if (m_Program == 0) {
+        return;
+    }
+    const std::string key(name);
+    const int location = glGetUniformLocation(m_Program, key.c_str());
+    glUniformMatrix3fv(location, 1, GL_FALSE, glm::value_ptr(value));
+}
+
 void Shader::SetVec4(std::string_view name, const glm::vec4& value) const {
     if (m_Program == 0) {
         return;
@@ -116,6 +125,24 @@ void Shader::SetVec4(std::string_view name, const glm::vec4& value) const {
     const std::string key(name);
     const int location = glGetUniformLocation(m_Program, key.c_str());
     glUniform4fv(location, 1, glm::value_ptr(value));
+}
+
+void Shader::SetVec3(std::string_view name, const glm::vec3& value) const {
+    if (m_Program == 0) {
+        return;
+    }
+    const std::string key(name);
+    const int location = glGetUniformLocation(m_Program, key.c_str());
+    glUniform3fv(location, 1, glm::value_ptr(value));
+}
+
+void Shader::SetFloat(std::string_view name, float value) const {
+    if (m_Program == 0) {
+        return;
+    }
+    const std::string key(name);
+    const int location = glGetUniformLocation(m_Program, key.c_str());
+    glUniform1f(location, value);
 }
 
 void Shader::SetInt(std::string_view name, int value) const {

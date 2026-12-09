@@ -17,9 +17,12 @@ add_library(hyko STATIC
     src/Input.cpp
     src/Log.cpp
     src/Camera.cpp
+    src/cgltf.c
+    src/Mesh.cpp
     src/PhysicsWorld.cpp
     src/Progress.cpp
     src/Renderer2D.cpp
+    src/Renderer3D.cpp
     src/ResourceManager.cpp
     src/Prefab.cpp
     src/Scene.cpp
@@ -37,6 +40,7 @@ target_include_directories(hyko PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 # system header and keep its warnings out of this target.
 target_include_directories(hyko SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/third_party/stb)
 target_include_directories(hyko SYSTEM PRIVATE ${miniaudio_SOURCE_DIR})
+target_include_directories(hyko SYSTEM PRIVATE ${cgltf_SOURCE_DIR})
 target_compile_features(hyko PUBLIC cxx_std_20)
 target_compile_definitions(hyko PRIVATE $<$<CONFIG:Debug>:HYKO_DEBUG>)
 
@@ -46,6 +50,12 @@ target_compile_definitions(hyko PUBLIC "HYKO_ASSET_DIR=\"${HYKO_ASSET_DIR}\"")
 target_link_libraries(hyko PUBLIC glm::glm box2d::box2d)
 target_link_libraries(hyko PRIVATE glfw glad nlohmann_json::nlohmann_json)
 target_link_libraries(hyko PUBLIC hyko_miniaudio)
+
+if(MSVC)
+    set_source_files_properties(src/cgltf.c PROPERTIES COMPILE_OPTIONS "/w")
+else()
+    set_source_files_properties(src/cgltf.c PROPERTIES COMPILE_OPTIONS "-w")
+endif()
 
 hyko_set_warnings(hyko)
 hyko_set_sanitizers(hyko)

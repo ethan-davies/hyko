@@ -2,6 +2,7 @@
 
 #include "hyko/Font.h"
 #include "hyko/Renderer2D.h"
+#include "hyko/Renderer3D.h"
 #include "hyko/ResourceManager.h"
 #include "hyko/SpriteAsset.h"
 
@@ -475,6 +476,11 @@ void UiEditor::RenderCanvas(Context& ctx, const hyko::Camera& view) {
     }
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 
+    if (m_ShowSceneBackdrop) {
+        ctx.renderer3D.Begin(view);
+        ctx.scene.RenderMeshes(ctx.renderer3D, ctx.resources);
+        ctx.renderer3D.End();
+    }
     ctx.renderer.Begin(view, false);
     if (m_ShowSceneBackdrop) {
         ctx.scene.Render(ctx.renderer, ctx.resources, ctx.hiddenLayers);

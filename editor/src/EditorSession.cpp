@@ -41,6 +41,24 @@ hyko::SceneAssetLookup Editor::AssetLookup() {
         }
         return m_Resources.LoadSprite(ResolveAsset(id));
     };
+    lookup.meshFromId = [this](std::string_view id) -> hyko::MeshHandle {
+        if (id.empty()) {
+            return {};
+        }
+        return m_Resources.LoadMesh(ResolveAsset(id));
+    };
+    lookup.textureFromId = [this](std::string_view id) -> hyko::TextureHandle {
+        if (id.empty()) {
+            return {};
+        }
+        return m_Resources.LoadTexture(ResolveAsset(id));
+    };
+    lookup.shaderFromPaths = [this](std::string_view vertex, std::string_view fragment) -> hyko::ShaderHandle {
+        if (vertex.empty() || fragment.empty()) {
+            return {};
+        }
+        return m_Resources.LoadShader(ResolveAsset(vertex), ResolveAsset(fragment));
+    };
     return lookup;
 }
 
@@ -364,6 +382,24 @@ void Editor::BindScriptHost() {
             return hyko::SpriteHandle{};
         }
         return m_Resources.LoadSprite(ResolveAsset(id));
+    };
+    services.meshFromId = [this](std::string_view id) {
+        if (id.empty()) {
+            return hyko::MeshHandle{};
+        }
+        return m_Resources.LoadMesh(ResolveAsset(id));
+    };
+    services.textureFromId = [this](std::string_view id) {
+        if (id.empty()) {
+            return hyko::TextureHandle{};
+        }
+        return m_Resources.LoadTexture(ResolveAsset(id));
+    };
+    services.shaderFromPaths = [this](std::string_view vertex, std::string_view fragment) {
+        if (vertex.empty() || fragment.empty()) {
+            return hyko::ShaderHandle{};
+        }
+        return m_Resources.LoadShader(ResolveAsset(vertex), ResolveAsset(fragment));
     };
     services.saveSlotPath = [this](std::string_view slot) -> std::filesystem::path {
         if (!m_Project) {

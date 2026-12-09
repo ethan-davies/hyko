@@ -247,6 +247,38 @@ struct ViewportPixels {
     int height = 0;
 };
 
+enum class MeshPrimitive {
+    Cube,
+    Sphere,
+    Plane,
+    Capsule,
+    Cylinder,
+};
+
+// `mesh` is the loaded file when `meshPath` resolved. An empty path draws `primitive`.
+struct MeshComponent {
+    MeshPrimitive primitive = MeshPrimitive::Cube;
+    std::string meshPath;
+    MeshHandle mesh;
+
+    friend bool operator==(const MeshComponent&, const MeshComponent&) = default;
+};
+
+// Empty shader paths use the built-in lit shader. `albedoTexture` is resolved from `albedoPath`.
+struct MaterialComponent {
+    glm::vec4 albedo{1.0f, 1.0f, 1.0f, 1.0f};
+    std::string albedoPath;
+    TextureHandle albedoTexture;
+    float metallic = 0.0f;
+    float roughness = 0.5f;
+    glm::vec3 emissive{0.0f};
+    std::string shaderVertex;
+    std::string shaderFragment;
+    ShaderHandle shader;
+
+    friend bool operator==(const MaterialComponent&, const MaterialComponent&) = default;
+};
+
 struct CameraComponent {
     // Half the vertical orthographic view. 10 shows 20 world units from top to bottom.
     static constexpr float kDefaultOrthographicSize = 10.0f;

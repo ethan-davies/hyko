@@ -27,6 +27,8 @@ void DrawFileIcon(ImDrawList* draw, const ImVec2& boxMin, const ImVec2& boxMax, 
         accent = ImVec4(0.72f, 0.48f, 0.92f, 1.0f);
     } else if (extension == ".sprite") {
         accent = ImVec4(0.90f, 0.45f, 0.40f, 1.0f);
+    } else if (extension == ".gltf" || extension == ".glb") {
+        accent = ImVec4(0.35f, 0.78f, 0.82f, 1.0f);
     }
 
     const ImU32 page = ImGui::GetColorU32(ImVec4(0.23f, 0.25f, 0.29f, 1.0f));
@@ -224,7 +226,8 @@ void Editor::DrawContentBrowser() {
         const bool doubleClicked = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
         const ImVec2 rectMin = ImGui::GetItemRectMin();
         const ImVec2 rectMax = ImGui::GetItemRectMax();
-        if (!entry.directory && IsSpritePath(entry.path) && ImGui::BeginDragDropSource()) {
+        if (!entry.directory && (IsSpritePath(entry.path) || IsModelPath(entry.path) || IsImagePath(entry.path)) &&
+            ImGui::BeginDragDropSource()) {
             const std::string payload = entry.path.string();
             ImGui::SetDragDropPayload(kAssetPayload, payload.c_str(), payload.size() + 1);
             ImGui::TextUnformatted(entry.name.c_str());

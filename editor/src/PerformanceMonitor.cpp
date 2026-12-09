@@ -259,6 +259,7 @@ void PerformanceMonitor::DrawRendererWindow(const hyko::Scene& scene, const hyko
         row("Sprites", counts.sprites);
         row("Shaders", counts.shaders);
         row("Sounds", counts.sounds);
+        row("Meshes", counts.meshes);
         ImGui::EndTable();
     }
 

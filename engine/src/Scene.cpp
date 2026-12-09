@@ -5,7 +5,9 @@
 #include "hyko/Events.h"
 #include "hyko/Font.h"
 #include "hyko/Camera.h"
+#include "hyko/Mesh.h"
 #include "hyko/Renderer2D.h"
+#include "hyko/Renderer3D.h"
 #include "hyko/ResourceManager.h"
 #include "hyko/SpriteAsset.h"
 
@@ -434,6 +436,18 @@ bool Scene::AddComponent(EntityId id, ComponentType type) {
         }
         entity->particles = ParticleEmitterComponent{};
         return true;
+    case ComponentType::Mesh:
+        if (entity->mesh) {
+            return false;
+        }
+        entity->mesh = MeshComponent{};
+        return true;
+    case ComponentType::Material:
+        if (entity->material) {
+            return false;
+        }
+        entity->material = MaterialComponent{};
+        return true;
     }
     return false;
 }
@@ -505,6 +519,18 @@ bool Scene::RemoveComponent(EntityId id, ComponentType type) {
         }
         entity->particles.reset();
         m_ParticlePools.erase(id);
+        return true;
+    case ComponentType::Mesh:
+        if (!entity->mesh) {
+            return false;
+        }
+        entity->mesh.reset();
+        return true;
+    case ComponentType::Material:
+        if (!entity->material) {
+            return false;
+        }
+        entity->material.reset();
         return true;
     }
     return false;
@@ -870,6 +896,9 @@ bool SameEntity(const Entity& a, const Entity& b) {
         return false;
     }
     if (a.particles.has_value() != b.particles.has_value() || (a.particles && !(*a.particles == *b.particles))) {
+        return false;
+    }
+    if (a.mesh != b.mesh || a.material != b.material) {
         return false;
     }
     return a.scripts == b.scripts;
@@ -1286,6 +1315,34 @@ void Scene::Render(
         } else if (entity->sprite) {
             DrawSprite(*entity, renderer, resources);
         }
+    }
+}
+
+void Scene::RenderMeshes(Renderer3D& renderer, ResourceManager& resources) const {
+    for (const Entity& entity : m_Entities) {
+        if (!entity.mesh || !IsActiveInHierarchy(entity.id)) {
+            continue;
+        }
+        const Mesh* mesh = resources.Get(entity.mesh->mesh);
+        if (mesh == nullptr && entity.mesh->meshPath.empty()) {
+            mesh = resources.Get(resources.Primitive(entity.mesh->primitive));
+        }
+        if (mesh == nullptr || mesh->IndexCount() == 0) {
+            continue;
+        }
+
+        MaterialComponent material;
+        const Texture* albedo = nullptr;
+        const Shader* shader = nullptr;
+        if (entity.material) {
+            material = *entity.material;
+            albedo = resources.Get(material.albedoTexture);
+            shader = resources.Get(material.shader);
+        }
+        if (albedo == nullptr) {
+            albedo = resources.Get(mesh->DefaultAlbedo());
+        }
+        renderer.Draw(*mesh, GetWorldTransform(entity.id).matrix, material, albedo, shader);
     }
 }
 

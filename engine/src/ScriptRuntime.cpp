@@ -1210,6 +1210,15 @@ std::size_t ScriptRuntime::Impl::ApplySceneSwitches(std::size_t maxLoads, glm::v
     if (services.spriteFromId) {
         assets.spriteFromId = services.spriteFromId;
     }
+    if (services.meshFromId) {
+        assets.meshFromId = services.meshFromId;
+    }
+    if (services.textureFromId) {
+        assets.textureFromId = services.textureFromId;
+    }
+    if (services.shaderFromPaths) {
+        assets.shaderFromPaths = services.shaderFromPaths;
+    }
 
     while (applied < maxLoads && !pendingSceneSwitches.empty()) {
         const std::string id = std::move(pendingSceneSwitches.front());
@@ -2199,6 +2208,10 @@ int ScriptRuntime::Impl::HasComponent(EntityId id, int type) const {
         return entity->particles.has_value() ? 1 : 0;
     case ComponentType::Shape:
         return entity->shape.has_value() ? 1 : 0;
+    case ComponentType::Mesh:
+        return entity->mesh.has_value() ? 1 : 0;
+    case ComponentType::Material:
+        return entity->material.has_value() ? 1 : 0;
     }
     return 0;
 }

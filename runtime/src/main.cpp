@@ -9,6 +9,7 @@
 #include "hyko/PhysicsWorld.h"
 #include "hyko/Prefab.h"
 #include "hyko/Renderer2D.h"
+#include "hyko/Renderer3D.h"
 #include "hyko/ResourceManager.h"
 #include "hyko/Scene.h"
 #include "hyko/SceneSerializer.h"
@@ -149,7 +150,11 @@ public:
         , m_Shader(m_Resources.LoadShader(
               hyko::AssetPath("shaders/quad.vert"),
               hyko::AssetPath("shaders/quad.frag")))
-        , m_Renderer(m_Resources, m_Shader) {
+        , m_Renderer(m_Resources, m_Shader)
+        , m_MeshShader(m_Resources.LoadShader(
+              hyko::AssetPath("shaders/mesh.vert"),
+              hyko::AssetPath("shaders/mesh.frag")))
+        , m_Renderer3D(m_Resources, m_MeshShader) {
         std::error_code error;
         const std::filesystem::path audioSettings = AudioSettingsFile(m_Config);
         if (std::filesystem::is_regular_file(audioSettings, error) && !error) {
@@ -246,6 +251,9 @@ protected:
             glViewport(pass.x, pass.y, pass.width, pass.height);
             glScissor(pass.x, pass.y, pass.width, pass.height);
             glClear(GL_DEPTH_BUFFER_BIT);
+            m_Renderer3D.Begin(pass.camera);
+            m_Scene.RenderMeshes(m_Renderer3D, m_Resources);
+            m_Renderer3D.End();
             m_Renderer.Begin(pass.camera, resetStats);
             resetStats = false;
             m_Scene.Render(m_Renderer, m_Resources);
@@ -295,6 +303,24 @@ private:
             }
             return m_Resources.LoadSprite(ResolveAsset(id));
         };
+        lookup.meshFromId = [this](std::string_view id) {
+            if (id.empty()) {
+                return hyko::MeshHandle{};
+            }
+            return m_Resources.LoadMesh(ResolveAsset(id));
+        };
+        lookup.textureFromId = [this](std::string_view id) {
+            if (id.empty()) {
+                return hyko::TextureHandle{};
+            }
+            return m_Resources.LoadTexture(ResolveAsset(id));
+        };
+        lookup.shaderFromPaths = [this](std::string_view vertex, std::string_view fragment) {
+            if (vertex.empty() || fragment.empty()) {
+                return hyko::ShaderHandle{};
+            }
+            return m_Resources.LoadShader(ResolveAsset(vertex), ResolveAsset(fragment));
+        };
         return lookup;
     }
 
@@ -318,6 +344,24 @@ private:
                 return hyko::SpriteHandle{};
             }
             return m_Resources.LoadSprite(ResolveAsset(id));
+        };
+        services.meshFromId = [this](std::string_view id) {
+            if (id.empty()) {
+                return hyko::MeshHandle{};
+            }
+            return m_Resources.LoadMesh(ResolveAsset(id));
+        };
+        services.textureFromId = [this](std::string_view id) {
+            if (id.empty()) {
+                return hyko::TextureHandle{};
+            }
+            return m_Resources.LoadTexture(ResolveAsset(id));
+        };
+        services.shaderFromPaths = [this](std::string_view vertex, std::string_view fragment) {
+            if (vertex.empty() || fragment.empty()) {
+                return hyko::ShaderHandle{};
+            }
+            return m_Resources.LoadShader(ResolveAsset(vertex), ResolveAsset(fragment));
         };
         services.saveSlotPath = [this](std::string_view slot) -> std::filesystem::path {
             const std::string slotName(slot);
@@ -366,6 +410,8 @@ private:
     hyko::ResourceManager m_Resources;
     hyko::ShaderHandle m_Shader;
     hyko::Renderer2D m_Renderer;
+    hyko::ShaderHandle m_MeshShader;
+    hyko::Renderer3D m_Renderer3D;
     hyko::AudioEngine m_Audio;
     std::unique_ptr<hyko::Font> m_Font;
     std::unique_ptr<hyko::PhysicsWorld> m_Physics;

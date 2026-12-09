@@ -106,6 +106,25 @@ if(NOT miniaudio_POPULATED)
     endif()
 endif()
 
+# Single-header glTF reader. The implementation is compiled in the engine.
+FetchContent_Declare(
+    cgltf
+    GIT_REPOSITORY https://github.com/jkuhlmann/cgltf.git
+    GIT_TAG v1.15
+    GIT_SHALLOW TRUE
+)
+FetchContent_GetProperties(cgltf)
+if(NOT cgltf_POPULATED)
+    if(POLICY CMP0169)
+        cmake_policy(PUSH)
+        cmake_policy(SET CMP0169 OLD)
+    endif()
+    FetchContent_Populate(cgltf)
+    if(POLICY CMP0169)
+        cmake_policy(POP)
+    endif()
+endif()
+
 set(BOX2D_SAMPLES OFF CACHE BOOL "" FORCE)
 set(BOX2D_BENCHMARKS OFF CACHE BOOL "" FORCE)
 set(BOX2D_DOCS OFF CACHE BOOL "" FORCE)

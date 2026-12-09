@@ -10,10 +10,13 @@
 
 namespace hyko {
 
-// The engine stores sprite paths on the components. The editor resolves those
-// paths to sprite handles while a scene is loading.
+// The engine stores asset paths on the components. The editor resolves those
+// paths to handles while a scene is loading.
 struct SceneAssetLookup {
     std::function<SpriteHandle(std::string_view)> spriteFromId;
+    std::function<MeshHandle(std::string_view)> meshFromId;
+    std::function<TextureHandle(std::string_view)> textureFromId;
+    std::function<ShaderHandle(std::string_view vertex, std::string_view fragment)> shaderFromPaths;
 };
 
 // Writes a versioned .hyko file. False when the file cannot be written.
