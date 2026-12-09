@@ -123,8 +123,15 @@ void Editor::DrawHierarchyNode(hyko::EntityId id) {
         flags |= ImGuiTreeNodeFlags_AllowOverlap;
     }
 
+    const bool activeInHierarchy = m_Scene.IsActiveInHierarchy(id);
+    if (!activeInHierarchy) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    }
     const std::string label = (renaming ? std::string() : name) + "###" + std::to_string(id);
     const bool opened = ImGui::TreeNodeEx(label.c_str(), flags);
+    if (!activeInHierarchy) {
+        ImGui::PopStyleColor();
+    }
 
     if (!m_Playing && ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) {
         m_Selected = id;

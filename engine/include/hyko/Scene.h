@@ -56,6 +56,8 @@ struct Entity {
     EntityId id = kNullEntity;
     EntityId parent = kNullEntity;
     std::string name;
+    std::string tag;
+    bool active = true;
     // When true, this entity and all of its descendants persist across
     // runtime scene switches.
     bool persistent = false;
@@ -112,6 +114,11 @@ public:
     EntityId CreateEntity(std::string name, EntityId parent = kNullEntity);
     void DestroyEntity(EntityId id);
     bool Rename(EntityId id, std::string name);
+    bool SetActive(EntityId id, bool active);
+    bool IsActiveInHierarchy(EntityId id) const;
+    bool SetTag(EntityId id, std::string tag);
+    bool HasTag(EntityId id, std::string_view tag) const;
+    std::vector<EntityId> FindByTag(std::string_view tag) const;
     // False when the entity is missing or the new parent is in its subtree.
     bool Reparent(EntityId id, EntityId newParent);
     // Same parent as sibling, placed immediately before it in the list.
@@ -215,6 +222,7 @@ public:
     std::vector<EntityId> SortedUiEntities() const;
 
 private:
+    void RebuildEntityIndex();
     bool CanReparent(EntityId id, EntityId newParent) const;
     bool IsInSubtree(EntityId id, EntityId root) const;
     void CollectDescendants(EntityId id, std::vector<EntityId>& out) const;
@@ -244,6 +252,7 @@ private:
     };
 
     std::vector<Entity> m_Entities;
+    std::unordered_map<EntityId, std::size_t> m_EntityIndex;
     std::vector<SortingLayer> m_Layers{SortingLayer{"Default"}};
     EntityId m_NextId = 1;
     ViewportPointer m_Pointer;

@@ -225,7 +225,7 @@ struct PhysicsWorld::Impl {
     void Reconcile(Scene& scene) {
         std::unordered_set<EntityId> live;
         for (const Entity& entity : scene.Entities()) {
-            if (!entity.collider) {
+            if (!entity.collider || !scene.IsActiveInHierarchy(entity.id)) {
                 continue;
             }
             live.insert(entity.id);

@@ -289,6 +289,15 @@ struct HykoHost {
     void (*setUiVisible)(void* user, EntityId id, int visible) = nullptr;
     int (*uiVisible)(void* user, EntityId id) = nullptr;
     void (*setUiTextColor)(void* user, EntityId id, const HykoColor* color) = nullptr;
+    // Entity active state & tags.
+    void (*setActive)(void* user, EntityId id, int active) = nullptr;
+    int (*isActiveSelf)(void* user, EntityId id) = nullptr;
+    int (*isActive)(void* user, EntityId id) = nullptr;
+    const char* (*entityTag)(void* user, EntityId id) = nullptr;
+    void (*setEntityTag)(void* user, EntityId id, const char* tag) = nullptr;
+    int (*hasTag)(void* user, EntityId id, const char* tag) = nullptr;
+    int (*findByTagCount)(void* user, const char* tag) = nullptr;
+    EntityId (*findByTagAt)(void* user, const char* tag, int index) = nullptr;
 };
 
 struct HykoFieldDesc {
@@ -436,6 +445,13 @@ public:
     float DeltaTime() const;
 
     bool Exists(EntityId id) const;
+    void SetActive(EntityId id, bool active) const;
+    bool IsActiveSelf(EntityId id) const;
+    bool IsActive(EntityId id) const;
+    std::string Tag(EntityId id) const;
+    void SetTag(EntityId id, std::string_view tag) const;
+    bool HasTag(EntityId id, std::string_view tag) const;
+    std::vector<EntityId> FindByTag(std::string_view tag) const;
     EntityId Parent(EntityId id) const;
     bool SetParent(EntityId id, EntityId parent) const;
     int ChildCount(EntityId id) const;
@@ -1186,6 +1202,63 @@ inline bool Context::Exists(EntityId id) const {
         return false;
     }
     return m_Host->entityExists(m_Host->user, id) != 0;
+}
+
+inline void Context::SetActive(EntityId id, bool active) const {
+    if (m_Host != nullptr && m_Host->setActive != nullptr) {
+        m_Host->setActive(m_Host->user, id, active ? 1 : 0);
+    }
+}
+
+inline bool Context::IsActiveSelf(EntityId id) const {
+    if (m_Host == nullptr || m_Host->isActiveSelf == nullptr) {
+        return false;
+    }
+    return m_Host->isActiveSelf(m_Host->user, id) != 0;
+}
+
+inline bool Context::IsActive(EntityId id) const {
+    if (m_Host == nullptr || m_Host->isActive == nullptr) {
+        return false;
+    }
+    return m_Host->isActive(m_Host->user, id) != 0;
+}
+
+inline std::string Context::Tag(EntityId id) const {
+    return Text(m_Host != nullptr ? m_Host->entityTag : nullptr, id);
+}
+
+inline void Context::SetTag(EntityId id, std::string_view tag) const {
+    if (m_Host == nullptr || m_Host->setEntityTag == nullptr) {
+        return;
+    }
+    const std::string text = Arg(tag);
+    m_Host->setEntityTag(m_Host->user, id, text.c_str());
+}
+
+inline bool Context::HasTag(EntityId id, std::string_view tag) const {
+    if (m_Host == nullptr || m_Host->hasTag == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(tag);
+    return m_Host->hasTag(m_Host->user, id, text.c_str()) != 0;
+}
+
+inline std::vector<EntityId> Context::FindByTag(std::string_view tag) const {
+    std::vector<EntityId> result;
+    if (m_Host == nullptr || m_Host->findByTagCount == nullptr || m_Host->findByTagAt == nullptr) {
+        return result;
+    }
+    const std::string text = Arg(tag);
+    const int count = m_Host->findByTagCount(m_Host->user, text.c_str());
+    result.reserve(static_cast<std::size_t>(count > 0 ? count : 0));
+    for (int index = 0; index < count; ++index) {
+        const EntityId found = m_Host->findByTagAt(m_Host->user, text.c_str(), index);
+        if (found != kNullEntity) {
+            result.push_back(found);
+        }
+    }
+    return result;
 }
 
 inline EntityId Context::Parent(EntityId id) const {

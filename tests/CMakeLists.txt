@@ -93,3 +93,11 @@ target_compile_features(text PRIVATE cxx_std_20)
 hyko_set_warnings(text)
 hyko_set_sanitizers(text)
 hyko_copy_runtime_dlls(text)
+
+add_executable(scene_lifecycle src/SceneLifecycle.cpp)
+target_link_libraries(scene_lifecycle PRIVATE hyko)
+target_compile_features(scene_lifecycle PRIVATE cxx_std_20)
+
+hyko_set_warnings(scene_lifecycle)
+hyko_set_sanitizers(scene_lifecycle)
+hyko_copy_runtime_dlls(scene_lifecycle)

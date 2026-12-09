@@ -613,6 +613,12 @@ json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
     node["id"] = entity.id;
     node["parent"] = entity.parent;
     node["name"] = entity.name;
+    if (!entity.tag.empty()) {
+        node["tag"] = entity.tag;
+    }
+    if (!entity.active) {
+        node["active"] = false;
+    }
     if (entity.persistent) {
         node["persistent"] = true;
     }
@@ -761,6 +767,8 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
     if (entity.name.empty()) {
         entity.name = "Entity";
     }
+    entity.tag = ReadString(node, "tag");
+    entity.active = node.contains("active") && node.at("active").is_boolean() ? node.at("active").get<bool>() : true;
     entity.persistent = node.contains("persistent") && node.at("persistent").is_boolean() ? node.at("persistent").get<bool>() : false;
 
     TransformComponent transform;

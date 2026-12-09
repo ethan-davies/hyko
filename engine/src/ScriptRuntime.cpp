@@ -361,6 +361,15 @@ struct ScriptRuntime::Impl {
     float DeltaTime() const { return lastDt; }
 
     int EntityExists(EntityId id) const;
+    bool IsEntityActive(EntityId id) const;
+    void SetActive(EntityId id, int active);
+    int IsActiveSelf(EntityId id) const;
+    int IsActive(EntityId id) const;
+    const char* EntityTag(EntityId id);
+    void SetEntityTag(EntityId id, const char* tag);
+    int HasTag(EntityId id, const char* tag) const;
+    int FindByTagCount(const char* tag) const;
+    EntityId FindByTagAt(const char* tag, int index) const;
     EntityId GetParent(EntityId id) const;
     int SetParent(EntityId id, EntityId parent);
     int ChildCount(EntityId id) const;
@@ -573,6 +582,16 @@ void ScriptRuntime::Impl::BuildHost() {
     host.setUiTextColor = [](void* user, EntityId id, const HykoColor* color) { static_cast<Impl*>(user)->SetUiTextColor(id, color); };
     host.emitEvent = [](void* user, const char* name, const char* payload) {
         static_cast<Impl*>(user)->EmitEvent(name, payload);
+    };
+    host.setActive = [](void* user, EntityId id, int active) { static_cast<Impl*>(user)->SetActive(id, active); };
+    host.isActiveSelf = [](void* user, EntityId id) { return static_cast<const Impl*>(user)->IsActiveSelf(id); };
+    host.isActive = [](void* user, EntityId id) { return static_cast<const Impl*>(user)->IsActive(id); };
+    host.entityTag = [](void* user, EntityId id) { return static_cast<Impl*>(user)->EntityTag(id); };
+    host.setEntityTag = [](void* user, EntityId id, const char* tag) { static_cast<Impl*>(user)->SetEntityTag(id, tag); };
+    host.hasTag = [](void* user, EntityId id, const char* tag) { return static_cast<const Impl*>(user)->HasTag(id, tag); };
+    host.findByTagCount = [](void* user, const char* tag) { return static_cast<const Impl*>(user)->FindByTagCount(tag); };
+    host.findByTagAt = [](void* user, const char* tag, int index) {
+        return static_cast<const Impl*>(user)->FindByTagAt(tag, index);
     };
 }
 
@@ -892,8 +911,8 @@ void ScriptRuntime::Impl::DestroyNow(EntityId id) {
 
 void ScriptRuntime::Impl::Flush() {
     for (int guard = 0; guard < 32; ++guard) {
-        const bool unstarted = std::any_of(instances.begin(), instances.end(), [](const LiveInstance& instance) {
-            return !instance.started && instance.object != nullptr;
+        const bool unstarted = std::any_of(instances.begin(), instances.end(), [&](const LiveInstance& instance) {
+            return !instance.started && instance.object != nullptr && IsEntityActive(instance.entity);
         });
         if (pendingDestroy.empty() && !unstarted && pendingEvents.empty()) {
             return;
@@ -907,7 +926,8 @@ void ScriptRuntime::Impl::Flush() {
         }
         std::vector<std::size_t> starts;
         for (std::size_t index = 0; index < instances.size(); ++index) {
-            if (!instances[index].started && instances[index].object != nullptr && !Pending(instances[index].entity)) {
+            if (!instances[index].started && instances[index].object != nullptr &&
+                !Pending(instances[index].entity) && IsEntityActive(instances[index].entity)) {
                 starts.push_back(index);
             }
         }
@@ -917,7 +937,8 @@ void ScriptRuntime::Impl::Flush() {
                 continue;
             }
             LiveInstance& instance = instances[index];
-            if (instance.started || instance.object == nullptr || instance.record == nullptr || Pending(instance.entity)) {
+            if (instance.started || instance.object == nullptr || instance.record == nullptr ||
+                Pending(instance.entity) || !IsEntityActive(instance.entity)) {
                 continue;
             }
             instance.started = true;
@@ -955,7 +976,8 @@ void ScriptRuntime::Impl::Notify(EntityId self, EntityId other, bool enter) {
     };
     std::vector<Hit> hits;
     for (const LiveInstance& instance : instances) {
-        if (instance.entity != self || !instance.started || instance.object == nullptr || instance.record == nullptr) {
+        if (instance.entity != self || !instance.started || instance.object == nullptr || instance.record == nullptr ||
+            !IsEntityActive(instance.entity)) {
             continue;
         }
         Hit hit;
@@ -1695,6 +1717,90 @@ int ScriptRuntime::Impl::EntityExists(EntityId id) const {
     return services.scene->Find(id) != nullptr ? 1 : 0;
 }
 
+bool ScriptRuntime::Impl::IsEntityActive(EntityId id) const {
+    if (services.scene == nullptr || id == kNullEntity) {
+        return false;
+    }
+    return services.scene->IsActiveInHierarchy(id);
+}
+
+void ScriptRuntime::Impl::SetActive(EntityId id, int active) {
+    if (services.scene == nullptr) {
+        return;
+    }
+    services.scene->SetActive(id, active != 0);
+    if (playing && active != 0 && depth == 0) {
+        Flush();
+    }
+}
+
+int ScriptRuntime::Impl::IsActiveSelf(EntityId id) const {
+    if (services.scene == nullptr) {
+        return 0;
+    }
+    const Entity* entity = services.scene->Find(id);
+    return entity != nullptr && entity->active ? 1 : 0;
+}
+
+int ScriptRuntime::Impl::IsActive(EntityId id) const {
+    return IsEntityActive(id) ? 1 : 0;
+}
+
+const char* ScriptRuntime::Impl::EntityTag(EntityId id) {
+    scratch.clear();
+    if (services.scene != nullptr) {
+        const Entity* entity = services.scene->Find(id);
+        if (entity != nullptr) {
+            scratch = entity->tag;
+        }
+    }
+    return scratch.c_str();
+}
+
+void ScriptRuntime::Impl::SetEntityTag(EntityId id, const char* tag) {
+    if (services.scene != nullptr) {
+        services.scene->SetTag(id, tag != nullptr ? tag : "");
+    }
+}
+
+int ScriptRuntime::Impl::HasTag(EntityId id, const char* tag) const {
+    if (services.scene == nullptr || tag == nullptr || tag[0] == '\0') {
+        return 0;
+    }
+    return services.scene->HasTag(id, tag) ? 1 : 0;
+}
+
+int ScriptRuntime::Impl::FindByTagCount(const char* tag) const {
+    if (services.scene == nullptr || tag == nullptr || tag[0] == '\0') {
+        return 0;
+    }
+    const std::string_view wanted(tag);
+    int count = 0;
+    for (const Entity& entity : services.scene->Entities()) {
+        if (entity.tag == wanted) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+EntityId ScriptRuntime::Impl::FindByTagAt(const char* tag, int index) const {
+    if (services.scene == nullptr || tag == nullptr || tag[0] == '\0' || index < 0) {
+        return kNullEntity;
+    }
+    const std::string_view wanted(tag);
+    int seen = 0;
+    for (const Entity& entity : services.scene->Entities()) {
+        if (entity.tag == wanted) {
+            if (seen == index) {
+                return entity.id;
+            }
+            ++seen;
+        }
+    }
+    return kNullEntity;
+}
+
 EntityId ScriptRuntime::Impl::GetParent(EntityId id) const {
     if (services.scene == nullptr) {
         return kNullEntity;
@@ -2200,14 +2306,14 @@ void ScriptRuntime::Impl::DispatchEvent(const QueuedEvent& event) {
     targets.reserve(instances.size());
     for (const LiveInstance& instance : instances) {
         if (!instance.started || instance.object == nullptr || instance.record == nullptr ||
-            instance.record->onEvent == nullptr) {
+            instance.record->onEvent == nullptr || !IsEntityActive(instance.entity)) {
             continue;
         }
         targets.push_back(Target{instance.object, instance.record->onEvent, instance.entity});
     }
     ++depth;
     for (const Target& target : targets) {
-        if (Pending(target.entity)) {
+        if (Pending(target.entity) || !IsEntityActive(target.entity)) {
             continue;
         }
         target.fn(target.object, &host, target.entity, event.name.c_str(), event.payload.c_str());
@@ -2297,7 +2403,7 @@ void ScriptRuntime::Tick(float dt) {
         if (!instance.started || instance.object == nullptr || instance.record == nullptr || instance.record->onUpdate == nullptr) {
             continue;
         }
-        if (m_Impl->Pending(instance.entity)) {
+        if (m_Impl->Pending(instance.entity) || !m_Impl->IsEntityActive(instance.entity)) {
             continue;
         }
         void* object = instance.object;

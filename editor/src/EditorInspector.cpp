@@ -486,6 +486,10 @@ void Editor::DrawProperties() {
         ImGui::TextUnformatted("No entity selected");
     } else {
         ImGui::SeparatorText("Entity");
+        bool active = entity->active;
+        if (ImGui::Checkbox("Active##entity_active", &active)) {
+            m_Scene.SetActive(entity->id, active);
+        }
         const ImGuiID nameId = ImGui::GetID("##name");
         const bool editingName = ImGui::GetActiveID() == nameId;
         if (m_NameEditId != entity->id ||
@@ -499,6 +503,13 @@ void Editor::DrawProperties() {
             if (m_NameBuffer[0] != '\0') {
                 m_Scene.Rename(entity->id, m_NameBuffer);
             }
+        }
+        char tagBuffer[128]{};
+        std::snprintf(tagBuffer, sizeof(tagBuffer), "%s", entity->tag.c_str());
+        ImGui::TextUnformatted("Tag");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::InputText("##tag", tagBuffer, sizeof(tagBuffer))) {
+            m_Scene.SetTag(entity->id, tagBuffer);
         }
 
         if (!m_Playing && !entity->transform) {

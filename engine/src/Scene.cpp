@@ -98,6 +98,14 @@ void TilemapComponent::Set(int x, int y, int frame) {
     cells[index] = frame;
 }
 
+void Scene::RebuildEntityIndex() {
+    m_EntityIndex.clear();
+    m_EntityIndex.reserve(m_Entities.size());
+    for (std::size_t index = 0; index < m_Entities.size(); ++index) {
+        m_EntityIndex.emplace(m_Entities[index].id, index);
+    }
+}
+
 EntityId Scene::CreateEntity(std::string name, EntityId parent) {
     if (name.empty()) {
         name = "Entity";
@@ -111,8 +119,10 @@ EntityId Scene::CreateEntity(std::string name, EntityId parent) {
     entity.parent = parent;
     entity.name = std::move(name);
     entity.transform = TransformComponent{};
+    const EntityId id = entity.id;
+    m_EntityIndex.emplace(id, m_Entities.size());
     m_Entities.push_back(std::move(entity));
-    return m_Entities.back().id;
+    return id;
 }
 
 void Scene::DestroyEntity(EntityId id) {
@@ -130,6 +140,7 @@ void Scene::DestroyEntity(EntityId id) {
                 return std::find(removeIds.begin(), removeIds.end(), entity.id) != removeIds.end();
             }),
         m_Entities.end());
+    RebuildEntityIndex();
 }
 
 bool Scene::Rename(EntityId id, std::string name) {
@@ -139,6 +150,64 @@ bool Scene::Rename(EntityId id, std::string name) {
     }
     entity->name = std::move(name);
     return true;
+}
+
+bool Scene::SetActive(EntityId id, bool active) {
+    Entity* entity = Find(id);
+    if (entity == nullptr) {
+        return false;
+    }
+    entity->active = active;
+    return true;
+}
+
+bool Scene::IsActiveInHierarchy(EntityId id) const {
+    const Entity* current = Find(id);
+    if (current == nullptr) {
+        return false;
+    }
+    int guard = 0;
+    while (current != nullptr && guard < 64) {
+        if (!current->active) {
+            return false;
+        }
+        if (current->parent == kNullEntity) {
+            break;
+        }
+        current = Find(current->parent);
+        ++guard;
+    }
+    return true;
+}
+
+bool Scene::SetTag(EntityId id, std::string tag) {
+    Entity* entity = Find(id);
+    if (entity == nullptr) {
+        return false;
+    }
+    entity->tag = std::move(tag);
+    return true;
+}
+
+bool Scene::HasTag(EntityId id, std::string_view tag) const {
+    const Entity* entity = Find(id);
+    if (entity == nullptr || tag.empty()) {
+        return false;
+    }
+    return entity->tag == tag;
+}
+
+std::vector<EntityId> Scene::FindByTag(std::string_view tag) const {
+    std::vector<EntityId> result;
+    if (tag.empty()) {
+        return result;
+    }
+    for (const Entity& entity : m_Entities) {
+        if (entity.tag == tag) {
+            result.push_back(entity.id);
+        }
+    }
+    return result;
 }
 
 bool Scene::CanReparent(EntityId id, EntityId newParent) const {
@@ -160,19 +229,6 @@ bool Scene::Reparent(EntityId id, EntityId newParent) {
     return true;
 }
 
-namespace {
-
-std::size_t IndexOf(const std::vector<Entity>& entities, EntityId id) {
-    for (std::size_t index = 0; index < entities.size(); ++index) {
-        if (entities[index].id == id) {
-            return index;
-        }
-    }
-    return entities.size();
-}
-
-}  // namespace
-
 bool Scene::MoveBefore(EntityId id, EntityId sibling) {
     if (id == kNullEntity || sibling == kNullEntity || id == sibling) {
         return false;
@@ -183,13 +239,24 @@ bool Scene::MoveBefore(EntityId id, EntityId sibling) {
     }
 
     const EntityId newParent = target->parent;
-    const std::size_t from = IndexOf(m_Entities, id);
+    const auto fromIt = m_EntityIndex.find(id);
+    if (fromIt == m_EntityIndex.end()) {
+        return false;
+    }
+    const std::size_t from = fromIt->second;
     Entity moved = std::move(m_Entities[from]);
     m_Entities.erase(m_Entities.begin() + static_cast<std::ptrdiff_t>(from));
 
-    const std::size_t insertAt = IndexOf(m_Entities, sibling);
+    std::size_t insertAt = m_Entities.size();
+    for (std::size_t index = 0; index < m_Entities.size(); ++index) {
+        if (m_Entities[index].id == sibling) {
+            insertAt = index;
+            break;
+        }
+    }
     moved.parent = newParent;
     m_Entities.insert(m_Entities.begin() + static_cast<std::ptrdiff_t>(insertAt), std::move(moved));
+    RebuildEntityIndex();
     return true;
 }
 
@@ -232,7 +299,11 @@ bool Scene::MoveToEnd(EntityId id, EntityId parent) {
         return false;
     }
 
-    const std::size_t from = IndexOf(m_Entities, id);
+    const auto fromIt = m_EntityIndex.find(id);
+    if (fromIt == m_EntityIndex.end()) {
+        return false;
+    }
+    const std::size_t from = fromIt->second;
     Entity moved = std::move(m_Entities[from]);
     m_Entities.erase(m_Entities.begin() + static_cast<std::ptrdiff_t>(from));
 
@@ -244,6 +315,7 @@ bool Scene::MoveToEnd(EntityId id, EntityId parent) {
     }
     moved.parent = parent;
     m_Entities.insert(m_Entities.begin() + static_cast<std::ptrdiff_t>(insertAt), std::move(moved));
+    RebuildEntityIndex();
     return true;
 }
 
@@ -428,6 +500,7 @@ void Scene::Reset(std::vector<Entity> entities, EntityId nextId) {
         highest = std::max(highest, entity.id);
     }
     m_Entities = std::move(entities);
+    RebuildEntityIndex();
     m_Layers.clear();
     m_Layers.push_back(SortingLayer{"Default"});
     m_NextId = std::max(nextId, highest + 1);
@@ -536,6 +609,7 @@ void Scene::ReplaceKeepingPersistent(Scene incoming) {
     }
 
     m_Entities = std::move(result);
+    RebuildEntityIndex();
     m_Layers = std::move(layers);
     m_NextId = nextId;
     if (m_NextId == kNullEntity) {
@@ -726,7 +800,8 @@ bool SameOptional(const std::optional<CameraComponent>& a, const std::optional<C
 }
 
 bool SameEntity(const Entity& a, const Entity& b) {
-    if (a.id != b.id || a.parent != b.parent || a.name != b.name || a.persistent != b.persistent || !SameOptional(a.transform, b.transform)) {
+    if (a.id != b.id || a.parent != b.parent || a.name != b.name || a.tag != b.tag || a.active != b.active ||
+        a.persistent != b.persistent || !SameOptional(a.transform, b.transform)) {
         return false;
     }
     if (a.sprite.has_value() != b.sprite.has_value() || (a.sprite && !SameSprite(*a.sprite, *b.sprite))) {
@@ -771,29 +846,27 @@ Entity* Scene::Find(EntityId id) {
     if (id == kNullEntity) {
         return nullptr;
     }
-    for (Entity& entity : m_Entities) {
-        if (entity.id == id) {
-            return &entity;
-        }
+    const auto it = m_EntityIndex.find(id);
+    if (it == m_EntityIndex.end() || it->second >= m_Entities.size()) {
+        return nullptr;
     }
-    return nullptr;
+    return &m_Entities[it->second];
 }
 
 const Entity* Scene::Find(EntityId id) const {
     if (id == kNullEntity) {
         return nullptr;
     }
-    for (const Entity& entity : m_Entities) {
-        if (entity.id == id) {
-            return &entity;
-        }
+    const auto it = m_EntityIndex.find(id);
+    if (it == m_EntityIndex.end() || it->second >= m_Entities.size()) {
+        return nullptr;
     }
-    return nullptr;
+    return &m_Entities[it->second];
 }
 
 const Entity* Scene::PrimaryCamera() const {
     for (const Entity& entity : m_Entities) {
-        if (entity.camera && entity.camera->primary) {
+        if (entity.camera && entity.camera->primary && IsActiveInHierarchy(entity.id)) {
             return &entity;
         }
     }
@@ -868,7 +941,7 @@ std::vector<Contact> Scene::OverlapContacts() const {
     std::vector<EntityId> ids;
     ids.reserve(m_Entities.size());
     for (const Entity& entity : m_Entities) {
-        if (entity.collider) {
+        if (entity.collider && IsActiveInHierarchy(entity.id)) {
             ids.push_back(entity.id);
         }
     }
@@ -924,7 +997,8 @@ void Scene::Update(
     AdvanceAnimators();
 
     for (Entity& entity : m_Entities) {
-        if (!entity.sprite || entity.sprite->asset.IsNull() || entity.sprite->animation.empty()) {
+        if (!entity.sprite || entity.sprite->asset.IsNull() || entity.sprite->animation.empty() ||
+            !IsActiveInHierarchy(entity.id)) {
             continue;
         }
         SpriteComponent& sprite = *entity.sprite;
@@ -988,7 +1062,7 @@ std::vector<Drawable> Scene::Drawables(std::span<const std::string> hidden) cons
     };
     for (EntityId id : order) {
         const Entity* entity = Find(id);
-        if (entity == nullptr) {
+        if (entity == nullptr || !IsActiveInHierarchy(id)) {
             continue;
         }
         if (entity->tilemap) {
@@ -1209,7 +1283,7 @@ void Scene::SimulateParticles(float dt) {
         return;
     }
     for (Entity& entity : m_Entities) {
-        if (!entity.particles) {
+        if (!entity.particles || !IsActiveInHierarchy(entity.id)) {
             continue;
         }
         ParticleEmitterComponent& emitter = *entity.particles;
@@ -1489,6 +1563,9 @@ bool Scene::IsUiVisible(EntityId id) const {
     }
     int guard = 0;
     while (current != nullptr && guard < 64) {
+        if (!current->active) {
+            return false;
+        }
         if (current->ui && !current->ui->visible) {
             return false;
         }
@@ -1595,7 +1672,7 @@ void Scene::BeginPlay() {
 
 void Scene::AdvanceAnimators() {
     for (Entity& entity : m_Entities) {
-        if (!entity.animator) {
+        if (!entity.animator || !IsActiveInHierarchy(entity.id)) {
             continue;
         }
         AnimatorComponent& animator = *entity.animator;
