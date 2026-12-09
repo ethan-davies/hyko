@@ -118,6 +118,13 @@ hyko_set_warnings(mesh)
 hyko_set_sanitizers(mesh)
 hyko_copy_runtime_dlls(mesh)
 
+add_executable(tilemap src/Tilemap.cpp)
+target_link_libraries(tilemap PRIVATE hyko)
+target_compile_features(tilemap PRIVATE cxx_std_20)
+hyko_set_warnings(tilemap)
+hyko_set_sanitizers(tilemap)
+hyko_copy_runtime_dlls(tilemap)
+
 add_executable(transform src/Transform.cpp)
 target_link_libraries(transform PRIVATE hyko)
 target_compile_features(transform PRIVATE cxx_std_20)
@@ -142,6 +149,7 @@ set(HYKO_ENGINE_TESTS
     scene_lifecycle
     transform
     mesh
+    tilemap
 )
 
 foreach(hyko_test IN LISTS HYKO_ENGINE_TESTS)

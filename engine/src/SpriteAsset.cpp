@@ -139,6 +139,20 @@ void ReadMetadata(const json& doc, SpriteMetadata& meta) {
     if (doc.contains("notes") && doc.at("notes").is_string()) {
         meta.notes = doc.at("notes").get<std::string>();
     }
+    if (doc.contains("palette") && doc.at("palette").is_array()) {
+        meta.palette.clear();
+        for (const json& color : doc.at("palette")) {
+            if (!color.is_array() || color.size() < 3 || !color.at(0).is_number() || !color.at(1).is_number() ||
+                !color.at(2).is_number()) {
+                continue;
+            }
+            glm::vec4 value(color.at(0).get<float>(), color.at(1).get<float>(), color.at(2).get<float>(), 1.0f);
+            if (color.size() >= 4 && color.at(3).is_number()) {
+                value.w = color.at(3).get<float>();
+            }
+            meta.palette.push_back(value);
+        }
+    }
 }
 
 std::vector<unsigned char> Slice(
@@ -292,6 +306,13 @@ bool SpriteAsset::WriteMeta(const std::filesystem::path& imagePath, int rows) co
     if (!m_Metadata.notes.empty()) {
         doc["notes"] = m_Metadata.notes;
     }
+    if (!m_Metadata.palette.empty()) {
+        json palette = json::array();
+        for (const glm::vec4& color : m_Metadata.palette) {
+            palette.push_back(json::array({color.r, color.g, color.b, color.a}));
+        }
+        doc["palette"] = std::move(palette);
+    }
     doc["animations"] = std::move(animations);
 
     const std::filesystem::path metaPath = MetaPath(imagePath);
@@ -430,7 +451,8 @@ const unsigned char* SpriteAsset::Pixels(int frame) const {
     return m_Frames[static_cast<std::size_t>(frame)].data();
 }
 
-void SpriteAsset::SetPixel(int frame, int x, int y, std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a) {
+void SpriteAsset::SetPixel(
+    int frame, int x, int y, std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a, bool refresh) {
     if (frame < 0 || frame >= FrameCount() || x < 0 || y < 0 || x >= m_FrameWidth || y >= m_FrameHeight) {
         return;
     }
@@ -442,6 +464,12 @@ void SpriteAsset::SetPixel(int frame, int x, int y, std::uint8_t r, std::uint8_t
     pixel[1] = g;
     pixel[2] = b;
     pixel[3] = a;
+    if (refresh) {
+        RebuildTexture();
+    }
+}
+
+void SpriteAsset::RefreshTexture() {
     RebuildTexture();
 }
 

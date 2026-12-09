@@ -5,6 +5,7 @@
 #include "hyko/AssetPath.h"
 #include "hyko/Mesh.h"
 #include "hyko/SpriteAsset.h"
+#include "hyko/TilemapOps.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -1015,8 +1016,74 @@ void Editor::DrawProperties() {
                 }
                 ImGui::TextUnformatted("Layer");
                 DrawSorting(map.sortingLayer, map.orderInLayer);
+                if (ImGui::Checkbox("Auto-tile", &map.autoTile) && map.autoTile) {
+                    hyko::EnsureDefaultAutoTileRule(map);
+                }
+                if (map.autoTile) {
+                    if (map.rules.empty()) {
+                        hyko::EnsureDefaultAutoTileRule(map);
+                    }
+                    m_ActiveRule = std::clamp(m_ActiveRule, 0, static_cast<int>(map.rules.size()) - 1);
+                    ImGui::SetNextItemWidth(120.0f);
+                    if (ImGui::BeginCombo("Rule", ("Rule " + std::to_string(m_ActiveRule + 1)).c_str())) {
+                        for (int index = 0; index < static_cast<int>(map.rules.size()); ++index) {
+                            if (ImGui::Selectable(("Rule " + std::to_string(index + 1)).c_str(), index == m_ActiveRule)) {
+                                m_ActiveRule = index;
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button("Add")) {
+                        map.rules.push_back(hyko::MakeDefaultAutoTileRule());
+                        m_ActiveRule = static_cast<int>(map.rules.size()) - 1;
+                        hyko::EnsureTerrain(map);
+                    }
+                    ImGui::SameLine();
+                    ImGui::BeginDisabled(map.rules.size() <= 1);
+                    if (ImGui::Button("Remove")) {
+                        hyko::RemoveAutoTileRule(map, m_ActiveRule);
+                        m_ActiveRule = std::clamp(m_ActiveRule, 0, std::max(0, static_cast<int>(map.rules.size()) - 1));
+                    }
+                    ImGui::EndDisabled();
+                    if (ImGui::Button("Use frames 0-15")) {
+                        map.rules[static_cast<std::size_t>(m_ActiveRule)] = hyko::MakeDefaultAutoTileRule();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button("Rebuild")) {
+                        hyko::ResolveAutoTileAll(map);
+                    }
+                    SectionNote("North=1, East=2, South=4, West=8. The same rule connects. Click a mask, then a tile, to assign it.");
+                    hyko::AutoTileRule& rule = map.rules[static_cast<std::size_t>(m_ActiveRule)];
+                    const char* maskNames[] = {
+                        "Isolated", "N", "E", "NE", "S", "NS", "ES", "NES", "W", "NW", "EW", "NEW", "SW", "NSW", "ESW", "Center"};
+                    if (mapAsset != nullptr && mapAsset->GetTexture() != nullptr) {
+                        const ImTextureID texture = static_cast<ImTextureID>(mapAsset->GetTexture()->Id());
+                        for (int mask = 0; mask < 16; ++mask) {
+                            if (mask % 8 != 0) {
+                                ImGui::SameLine();
+                            }
+                            const int frame = std::clamp(rule.frames[static_cast<std::size_t>(mask)], 0, std::max(0, mapAsset->FrameCount() - 1));
+                            const hyko::TextureRegion region = mapAsset->Frame(frame);
+                            ImGui::PushID(mask);
+                            const ImVec2 size(28.0f, 28.0f);
+                            ImGui::Image(texture, size, ImVec2(region.uvMin.x, region.uvMax.y), ImVec2(region.uvMax.x, region.uvMin.y));
+                            if (mask == m_RuleMask) {
+                                ImGui::GetWindowDrawList()->AddRect(
+                                    ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), IM_COL32(80, 220, 255, 255), 0.0f, 0, 2.0f);
+                            }
+                            if (ImGui::IsItemClicked()) {
+                                m_RuleMask = mask;
+                            }
+                            if (ImGui::IsItemHovered()) {
+                                ImGui::SetTooltip("%s", maskNames[mask]);
+                            }
+                            ImGui::PopID();
+                        }
+                    }
+                }
                 if (mapAsset != nullptr) {
-                    ImGui::TextUnformatted("Brush");
+                    ImGui::TextUnformatted(map.autoTile ? "Assign tile" : "Brush");
                     DrawFramePalette(map.asset, m_BrushFrame);
                 } else {
                     ImGui::TextDisabled("Drop a sprite to paint tiles");
@@ -2074,35 +2141,84 @@ void Editor::DrawFramePalette(hyko::SpriteHandle handle, int& selected) {
         return;
     }
     selected = std::clamp(selected, 0, asset->FrameCount() - 1);
+    if (m_StampFrame < 0 || m_StampFrame >= asset->FrameCount() || m_StampColumns < 1 || m_StampRows < 1) {
+        m_StampFrame = selected;
+        m_StampColumns = 1;
+        m_StampRows = 1;
+    }
+    const int sheetColumns = std::max(1, asset->Columns());
+    const int sheetRows = std::max(1, asset->Rows());
     const ImTextureID texture = static_cast<ImTextureID>(asset->GetTexture()->Id());
     const float thumb = 36.0f;
-    const float avail = ImGui::GetContentRegionAvail().x;
-    const int perRow = std::max(1, static_cast<int>(avail / (thumb + 6.0f)));
-    for (int index = 0; index < asset->FrameCount(); ++index) {
-        if (index % perRow != 0) {
-            ImGui::SameLine();
+    const float gap = 4.0f;
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const ImVec2 size(sheetColumns * (thumb + gap), sheetRows * (thumb + gap));
+    ImGui::InvisibleButton("tile-palette", size);
+    const bool active = ImGui::IsItemActive();
+    const bool started = ImGui::IsItemActivated();
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const auto frameAt = [&](const ImVec2& point, int& column, int& row) {
+        column = static_cast<int>((point.x - origin.x) / (thumb + gap));
+        row = static_cast<int>((point.y - origin.y) / (thumb + gap));
+        column = std::clamp(column, 0, sheetColumns - 1);
+        row = std::clamp(row, 0, sheetRows - 1);
+        const int frame = row * sheetColumns + column;
+        if (frame >= asset->FrameCount()) {
+            column = (asset->FrameCount() - 1) % sheetColumns;
+            row = (asset->FrameCount() - 1) / sheetColumns;
         }
-        const hyko::TextureRegion frame = asset->Frame(index);
-        ImGui::PushID(index);
-        ImGui::Image(
-            texture,
-            ImVec2(thumb, thumb),
-            ImVec2(frame.uvMin.x, frame.uvMax.y),
-            ImVec2(frame.uvMax.x, frame.uvMin.y));
-        if (index == selected) {
-            ImGui::GetWindowDrawList()->AddRect(
-                ImGui::GetItemRectMin(),
-                ImGui::GetItemRectMax(),
-                IM_COL32(80, 220, 255, 255),
-                0.0f,
-                0,
-                2.0f);
-        }
-        if (ImGui::IsItemClicked()) {
-            selected = index;
-        }
-        ImGui::PopID();
+    };
+    if (started) {
+        int column = 0;
+        int row = 0;
+        frameAt(mouse, column, row);
+        m_PaletteDragging = true;
+        m_PaletteAnchorFrame = row * sheetColumns + column;
     }
+    int anchorColumn = m_PaletteAnchorFrame % sheetColumns;
+    int anchorRow = m_PaletteAnchorFrame / sheetColumns;
+    int hoverColumn = anchorColumn;
+    int hoverRow = anchorRow;
+    if (m_PaletteDragging && active) {
+        frameAt(mouse, hoverColumn, hoverRow);
+    }
+    if (m_PaletteDragging && !active) {
+        m_PaletteDragging = false;
+    }
+    if (started || (m_PaletteDragging && active)) {
+        const int minColumn = std::min(anchorColumn, hoverColumn);
+        const int maxColumn = std::max(anchorColumn, hoverColumn);
+        const int minRow = std::min(anchorRow, hoverRow);
+        const int maxRow = std::max(anchorRow, hoverRow);
+        m_StampColumns = maxColumn - minColumn + 1;
+        m_StampRows = maxRow - minRow + 1;
+        m_StampFrame = minRow * sheetColumns + minColumn;
+        selected = m_StampFrame;
+        hyko::Entity* entity = m_Scene.Find(m_Selected);
+        if (entity != nullptr && entity->tilemap && entity->tilemap->autoTile && !entity->tilemap->rules.empty() &&
+            m_StampColumns == 1 && m_StampRows == 1) {
+            hyko::AutoTileRule& rule = entity->tilemap->rules[static_cast<std::size_t>(
+                std::clamp(m_ActiveRule, 0, static_cast<int>(entity->tilemap->rules.size()) - 1))];
+            const int mask = std::clamp(m_RuleMask, 0, 15);
+            rule.frames[static_cast<std::size_t>(mask)] = selected;
+        }
+    }
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    for (int index = 0; index < asset->FrameCount(); ++index) {
+        const int column = index % sheetColumns;
+        const int row = index / sheetColumns;
+        const ImVec2 min(origin.x + column * (thumb + gap), origin.y + row * (thumb + gap));
+        const ImVec2 max(min.x + thumb, min.y + thumb);
+        const hyko::TextureRegion frame = asset->Frame(index);
+        draw->AddImage(texture, min, max, ImVec2(frame.uvMin.x, frame.uvMax.y), ImVec2(frame.uvMax.x, frame.uvMin.y));
+    }
+    const int minColumn = m_StampFrame % sheetColumns;
+    const int minRow = m_StampFrame / sheetColumns;
+    const ImVec2 boxMin(origin.x + minColumn * (thumb + gap), origin.y + minRow * (thumb + gap));
+    const ImVec2 boxMax(
+        origin.x + (minColumn + m_StampColumns) * (thumb + gap) - gap,
+        origin.y + (minRow + m_StampRows) * (thumb + gap) - gap);
+    draw->AddRect(boxMin, boxMax, IM_COL32(80, 220, 255, 255), 0.0f, 0, 2.0f);
 }
 
 void Editor::AssignSprite(hyko::SpriteComponent& sprite, hyko::SpriteHandle asset) {

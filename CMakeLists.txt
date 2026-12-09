@@ -85,6 +85,18 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
+set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    zlib
+    GIT_REPOSITORY https://github.com/madler/zlib.git
+    GIT_TAG v1.3.1
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(zlib)
+if(TARGET zlibstatic)
+    hyko_set_sanitizers(zlibstatic)
+endif()
+
 # Single header plus one implementation file. Skip the upstream CMake project,
 # which builds examples and optional codecs we do not use.
 FetchContent_Declare(

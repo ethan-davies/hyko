@@ -10,9 +10,12 @@
 #include <cctype>
 #include <climits>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <optional>
+
+#include <glm/vec4.hpp>
 
 namespace {
 
@@ -53,17 +56,94 @@ float CanvasScale(int frameWidth, int frameHeight, int zoom) {
     return std::max(fitted * factor, 0.05f);
 }
 
-void AddNearestImage(ImDrawList* drawList, ImTextureID texture, ImVec2 min, ImVec2 max, ImVec2 uv0, ImVec2 uv1) {
+void AddNearestImage(ImDrawList* drawList, ImTextureID texture, ImVec2 min, ImVec2 max, ImVec2 uv0, ImVec2 uv1, ImU32 tint = IM_COL32_WHITE) {
     const ImDrawCallback nearest = ImGui::GetPlatformIO().DrawCallback_SetSamplerNearest;
     const ImDrawCallback linear = ImGui::GetPlatformIO().DrawCallback_SetSamplerLinear;
     if (nearest != nullptr) {
         drawList->AddCallback(nearest, nullptr);
     }
-    drawList->AddImage(texture, min, max, uv0, uv1);
+    drawList->AddImage(texture, min, max, uv0, uv1, tint);
     if (linear != nullptr) {
         drawList->AddCallback(linear, nullptr);
     }
 }
+
+void PlotLine(int x0, int y0, int x1, int y1, const auto& plot) {
+    const int deltaX = std::abs(x1 - x0);
+    const int stepX = x0 < x1 ? 1 : -1;
+    const int deltaY = -std::abs(y1 - y0);
+    const int stepY = y0 < y1 ? 1 : -1;
+    int error = deltaX + deltaY;
+    for (;;) {
+        plot(x0, y0);
+        if (x0 == x1 && y0 == y1) {
+            break;
+        }
+        const int doubled = error * 2;
+        if (doubled >= deltaY) {
+            error += deltaY;
+            x0 += stepX;
+        }
+        if (doubled <= deltaX) {
+            error += deltaX;
+            y0 += stepY;
+        }
+    }
+}
+
+bool EllipseInside(int x, int y, int minX, int minY, int maxX, int maxY) {
+    const float centerX = (static_cast<float>(minX) + static_cast<float>(maxX)) * 0.5f;
+    const float centerY = (static_cast<float>(minY) + static_cast<float>(maxY)) * 0.5f;
+    const float radiusX = std::max(0.5f, (static_cast<float>(maxX) - static_cast<float>(minX)) * 0.5f + 0.5f);
+    const float radiusY = std::max(0.5f, (static_cast<float>(maxY) - static_cast<float>(minY)) * 0.5f + 0.5f);
+    const float nx = (static_cast<float>(x) - centerX) / radiusX;
+    const float ny = (static_cast<float>(y) - centerY) / radiusY;
+    return nx * nx + ny * ny <= 1.0f;
+}
+
+void PlotEllipse(int x0, int y0, int x1, int y1, bool filled, const auto& plot) {
+    const int minX = std::min(x0, x1);
+    const int maxX = std::max(x0, x1);
+    const int minY = std::min(y0, y1);
+    const int maxY = std::max(y0, y1);
+    for (int y = minY; y <= maxY; ++y) {
+        for (int x = minX; x <= maxX; ++x) {
+            if (!EllipseInside(x, y, minX, minY, maxX, maxY)) {
+                continue;
+            }
+            if (!filled) {
+                const bool edge = x == minX || y == minY || x == maxX || y == maxY ||
+                    !EllipseInside(x - 1, y, minX, minY, maxX, maxY) ||
+                    !EllipseInside(x + 1, y, minX, minY, maxX, maxY) ||
+                    !EllipseInside(x, y - 1, minX, minY, maxX, maxY) ||
+                    !EllipseInside(x, y + 1, minX, minY, maxX, maxY);
+                if (!edge) {
+                    continue;
+                }
+            }
+            plot(x, y);
+        }
+    }
+}
+
+const glm::vec4 kDefaultSwatches[] = {
+    {0.00f, 0.00f, 0.00f, 1.0f},
+    {1.00f, 1.00f, 1.00f, 1.0f},
+    {0.45f, 0.45f, 0.48f, 1.0f},
+    {0.85f, 0.16f, 0.18f, 1.0f},
+    {0.95f, 0.55f, 0.15f, 1.0f},
+    {0.95f, 0.85f, 0.20f, 1.0f},
+    {0.30f, 0.75f, 0.30f, 1.0f},
+    {0.10f, 0.45f, 0.25f, 1.0f},
+    {0.20f, 0.55f, 0.95f, 1.0f},
+    {0.12f, 0.22f, 0.55f, 1.0f},
+    {0.55f, 0.30f, 0.85f, 1.0f},
+    {0.90f, 0.40f, 0.70f, 1.0f},
+    {0.55f, 0.35f, 0.20f, 1.0f},
+    {0.95f, 0.85f, 0.70f, 1.0f},
+    {0.15f, 0.75f, 0.75f, 1.0f},
+    {0.00f, 0.00f, 0.00f, 0.0f},
+};
 
 void AddPixelSquare(ImDrawList* drawList, ImVec2 min, ImVec2 max, ImU32 color) {
     min.x = std::floor(min.x);
@@ -529,23 +609,49 @@ void SpriteEditor::DrawDocument() {
     DrawMetadata();
 
     ImGui::Separator();
-    if (ImGui::RadioButton("Pencil", m_Tool == Tool::Pencil)) {
-        m_Tool = Tool::Pencil;
-    }
+    const auto toolButton = [this](const char* label, Tool tool) {
+        const bool active = m_Tool == tool;
+        if (active) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.46f, 0.86f, 1.0f));
+        }
+        if (ImGui::Button(label)) {
+            if (m_Tool != tool && m_Moving) {
+                BlitSelection(m_MoveX, m_MoveY);
+                m_Moving = false;
+                m_Stroke = false;
+            }
+            m_Tool = tool;
+            m_ShapeDrag = false;
+            m_Selecting = false;
+        }
+        if (active) {
+            ImGui::PopStyleColor();
+        }
+        ImGui::SameLine();
+    };
+    toolButton("Pencil", Tool::Pencil);
+    toolButton("Eraser", Tool::Eraser);
+    toolButton("Pick", Tool::Eyedropper);
+    toolButton("Fill", Tool::Bucket);
+    toolButton("Line", Tool::Line);
+    toolButton("Rect", Tool::Rectangle);
+    toolButton("Ellipse", Tool::Ellipse);
+    toolButton("Select", Tool::Marquee);
+    ImGui::NewLine();
+    ImGui::Checkbox("Mirror H", &m_MirrorX);
     ImGui::SameLine();
-    if (ImGui::RadioButton("Eraser", m_Tool == Tool::Eraser)) {
-        m_Tool = Tool::Eraser;
-    }
+    ImGui::Checkbox("Mirror V", &m_MirrorY);
     ImGui::SameLine();
-    if (ImGui::RadioButton("Pick", m_Tool == Tool::Eyedropper)) {
-        m_Tool = Tool::Eyedropper;
-    }
+    ImGui::Checkbox("Onion skin", &m_OnionSkin);
     ImGui::SetNextItemWidth(180.0f);
-    ImGui::ColorEdit3("Color", m_Color, ImGuiColorEditFlags_NoInputs);
-    m_Color[3] = 1.0f;
+    ImGui::ColorEdit4("Color", m_Color, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(120.0f);
     ImGui::SliderInt("Zoom", &m_Zoom, 1, 32);
+    DrawSwatches();
+    if (m_Tool == Tool::Rectangle || m_Tool == Tool::Ellipse) {
+        ImGui::TextDisabled("Hold Alt for an outline.");
+    }
 
     if (!m_EditingSize) {
         m_EditWidth = Sprite()->FrameWidth();
@@ -684,6 +790,197 @@ void SpriteEditor::DrawMetadata() {
     }
 }
 
+void SpriteEditor::PaintPixel(int x, int y, std::uint8_t red, std::uint8_t green, std::uint8_t blue, std::uint8_t alpha, bool refresh) {
+    hyko::SpriteAsset* sprite = Sprite();
+    if (sprite == nullptr) {
+        return;
+    }
+    const int width = sprite->FrameWidth();
+    const int height = sprite->FrameHeight();
+    const auto put = [&](int px, int py) {
+        sprite->SetPixel(m_Frame, px, py, red, green, blue, alpha, false);
+    };
+    put(x, y);
+    if (m_MirrorX) {
+        put(width - 1 - x, y);
+    }
+    if (m_MirrorY) {
+        put(x, height - 1 - y);
+    }
+    if (m_MirrorX && m_MirrorY) {
+        put(width - 1 - x, height - 1 - y);
+    }
+    if (refresh) {
+        sprite->RefreshTexture();
+    }
+}
+
+void SpriteEditor::CommitShape() {
+    const bool filled = (m_Tool == Tool::Rectangle || m_Tool == Tool::Ellipse) && !ImGui::GetIO().KeyAlt;
+    const std::uint8_t red = m_Tool == Tool::Eraser ? 0 : Channel(m_Color[0]);
+    const std::uint8_t green = m_Tool == Tool::Eraser ? 0 : Channel(m_Color[1]);
+    const std::uint8_t blue = m_Tool == Tool::Eraser ? 0 : Channel(m_Color[2]);
+    const std::uint8_t alpha = m_Tool == Tool::Eraser ? 0 : Channel(m_Color[3]);
+    PushUndo();
+    const auto plot = [&](int x, int y) { PaintPixel(x, y, red, green, blue, alpha, false); };
+    if (m_Tool == Tool::Line) {
+        PlotLine(m_ShapeX0, m_ShapeY0, m_ShapeX1, m_ShapeY1, plot);
+    } else if (m_Tool == Tool::Rectangle) {
+        const int minX = std::min(m_ShapeX0, m_ShapeX1);
+        const int maxX = std::max(m_ShapeX0, m_ShapeX1);
+        const int minY = std::min(m_ShapeY0, m_ShapeY1);
+        const int maxY = std::max(m_ShapeY0, m_ShapeY1);
+        for (int y = minY; y <= maxY; ++y) {
+            for (int x = minX; x <= maxX; ++x) {
+                if (!filled && x != minX && x != maxX && y != minY && y != maxY) {
+                    continue;
+                }
+                plot(x, y);
+            }
+        }
+    } else if (m_Tool == Tool::Ellipse) {
+        PlotEllipse(m_ShapeX0, m_ShapeY0, m_ShapeX1, m_ShapeY1, filled, plot);
+    }
+    if (Sprite() != nullptr) {
+        Sprite()->RefreshTexture();
+    }
+}
+
+void SpriteEditor::FloodAt(int x, int y) {
+    hyko::SpriteAsset* sprite = Sprite();
+    if (sprite == nullptr) {
+        return;
+    }
+    std::uint8_t targetRed = 0;
+    std::uint8_t targetGreen = 0;
+    std::uint8_t targetBlue = 0;
+    std::uint8_t targetAlpha = 0;
+    if (!sprite->GetPixel(m_Frame, x, y, targetRed, targetGreen, targetBlue, targetAlpha)) {
+        return;
+    }
+    const std::uint8_t red = Channel(m_Color[0]);
+    const std::uint8_t green = Channel(m_Color[1]);
+    const std::uint8_t blue = Channel(m_Color[2]);
+    const std::uint8_t alpha = Channel(m_Color[3]);
+    if (targetRed == red && targetGreen == green && targetBlue == blue && targetAlpha == alpha) {
+        return;
+    }
+    PushUndo();
+    const int width = sprite->FrameWidth();
+    const int height = sprite->FrameHeight();
+    std::vector<char> seen(static_cast<std::size_t>(width * height), 0);
+    std::vector<std::pair<int, int>> stack;
+    stack.emplace_back(x, y);
+    while (!stack.empty()) {
+        const auto [px, py] = stack.back();
+        stack.pop_back();
+        if (px < 0 || py < 0 || px >= width || py >= height) {
+            continue;
+        }
+        const std::size_t index = static_cast<std::size_t>(py * width + px);
+        if (seen[index] != 0) {
+            continue;
+        }
+        std::uint8_t sampleRed = 0;
+        std::uint8_t sampleGreen = 0;
+        std::uint8_t sampleBlue = 0;
+        std::uint8_t sampleAlpha = 0;
+        if (!sprite->GetPixel(m_Frame, px, py, sampleRed, sampleGreen, sampleBlue, sampleAlpha) || sampleRed != targetRed ||
+            sampleGreen != targetGreen || sampleBlue != targetBlue || sampleAlpha != targetAlpha) {
+            continue;
+        }
+        seen[index] = 1;
+        PaintPixel(px, py, red, green, blue, alpha, false);
+        stack.emplace_back(px + 1, py);
+        stack.emplace_back(px - 1, py);
+        stack.emplace_back(px, py + 1);
+        stack.emplace_back(px, py - 1);
+    }
+    sprite->RefreshTexture();
+}
+
+void SpriteEditor::DrawSwatches() {
+    hyko::SpriteAsset* sprite = Sprite();
+    if (sprite == nullptr) {
+        return;
+    }
+    const bool custom = !sprite->Metadata().palette.empty();
+    constexpr int kSwatchCount = static_cast<int>(sizeof(kDefaultSwatches) / sizeof(kDefaultSwatches[0]));
+    const int count = custom ? static_cast<int>(sprite->Metadata().palette.size()) : kSwatchCount;
+    const auto colorAt = [&](int index) {
+        if (custom) {
+            return sprite->Metadata().palette[static_cast<std::size_t>(index)];
+        }
+        return kDefaultSwatches[index];
+    };
+    for (int index = 0; index < count; ++index) {
+        if (index > 0) {
+            ImGui::SameLine();
+        }
+        const glm::vec4 color = colorAt(index);
+        ImGui::PushID(index);
+        const ImVec4 button(color.r, color.g, color.b, std::max(color.a, 0.15f));
+        ImGui::PushStyleColor(ImGuiCol_Button, button);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, button);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, button);
+        if (ImGui::Button("##swatch", ImVec2(18.0f, 18.0f))) {
+            m_Color[0] = color.r;
+            m_Color[1] = color.g;
+            m_Color[2] = color.b;
+            m_Color[3] = color.a;
+        }
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+            if (!custom) {
+                sprite->Metadata().palette.assign(kDefaultSwatches, kDefaultSwatches + kSwatchCount);
+            }
+            if (index < static_cast<int>(sprite->Metadata().palette.size())) {
+                sprite->Metadata().palette[static_cast<std::size_t>(index)] = glm::vec4(m_Color[0], m_Color[1], m_Color[2], m_Color[3]);
+                sprite->Touch();
+            }
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Click to use. Right-click to store the current color.");
+        }
+        ImGui::PopStyleColor(3);
+        ImGui::PopID();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("+")) {
+        if (!custom) {
+            sprite->Metadata().palette.assign(kDefaultSwatches, kDefaultSwatches + kSwatchCount);
+        }
+        sprite->Metadata().palette.emplace_back(m_Color[0], m_Color[1], m_Color[2], m_Color[3]);
+        sprite->Touch();
+    }
+}
+
+bool SpriteEditor::InSelection(int x, int y) const {
+    return m_HasSelection && x >= m_SelX && y >= m_SelY && x < m_SelX + m_SelW && y < m_SelY + m_SelH;
+}
+
+void SpriteEditor::BlitSelection(int destX, int destY) {
+    hyko::SpriteAsset* sprite = Sprite();
+    if (sprite == nullptr || m_MovePixels.empty() || m_SelW <= 0 || m_SelH <= 0) {
+        return;
+    }
+    const int width = sprite->FrameWidth();
+    const int height = sprite->FrameHeight();
+    for (int y = 0; y < m_SelH; ++y) {
+        for (int x = 0; x < m_SelW; ++x) {
+            const int px = destX + x;
+            const int py = destY + y;
+            if (px < 0 || py < 0 || px >= width || py >= height) {
+                continue;
+            }
+            const std::size_t index = static_cast<std::size_t>((y * m_SelW + x) * 4);
+            sprite->SetPixel(m_Frame, px, py, m_MovePixels[index], m_MovePixels[index + 1], m_MovePixels[index + 2], m_MovePixels[index + 3], false);
+        }
+    }
+    sprite->RefreshTexture();
+    m_SelX = destX;
+    m_SelY = destY;
+}
+
 void SpriteEditor::DrawCanvas() {
     const int frameWidth = Sprite()->FrameWidth();
     const int frameHeight = Sprite()->FrameHeight();
@@ -710,24 +1007,92 @@ void SpriteEditor::DrawCanvas() {
         }
     }
 
-    const hyko::TextureRegion frame = Sprite()->Frame(m_Frame);
-    if (frame.texture) {
+    const auto drawFrame = [&](int index, ImU32 tint) {
+        if (index < 0 || index >= Sprite()->FrameCount()) {
+            return;
+        }
+        const hyko::TextureRegion region = Sprite()->Frame(index);
+        if (!region.texture) {
+            return;
+        }
         AddNearestImage(
             drawList,
-            static_cast<ImTextureID>(frame.texture->Id()),
+            static_cast<ImTextureID>(region.texture->Id()),
             origin,
             ImVec2(origin.x + size.x, origin.y + size.y),
-            ImVec2(frame.uvMin.x, frame.uvMax.y),
-            ImVec2(frame.uvMax.x, frame.uvMin.y));
+            ImVec2(region.uvMin.x, region.uvMax.y),
+            ImVec2(region.uvMax.x, region.uvMin.y),
+            tint);
+    };
+    if (m_OnionSkin) {
+        drawFrame(m_Frame - 1, IM_COL32(255, 170, 70, 80));
+        drawFrame(m_Frame + 1, IM_COL32(70, 160, 255, 70));
     }
+    drawFrame(m_Frame, IM_COL32_WHITE);
 
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     int pixelX = 0;
     int pixelY = 0;
     const bool inside = ToPixel(mouse.x - origin.x, scale, pixelX) && ToPixel(mouse.y - origin.y, scale, pixelY) &&
         pixelX >= 0 && pixelY >= 0 && pixelX < frameWidth && pixelY < frameHeight;
-    if (inside && m_Tool != Tool::Eyedropper) {
-        const ImVec2 min(origin.x + static_cast<float>(pixelX) * scale, origin.y + static_cast<float>(pixelY) * scale);
+    const auto pixelRect = [&](int x, int y) {
+        return ImVec2(origin.x + static_cast<float>(x) * scale, origin.y + static_cast<float>(y) * scale);
+    };
+    const ImU32 preview = IM_COL32(Channel(m_Color[0]), Channel(m_Color[1]), Channel(m_Color[2]), 180);
+    if (m_ShapeDrag) {
+        const auto mark = [&](int x, int y) {
+            if (x < 0 || y < 0 || x >= frameWidth || y >= frameHeight) {
+                return;
+            }
+            const ImVec2 min = pixelRect(x, y);
+            AddPixelSquare(drawList, min, ImVec2(min.x + scale, min.y + scale), preview);
+        };
+        const bool filled = !ImGui::GetIO().KeyAlt;
+        if (m_Tool == Tool::Line) {
+            PlotLine(m_ShapeX0, m_ShapeY0, m_ShapeX1, m_ShapeY1, mark);
+        } else if (m_Tool == Tool::Rectangle) {
+            const int minX = std::min(m_ShapeX0, m_ShapeX1);
+            const int maxX = std::max(m_ShapeX0, m_ShapeX1);
+            const int minY = std::min(m_ShapeY0, m_ShapeY1);
+            const int maxY = std::max(m_ShapeY0, m_ShapeY1);
+            for (int y = minY; y <= maxY; ++y) {
+                for (int x = minX; x <= maxX; ++x) {
+                    if (!filled && x != minX && x != maxX && y != minY && y != maxY) {
+                        continue;
+                    }
+                    mark(x, y);
+                }
+            }
+        } else if (m_Tool == Tool::Ellipse) {
+            PlotEllipse(m_ShapeX0, m_ShapeY0, m_ShapeX1, m_ShapeY1, filled, mark);
+        }
+    }
+    if (m_Moving) {
+        for (int y = 0; y < m_SelH; ++y) {
+            for (int x = 0; x < m_SelW; ++x) {
+                const std::size_t index = static_cast<std::size_t>((y * m_SelW + x) * 4);
+                const ImVec2 min = pixelRect(m_MoveX + x, m_MoveY + y);
+                AddPixelSquare(
+                    drawList,
+                    min,
+                    ImVec2(min.x + scale, min.y + scale),
+                    IM_COL32(m_MovePixels[index], m_MovePixels[index + 1], m_MovePixels[index + 2], m_MovePixels[index + 3]));
+            }
+        }
+    }
+    if (m_HasSelection || m_Selecting) {
+        const int x0 = std::min(m_SelX, m_SelX + m_SelW - 1);
+        const int y0 = std::min(m_SelY, m_SelY + m_SelH - 1);
+        const int x1 = std::max(m_SelX, m_SelX + m_SelW - 1);
+        const int y1 = std::max(m_SelY, m_SelY + m_SelH - 1);
+        if (m_SelW > 0 && m_SelH > 0) {
+            const ImVec2 min = pixelRect(x0, y0);
+            const ImVec2 max = pixelRect(x1 + 1, y1 + 1);
+            drawList->AddRect(min, max, IM_COL32(255, 220, 80, 255));
+        }
+    }
+    if (inside && m_Tool != Tool::Eyedropper && m_Tool != Tool::Marquee && !m_ShapeDrag) {
+        const ImVec2 min = pixelRect(pixelX, pixelY);
         const ImVec2 max(min.x + scale, min.y + scale);
         if (m_Tool == Tool::Eraser) {
             const float edge = 1.0f;
@@ -736,14 +1101,40 @@ void SpriteEditor::DrawCanvas() {
             AddPixelSquare(drawList, min, ImVec2(min.x + edge, max.y), IM_COL32(255, 255, 255, 255));
             AddPixelSquare(drawList, ImVec2(max.x - edge, min.y), max, IM_COL32(255, 255, 255, 255));
         } else {
-            AddPixelSquare(
-                drawList,
-                min,
-                max,
-                IM_COL32(Channel(m_Color[0]), Channel(m_Color[1]), Channel(m_Color[2]), 255));
+            AddPixelSquare(drawList, min, max, IM_COL32(Channel(m_Color[0]), Channel(m_Color[1]), Channel(m_Color[2]), Channel(m_Color[3])));
         }
     }
     drawList->PopClipRect();
+
+    if (m_ShapeDrag && inside) {
+        m_ShapeX1 = pixelX;
+        m_ShapeY1 = pixelY;
+    }
+    if (m_Selecting && inside) {
+        m_SelX = std::min(m_ShapeX0, pixelX);
+        m_SelY = std::min(m_ShapeY0, pixelY);
+        m_SelW = std::abs(pixelX - m_ShapeX0) + 1;
+        m_SelH = std::abs(pixelY - m_ShapeY0) + 1;
+    }
+    if (m_Moving && inside) {
+        m_MoveX = pixelX - m_GrabX;
+        m_MoveY = pixelY - m_GrabY;
+    }
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && (m_ShapeDrag || m_Moving || m_Selecting)) {
+        if (m_ShapeDrag) {
+            CommitShape();
+            m_ShapeDrag = false;
+        }
+        if (m_Moving) {
+            BlitSelection(m_MoveX, m_MoveY);
+            m_Moving = false;
+        }
+        m_Selecting = false;
+        m_Stroke = false;
+    }
+    if (!inside && !active) {
+        return;
+    }
 
     if (m_Tool == Tool::Eyedropper) {
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && inside) {
@@ -762,15 +1153,105 @@ void SpriteEditor::DrawCanvas() {
         return;
     }
 
-    if (active && ImGui::IsMouseDown(ImGuiMouseButton_Left) && inside) {
+    if (m_Tool == Tool::Bucket) {
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && inside) {
+            FloodAt(pixelX, pixelY);
+        }
+        m_Stroke = false;
+        return;
+    }
+
+    if (m_Tool == Tool::Line || m_Tool == Tool::Rectangle || m_Tool == Tool::Ellipse) {
+        if (ImGui::IsItemActivated() && inside) {
+            m_ShapeDrag = true;
+            m_ShapeX0 = pixelX;
+            m_ShapeY0 = pixelY;
+            m_ShapeX1 = pixelX;
+            m_ShapeY1 = pixelY;
+            m_Stroke = true;
+        }
+        if (m_ShapeDrag && inside) {
+            m_ShapeX1 = pixelX;
+            m_ShapeY1 = pixelY;
+        }
+        if (m_ShapeDrag && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            CommitShape();
+            m_ShapeDrag = false;
+            m_Stroke = false;
+        }
+        return;
+    }
+
+    if (m_Tool == Tool::Marquee) {
+        if (ImGui::IsItemActivated() && inside) {
+            if (m_HasSelection && InSelection(pixelX, pixelY)) {
+                hyko::SpriteAsset* sprite = Sprite();
+                m_MovePixels.resize(static_cast<std::size_t>(m_SelW * m_SelH * 4));
+                for (int y = 0; y < m_SelH; ++y) {
+                    for (int x = 0; x < m_SelW; ++x) {
+                        std::uint8_t red = 0;
+                        std::uint8_t green = 0;
+                        std::uint8_t blue = 0;
+                        std::uint8_t alpha = 0;
+                        sprite->GetPixel(m_Frame, m_SelX + x, m_SelY + y, red, green, blue, alpha);
+                        const std::size_t index = static_cast<std::size_t>((y * m_SelW + x) * 4);
+                        m_MovePixels[index] = red;
+                        m_MovePixels[index + 1] = green;
+                        m_MovePixels[index + 2] = blue;
+                        m_MovePixels[index + 3] = alpha;
+                    }
+                }
+                PushUndo();
+                for (int y = 0; y < m_SelH; ++y) {
+                    for (int x = 0; x < m_SelW; ++x) {
+                        sprite->SetPixel(m_Frame, m_SelX + x, m_SelY + y, 0, 0, 0, 0, false);
+                    }
+                }
+                sprite->RefreshTexture();
+                m_Moving = true;
+                m_GrabX = pixelX - m_SelX;
+                m_GrabY = pixelY - m_SelY;
+                m_MoveX = m_SelX;
+                m_MoveY = m_SelY;
+                m_Stroke = true;
+            } else {
+                m_Selecting = true;
+                m_HasSelection = true;
+                m_ShapeX0 = pixelX;
+                m_ShapeY0 = pixelY;
+                m_SelX = pixelX;
+                m_SelY = pixelY;
+                m_SelW = 1;
+                m_SelH = 1;
+                m_Stroke = true;
+            }
+        }
+        if (m_Selecting && inside) {
+            m_SelX = std::min(m_ShapeX0, pixelX);
+            m_SelY = std::min(m_ShapeY0, pixelY);
+            m_SelW = std::abs(pixelX - m_ShapeX0) + 1;
+            m_SelH = std::abs(pixelY - m_ShapeY0) + 1;
+        }
+        if (m_Moving && inside) {
+            m_MoveX = pixelX - m_GrabX;
+            m_MoveY = pixelY - m_GrabY;
+        }
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            m_Selecting = false;
+            m_Stroke = false;
+        }
+        return;
+    }
+
+    if (active && ImGui::IsMouseDown(ImGuiMouseButton_Left) && inside && (m_Tool == Tool::Pencil || m_Tool == Tool::Eraser)) {
         if (!m_Stroke) {
             PushUndo();
             m_Stroke = true;
         }
         if (m_Tool == Tool::Eraser) {
-            Sprite()->SetPixel(m_Frame, pixelX, pixelY, 0, 0, 0, 0);
+            PaintPixel(pixelX, pixelY, 0, 0, 0, 0, true);
         } else {
-            Sprite()->SetPixel(m_Frame, pixelX, pixelY, Channel(m_Color[0]), Channel(m_Color[1]), Channel(m_Color[2]), 255);
+            PaintPixel(pixelX, pixelY, Channel(m_Color[0]), Channel(m_Color[1]), Channel(m_Color[2]), Channel(m_Color[3]), true);
         }
     }
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {

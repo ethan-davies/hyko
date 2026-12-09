@@ -11,6 +11,7 @@
 #include <glm/vec4.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -563,6 +564,14 @@ struct ParticleEmitterComponent {
     friend bool operator==(const ParticleEmitterComponent&, const ParticleEmitterComponent&) = default;
 };
 
+// One 4-neighbor autotile. `frames[mask]` is the visual frame for that neighborhood.
+// Bits: North = 1, East = 2, South = 4, West = 8. Mask 0 is isolated, 15 is the center.
+struct AutoTileRule {
+    std::array<int, 16> frames{};
+
+    friend bool operator==(const AutoTileRule&, const AutoTileRule&) = default;
+};
+
 struct TilemapComponent {
     int columns = 16;
     int rows = 16;
@@ -570,6 +579,11 @@ struct TilemapComponent {
     // Frame index per cell, row-major, y up. -1 is empty.
     // Cell (0, 0) sits at the entity origin and extends by tileSize.
     std::vector<int> cells;
+    // Parallel to `cells` when autotile is in use. -1 is empty or hand-painted.
+    // A non-negative value is an index into `rules`. Empty means every cell is -1.
+    std::vector<int> terrain;
+    std::vector<AutoTileRule> rules;
+    bool autoTile = false;
     // Empty path draws nothing. `asset` is the loaded sprite file, when it resolved.
     std::string spritePath;
     SpriteHandle asset;
@@ -584,7 +598,10 @@ struct TilemapComponent {
 
     void Resize(int newColumns, int newRows);
     int Get(int x, int y) const;
+    // Writes the visual frame and marks the cell hand-painted when terrain is stored.
     void Set(int x, int y, int frame);
+    int TerrainAt(int x, int y) const;
+    void SetTerrainAt(int x, int y, int terrainId);
 };
 
 // Values a behavior exposes to the inspector. Only the active type is used.

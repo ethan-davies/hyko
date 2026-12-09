@@ -743,6 +743,30 @@ json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
             cells.push_back(cell);
         }
         tilemap["cells"] = std::move(cells);
+        if (entity.tilemap->autoTile) {
+            tilemap["autoTile"] = true;
+        }
+        if (!entity.tilemap->rules.empty()) {
+            json rules = json::array();
+            for (const AutoTileRule& rule : entity.tilemap->rules) {
+                json frames = json::array();
+                for (int frame : rule.frames) {
+                    frames.push_back(frame);
+                }
+                rules.push_back(std::move(frames));
+            }
+            tilemap["rules"] = std::move(rules);
+        }
+        const bool hasTerrain = std::any_of(entity.tilemap->terrain.begin(), entity.tilemap->terrain.end(), [](int id) {
+            return id >= 0;
+        });
+        if (hasTerrain) {
+            json terrain = json::array();
+            for (int id : entity.tilemap->terrain) {
+                terrain.push_back(id);
+            }
+            tilemap["terrain"] = std::move(terrain);
+        }
         node["tilemap"] = std::move(tilemap);
     }
 
@@ -1192,6 +1216,36 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
         }
         if (value.contains("maskBits") && value.at("maskBits").is_number_unsigned()) {
             tilemap.maskBits = value.at("maskBits").get<std::uint64_t>();
+        }
+        if (value.contains("autoTile") && value.at("autoTile").is_boolean()) {
+            tilemap.autoTile = value.at("autoTile").get<bool>();
+        }
+        if (value.contains("rules") && value.at("rules").is_array()) {
+            for (const json& ruleNode : value.at("rules")) {
+                if (!ruleNode.is_array()) {
+                    continue;
+                }
+                AutoTileRule rule;
+                const std::size_t count = std::min(ruleNode.size(), rule.frames.size());
+                for (std::size_t index = 0; index < count; ++index) {
+                    int frame = 0;
+                    if (ReadInt(ruleNode.at(index), frame)) {
+                        rule.frames[index] = frame;
+                    }
+                }
+                tilemap.rules.push_back(rule);
+            }
+        }
+        if (value.contains("terrain") && value.at("terrain").is_array()) {
+            const json& terrain = value.at("terrain");
+            tilemap.terrain.assign(tilemap.cells.size(), -1);
+            const std::size_t count = std::min(terrain.size(), tilemap.terrain.size());
+            for (std::size_t index = 0; index < count; ++index) {
+                int id = -1;
+                if (ReadInt(terrain.at(index), id)) {
+                    tilemap.terrain[index] = id;
+                }
+            }
         }
         if (!tilemap.spritePath.empty()) {
             tilemap.asset = ResolveSprite(assets, tilemap.spritePath, entity.name);

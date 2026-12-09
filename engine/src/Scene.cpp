@@ -105,17 +105,29 @@ void TilemapComponent::Resize(int newColumns, int newRows) {
     newRows = std::clamp(newRows, kMinMapSize, kMaxMapSize);
     if (newColumns == columns && newRows == rows &&
         static_cast<int>(cells.size()) == columns * rows) {
+        if (!terrain.empty() && terrain.size() != cells.size()) {
+            terrain.resize(cells.size(), -1);
+        }
         return;
     }
 
     std::vector<int> next(static_cast<std::size_t>(newColumns * newRows), -1);
+    const bool keepTerrain = !terrain.empty();
+    std::vector<int> nextTerrain;
+    if (keepTerrain) {
+        nextTerrain.assign(static_cast<std::size_t>(newColumns * newRows), -1);
+    }
     const int copyColumns = std::min(columns, newColumns);
     const int copyRows = std::min(rows, newRows);
     for (int y = 0; y < copyRows; ++y) {
         for (int x = 0; x < copyColumns; ++x) {
             const std::size_t source = static_cast<std::size_t>(y * columns + x);
+            const std::size_t dest = static_cast<std::size_t>(y * newColumns + x);
             if (source < cells.size()) {
-                next[static_cast<std::size_t>(y * newColumns + x)] = cells[source];
+                next[dest] = cells[source];
+            }
+            if (keepTerrain && source < terrain.size()) {
+                nextTerrain[dest] = terrain[source];
             }
         }
     }
@@ -123,6 +135,9 @@ void TilemapComponent::Resize(int newColumns, int newRows) {
     columns = newColumns;
     rows = newRows;
     cells = std::move(next);
+    if (keepTerrain) {
+        terrain = std::move(nextTerrain);
+    }
 }
 
 int TilemapComponent::Get(int x, int y) const {
@@ -145,6 +160,34 @@ void TilemapComponent::Set(int x, int y, int frame) {
         return;
     }
     cells[index] = frame;
+    if (index < terrain.size()) {
+        terrain[index] = -1;
+    }
+}
+
+int TilemapComponent::TerrainAt(int x, int y) const {
+    if (x < 0 || y < 0 || x >= columns || y >= rows) {
+        return -1;
+    }
+    const std::size_t index = static_cast<std::size_t>(y * columns + x);
+    if (index >= terrain.size()) {
+        return -1;
+    }
+    return terrain[index];
+}
+
+void TilemapComponent::SetTerrainAt(int x, int y, int terrainId) {
+    if (x < 0 || y < 0 || x >= columns || y >= rows) {
+        return;
+    }
+    const std::size_t count = static_cast<std::size_t>(columns * rows);
+    if (terrain.size() != count) {
+        std::vector<int> next(count, -1);
+        const std::size_t copy = std::min(terrain.size(), next.size());
+        std::copy_n(terrain.begin(), copy, next.begin());
+        terrain = std::move(next);
+    }
+    terrain[static_cast<std::size_t>(y * columns + x)] = terrainId;
 }
 
 void Scene::RebuildEntityIndex() {
@@ -913,10 +956,30 @@ bool SameSprite(const SpriteComponent& a, const SpriteComponent& b) {
         SameSubTexture(a.subTexture, b.subTexture);
 }
 
+int TerrainIdAt(const TilemapComponent& map, int index) {
+    if (index < 0 || static_cast<std::size_t>(index) >= map.terrain.size()) {
+        return -1;
+    }
+    return map.terrain[static_cast<std::size_t>(index)];
+}
+
+bool SameTerrain(const TilemapComponent& a, const TilemapComponent& b) {
+    const int count = a.columns * a.rows;
+    for (int index = 0; index < count; ++index) {
+        if (TerrainIdAt(a, index) != TerrainIdAt(b, index)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool SameTilemap(const TilemapComponent& a, const TilemapComponent& b) {
     return a.columns == b.columns && a.rows == b.rows && a.tileSize == b.tileSize && a.cells == b.cells &&
-        a.spritePath == b.spritePath && a.asset == b.asset && a.sortingLayer == b.sortingLayer &&
-        a.orderInLayer == b.orderInLayer;
+        SameTerrain(a, b) && a.rules == b.rules && a.autoTile == b.autoTile && a.spritePath == b.spritePath &&
+        a.asset == b.asset && a.sortingLayer == b.sortingLayer && a.orderInLayer == b.orderInLayer &&
+        a.generateColliders == b.generateColliders && a.colliderFriction == b.colliderFriction &&
+        a.colliderRestitution == b.colliderRestitution && a.categoryBits == b.categoryBits &&
+        a.maskBits == b.maskBits;
 }
 
 bool SameOptional(const std::optional<TransformComponent>& a, const std::optional<TransformComponent>& b) {

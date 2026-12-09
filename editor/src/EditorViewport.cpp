@@ -4,6 +4,7 @@
 
 #include "hyko/Shader.h"
 #include "hyko/SpriteAsset.h"
+#include "hyko/TilemapOps.h"
 
 #include <glad/gl.h>
 #include <imgui.h>
@@ -171,6 +172,30 @@ glm::quat RotationFromYawPitch(float yaw, float pitch) {
     glm::vec3 up;
     CameraAxes(yaw, pitch, forward, right, up);
     return glm::normalize(glm::quat_cast(glm::mat3(right, up, -forward)));
+}
+
+bool ToolButton(const char* label, bool active) {
+    if (active) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.46f, 0.86f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.27f, 0.53f, 0.92f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.16f, 0.40f, 0.78f, 1.0f));
+    } else {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.30f, 0.30f, 0.32f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.38f, 0.38f, 0.41f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.44f, 0.44f, 0.48f, 1.0f));
+    }
+    const bool pressed = ImGui::Button(label);
+    ImGui::PopStyleColor(3);
+    return pressed;
+}
+
+int FloorDiv(int value, int divisor) {
+    const int quotient = value / divisor;
+    const int remainder = value % divisor;
+    if (remainder != 0 && ((value < 0) != (divisor < 0))) {
+        return quotient - 1;
+    }
+    return quotient;
 }
 
 bool ModeButton(const char* label, bool active) {
@@ -395,65 +420,255 @@ bool Editor::TileEraseActive() const {
     return tiles != nullptr && entity->tilemap->tileSize > 0.0f;
 }
 
+void Editor::BeginPaintCapture() {
+    if (m_Playing || m_Capturing) {
+        return;
+    }
+    m_Capture = m_Checkpoint;
+    m_Capturing = true;
+}
+
+bool Editor::SelectedTileCell(int& x, int& y) const {
+    if (!MouseInViewport()) {
+        return false;
+    }
+    const hyko::Entity* entity = m_Scene.Find(m_Selected);
+    if (entity == nullptr || !entity->tilemap || entity->tilemap->tileSize <= 0.0f) {
+        return false;
+    }
+    glm::vec2 world(0.0f);
+    if (!MouseWorld(world)) {
+        return false;
+    }
+    const glm::vec2 local = m_Scene.WorldToLocal(entity->id, world);
+    x = static_cast<int>(std::floor(local.x / entity->tilemap->tileSize));
+    y = static_cast<int>(std::floor(local.y / entity->tilemap->tileSize));
+    return true;
+}
+
+namespace {
+
+std::vector<int> StampFrames(const hyko::SpriteAsset& tiles, int origin, int stampColumns, int stampRows) {
+    const int sheetColumns = std::max(1, tiles.Columns());
+    const int originColumn = origin % sheetColumns;
+    const int originRow = origin / sheetColumns;
+    std::vector<int> frames;
+    frames.reserve(static_cast<std::size_t>(std::max(stampColumns, 1) * std::max(stampRows, 1)));
+    for (int row = 0; row < stampRows; ++row) {
+        for (int column = 0; column < stampColumns; ++column) {
+            const int sheetColumn = originColumn + column;
+            const int frame = (originRow + row) * sheetColumns + sheetColumn;
+            if (sheetColumn >= sheetColumns || frame < 0 || frame >= tiles.FrameCount()) {
+                frames.push_back(-1);
+            } else {
+                frames.push_back(frame);
+            }
+        }
+    }
+    return frames;
+}
+
+}  // namespace
+
 void Editor::PaintTilemap() {
-    if (m_Playing || m_ViewportMode == ViewportMode::View3D) {
+    if (m_Playing || m_ViewportMode == ViewportMode::View3D || m_ActiveHandle != GizmoHandle::None) {
         m_PaintButton = -1;
-        return;
-    }
-    if (m_ActiveHandle != GizmoHandle::None) {
-        m_PaintButton = -1;
-        return;
-    }
-
-    const ImVec2 mouse = ImGui::GetMousePos();
-    const bool inside = mouse.x >= m_ViewportMin.x && mouse.x < m_ViewportMax.x && mouse.y >= m_ViewportMin.y &&
-        mouse.y < m_ViewportMax.y;
-
-    if (m_Panning || ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
-        m_PaintButton = -1;
-    } else if (m_PaintButton == 0 && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        m_PaintButton = -1;
-    } else if (m_PaintButton == 1 && !ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
-        m_PaintButton = -1;
-    } else if (m_PaintButton < 0 && m_ViewportHovered && inside && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        m_PaintButton = 0;
-    } else if (m_PaintButton < 0 && m_ViewportHovered && inside && TileEraseActive()) {
-        m_PaintButton = 1;
-    }
-
-    if (m_PaintButton < 0) {
+        m_StampPlaced = false;
         return;
     }
 
     hyko::Entity* entity = m_Scene.Find(m_Selected);
     const hyko::SpriteAsset* tiles = entity != nullptr && entity->tilemap ? m_Resources.Get(entity->tilemap->asset) : nullptr;
-    if (entity == nullptr || !entity->tilemap || tiles == nullptr) {
+    if (entity == nullptr || !entity->tilemap || tiles == nullptr || entity->tilemap->tileSize <= 0.0f) {
+        m_PaintButton = -1;
+        m_StampPlaced = false;
         return;
     }
     hyko::TilemapComponent& map = *entity->tilemap;
-    if (map.tileSize <= 0.0f) {
+
+    int cellX = 0;
+    int cellY = 0;
+    if (SelectedTileCell(cellX, cellY)) {
+        m_PaintCellX = cellX;
+        m_PaintCellY = cellY;
+        m_PaintHasCell = true;
+    } else {
+        m_PaintHasCell = false;
+    }
+
+    const bool inside = MouseInViewport();
+    const auto finishStroke = [this, &map, tiles]() {
+        const bool erase = m_PaintButton == 1;
+        const bool autotile = !erase && map.autoTile && !map.rules.empty() &&
+            (m_TileTool == TileTool::Brush || m_TileTool == TileTool::Rectangle || m_TileTool == TileTool::Bucket);
+        const int rule = map.rules.empty() ? 0 : std::clamp(m_ActiveRule, 0, static_cast<int>(map.rules.size()) - 1);
+        if (m_TileTool == TileTool::Rectangle) {
+            BeginPaintCapture();
+            if (erase) {
+                hyko::FillRect(map, m_PaintAnchorX, m_PaintAnchorY, m_PaintCellX, m_PaintCellY, -1);
+            } else if (autotile) {
+                hyko::FillRectTerrain(map, m_PaintAnchorX, m_PaintAnchorY, m_PaintCellX, m_PaintCellY, rule);
+            } else if (m_StampColumns > 1 || m_StampRows > 1) {
+                hyko::FillRectStamp(
+                    map,
+                    m_PaintAnchorX,
+                    m_PaintAnchorY,
+                    m_PaintCellX,
+                    m_PaintCellY,
+                    StampFrames(*tiles, m_StampFrame, m_StampColumns, m_StampRows),
+                    m_StampColumns,
+                    m_StampRows);
+            } else if (tiles->FrameCount() > 0) {
+                hyko::FillRect(map, m_PaintAnchorX, m_PaintAnchorY, m_PaintCellX, m_PaintCellY, std::clamp(m_BrushFrame, 0, tiles->FrameCount() - 1));
+            }
+        } else if (m_TileTool == TileTool::Bucket) {
+            BeginPaintCapture();
+            if (erase || !autotile) {
+                const int frame = erase || tiles->FrameCount() <= 0 ? -1 : std::clamp(m_BrushFrame, 0, tiles->FrameCount() - 1);
+                hyko::FloodFill(map, m_PaintAnchorX, m_PaintAnchorY, frame);
+            } else {
+                hyko::FloodFillTerrain(map, m_PaintAnchorX, m_PaintAnchorY, rule);
+            }
+        }
+    };
+
+    if (m_Panning || ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
+        m_PaintButton = -1;
+        m_StampPlaced = false;
+    } else if (m_PaintButton == 0 && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        finishStroke();
+        m_PaintButton = -1;
+        m_StampPlaced = false;
+    } else if (m_PaintButton == 1 && !ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+        finishStroke();
+        m_PaintButton = -1;
+        m_StampPlaced = false;
+    } else if (m_PaintButton < 0 && m_ViewportHovered && inside && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        m_PaintButton = 0;
+        m_PaintAnchorX = cellX;
+        m_PaintAnchorY = cellY;
+        m_StampPlaced = false;
+    } else if (m_PaintButton < 0 && m_ViewportHovered && inside && TileEraseActive()) {
+        m_PaintButton = 1;
+        m_PaintAnchorX = cellX;
+        m_PaintAnchorY = cellY;
+        m_StampPlaced = false;
+    }
+
+    if (m_PaintButton < 0 || !m_PaintHasCell) {
         return;
     }
 
-    const float viewW = m_ViewportMax.x - m_ViewportMin.x;
-    const float viewH = m_ViewportMax.y - m_ViewportMin.y;
-    if (viewW <= 0.0f || viewH <= 0.0f) {
+    const bool erase = m_PaintButton == 1;
+    const bool autotile = !erase && map.autoTile && !map.rules.empty() &&
+        (m_TileTool == TileTool::Brush || m_TileTool == TileTool::Rectangle || m_TileTool == TileTool::Bucket);
+    const int rule = map.rules.empty() ? 0 : std::clamp(m_ActiveRule, 0, static_cast<int>(map.rules.size()) - 1);
+    const int frame = tiles->FrameCount() > 0 ? std::clamp(m_BrushFrame, 0, tiles->FrameCount() - 1) : -1;
+
+    if (m_TileTool == TileTool::Eyedropper && !erase) {
+        const int picked = map.Get(m_PaintAnchorX, m_PaintAnchorY);
+        if (picked >= 0) {
+            m_BrushFrame = picked;
+            m_StampFrame = picked;
+            m_StampColumns = 1;
+            m_StampRows = 1;
+        }
+        const int terrain = map.TerrainAt(m_PaintAnchorX, m_PaintAnchorY);
+        if (terrain >= 0) {
+            m_ActiveRule = terrain;
+        }
         return;
     }
 
-    const glm::vec2 local(mouse.x - m_ViewportMin.x, mouse.y - m_ViewportMin.y);
-    glm::vec2 world(0.0f);
-    if (!m_Camera.ScreenToWorld(local, glm::vec2(viewW, viewH), world)) {
+    if (m_TileTool == TileTool::Rectangle || m_TileTool == TileTool::Bucket) {
+        BeginPaintCapture();
         return;
     }
-    const glm::vec2 mapLocal = m_Scene.WorldToLocal(entity->id, world);
-    const int x = static_cast<int>(std::floor(mapLocal.x / map.tileSize));
-    const int y = static_cast<int>(std::floor(mapLocal.y / map.tileSize));
-    int frame = -1;
-    if (m_PaintButton != 1 && tiles->FrameCount() > 0) {
-        frame = std::clamp(m_BrushFrame, 0, tiles->FrameCount() - 1);
+
+    BeginPaintCapture();
+    if (m_TileTool == TileTool::Stamp) {
+        const int stampColumns = std::max(1, m_StampColumns);
+        const int stampRows = std::max(1, m_StampRows);
+        const int columnStep = FloorDiv(cellX - m_PaintAnchorX, stampColumns);
+        const int rowStep = FloorDiv(m_PaintAnchorY - cellY, stampRows);
+        const int anchorX = m_PaintAnchorX + columnStep * stampColumns;
+        const int anchorY = m_PaintAnchorY - rowStep * stampRows;
+        if (m_StampPlaced && anchorX == m_StampLastX && anchorY == m_StampLastY) {
+            return;
+        }
+        m_StampPlaced = true;
+        m_StampLastX = anchorX;
+        m_StampLastY = anchorY;
+        if (erase) {
+            hyko::FillRect(map, anchorX, anchorY, anchorX + stampColumns - 1, anchorY - stampRows + 1, -1);
+        } else {
+            hyko::Stamp(map, anchorX, anchorY, StampFrames(*tiles, m_StampFrame, stampColumns, stampRows), stampColumns, stampRows);
+        }
+        return;
     }
-    map.Set(x, y, frame);
+
+    if (erase) {
+        hyko::EraseCell(map, cellX, cellY);
+    } else if (autotile) {
+        hyko::PaintTerrain(map, cellX, cellY, rule);
+    } else {
+        hyko::PaintCell(map, cellX, cellY, frame);
+    }
+}
+
+void Editor::DrawTilePreview() {
+    if (m_Playing || m_ViewportMode != ViewportMode::View2D || !m_PaintHasCell) {
+        return;
+    }
+    const hyko::Entity* entity = m_Scene.Find(m_Selected);
+    if (entity == nullptr || !entity->tilemap || entity->tilemap->tileSize <= 0.0f) {
+        return;
+    }
+    const hyko::TilemapComponent& map = *entity->tilemap;
+    const hyko::Scene::WorldTransform world = m_Scene.GetWorldTransform(entity->id);
+    const auto corner = [&](int x, int y) {
+        const glm::vec4 point = world.matrix * glm::vec4(x * map.tileSize, y * map.tileSize, 0.0f, 1.0f);
+        const glm::vec2 screen = WorldToViewport(glm::vec2(point));
+        return ImVec2(screen.x, screen.y);
+    };
+    const auto quad = [&](int x0, int y0, int x1, int y1, ImU32 fill, ImU32 line) {
+        const ImVec2 a = corner(x0, y0);
+        const ImVec2 b = corner(x1, y0);
+        const ImVec2 c = corner(x1, y1);
+        const ImVec2 d = corner(x0, y1);
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->PushClipRect(ImVec2(m_ViewportMin.x, m_ViewportMin.y), ImVec2(m_ViewportMax.x, m_ViewportMax.y), true);
+        draw->AddQuadFilled(a, b, c, d, fill);
+        draw->AddQuad(a, b, c, d, line, 1.5f);
+        draw->PopClipRect();
+    };
+
+    int x0 = m_PaintCellX;
+    int y0 = m_PaintCellY;
+    int x1 = x0 + 1;
+    int y1 = y0 + 1;
+    if (m_TileTool == TileTool::Rectangle && m_PaintButton >= 0) {
+        x0 = std::min(m_PaintAnchorX, m_PaintCellX);
+        y0 = std::min(m_PaintAnchorY, m_PaintCellY);
+        x1 = std::max(m_PaintAnchorX, m_PaintCellX) + 1;
+        y1 = std::max(m_PaintAnchorY, m_PaintCellY) + 1;
+    } else if (m_TileTool == TileTool::Stamp) {
+        int anchorX = m_PaintCellX;
+        int anchorY = m_PaintCellY;
+        if (m_PaintButton >= 0) {
+            const int stampColumns = std::max(1, m_StampColumns);
+            const int stampRows = std::max(1, m_StampRows);
+            const int columnStep = FloorDiv(m_PaintCellX - m_PaintAnchorX, stampColumns);
+            const int rowStep = FloorDiv(m_PaintAnchorY - m_PaintCellY, stampRows);
+            anchorX = m_PaintAnchorX + columnStep * stampColumns;
+            anchorY = m_PaintAnchorY - rowStep * stampRows;
+        }
+        x0 = anchorX;
+        x1 = anchorX + std::max(1, m_StampColumns);
+        y0 = anchorY - std::max(1, m_StampRows) + 1;
+        y1 = anchorY + 1;
+    }
+    quad(x0, y0, x1, y1, IM_COL32(80, 180, 255, 48), IM_COL32(80, 200, 255, 220));
 }
 
 void Editor::DrawViewport() {
@@ -537,12 +752,42 @@ void Editor::DrawViewport() {
                 ImGui::SetTooltip("Play");
             }
         }
+        const hyko::Entity* tileEntity = m_Scene.Find(m_Selected);
+        const bool tileTools = !m_Playing && m_ViewportMode == ViewportMode::View2D && tileEntity != nullptr && tileEntity->tilemap;
+        const char* toolLabels[] = {"Brush", "Rect", "Fill", "Pick", "Stamp"};
+        const char* toolTips[] = {
+            "Paint one tile. Ctrl+right-click erases.",
+            "Drag a rectangle. A multi-tile selection is tiled across it.",
+            "Fill a connected region.",
+            "Pick the tile under the cursor.",
+            "Stamp the palette selection. Dragging tiles the stamp.",
+        };
+        const TileTool toolValues[] = {TileTool::Brush, TileTool::Rectangle, TileTool::Bucket, TileTool::Eyedropper, TileTool::Stamp};
+        float toolsWidth = 0.0f;
+        if (tileTools) {
+            const ImGuiStyle& style = ImGui::GetStyle();
+            for (const char* label : toolLabels) {
+                toolsWidth += ImGui::CalcTextSize(label).x + style.FramePadding.x * 2.0f + style.ItemSpacing.x;
+            }
+        }
         const float modeWidth = ImGui::GetFrameHeight() * 2.15f * 2.0f + ImGui::GetStyle().ItemSpacing.x;
-        const float modeX = ImGui::GetWindowWidth() - modeWidth - ImGui::GetStyle().WindowPadding.x;
+        const float rightWidth = modeWidth + toolsWidth;
+        const float modeX = ImGui::GetWindowWidth() - rightWidth - ImGui::GetStyle().WindowPadding.x;
         if (modeX > ImGui::GetCursorPosX()) {
             ImGui::SameLine(modeX);
         } else {
             ImGui::SameLine();
+        }
+        if (tileTools) {
+            for (int index = 0; index < 5; ++index) {
+                if (ToolButton(toolLabels[index], m_TileTool == toolValues[index])) {
+                    m_TileTool = toolValues[index];
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", toolTips[index]);
+                }
+                ImGui::SameLine();
+            }
         }
         if (ModeButton("2D", m_ViewportMode == ViewportMode::View2D)) {
             m_ViewportMode = ViewportMode::View2D;
@@ -608,6 +853,7 @@ void Editor::DrawViewport() {
                 DrawCameraFrames();
                 if (m_ViewportMode == ViewportMode::View2D) {
                     DrawGizmos();
+                    DrawTilePreview();
                     if (imageClicked && !m_HandledViewportClick && m_ActiveHandle == GizmoHandle::None && !m_Panning) {
                         OnViewportClick();
                     }

@@ -70,6 +70,7 @@ private:
 
     enum class PendingAction { None, NewScene, Open, OpenRecent, Exit, NewProject, OpenProject };
     enum class FileDialog { None, Open, Save };
+    enum class TileTool { Brush, Rectangle, Bucket, Eyedropper, Stamp };
     enum class ProjectPrompt { None, Required, Create };
     enum class FolderRequest { None, CreateLocation, OpenProject, ExportGame };
 
@@ -145,6 +146,11 @@ private:
     void UpdateEditorCamera();
     void UpdateGizmos();
     void PaintTilemap();
+    void DrawTilePreview();
+    void ServiceImportMap();
+    void ImportMap(const std::filesystem::path& path);
+    bool SelectedTileCell(int& x, int& y) const;
+    void BeginPaintCapture();
     void RenderScene();
     void RenderUi();
     void DrawDockspace();
@@ -338,6 +344,23 @@ private:
     hyko::EntityId m_NameEditId = hyko::kNullEntity;
     bool m_RenameFocus = false;
     int m_BrushFrame = 0;
+    TileTool m_TileTool = TileTool::Brush;
+    int m_ActiveRule = 0;
+    int m_RuleMask = 0;
+    int m_StampFrame = 0;
+    int m_StampColumns = 1;
+    int m_StampRows = 1;
+    bool m_PaletteDragging = false;
+    int m_PaletteAnchorFrame = 0;
+    int m_PaintAnchorX = 0;
+    int m_PaintAnchorY = 0;
+    int m_PaintCellX = 0;
+    int m_PaintCellY = 0;
+    bool m_PaintHasCell = false;
+    int m_StampLastX = 0;
+    int m_StampLastY = 0;
+    bool m_StampPlaced = false;
+    bool m_ImportMapRequested = false;
     int m_LayerEdit = -1;
     char m_LayerEditText[64] = {};
     char m_NewLayer[64] = {};

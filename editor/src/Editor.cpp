@@ -237,6 +237,7 @@ void Editor::Run() {
 
         m_SpriteEditor.ServiceDialogs();
         ServiceFileDialog();
+        ServiceImportMap();
         ServicePrefabDialog();
         ServiceFolderPicker();
         PollScriptBuild();
@@ -500,6 +501,9 @@ void Editor::DrawDockspace() {
             if (ImGui::MenuItem("Open Scene...", "Ctrl+O", false, hasProject)) {
                 Request(PendingAction::Open);
             }
+            if (ImGui::MenuItem("Import Map...", nullptr, false, hasProject && !m_Playing)) {
+                m_ImportMapRequested = true;
+            }
             if (ImGui::BeginMenu("Open Recent", hasProject && !m_Recent.empty())) {
                 bool any = false;
                 for (const std::filesystem::path& path : m_Recent) {
@@ -752,6 +756,7 @@ void Editor::AfterHistory() {
     m_NameEditId = hyko::kNullEntity;
     m_ActiveHandle = GizmoHandle::None;
     m_PaintButton = -1;
+    m_StampPlaced = false;
     m_Capturing = false;
     StoreCheckpoint();
 }

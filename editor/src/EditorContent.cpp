@@ -3,11 +3,17 @@
 #include "EditorUtil.h"
 #include "NativeFileDialog.h"
 
+#include "hyko/Log.h"
+#include "hyko/MapImport.h"
 #include "hyko/Sound.h"
 #include "hyko/SpriteAsset.h"
 #include "hyko/Texture.h"
 
+#include <nlohmann/json.hpp>
+
 #include <imgui.h>
+
+#include <fstream>
 
 #include <algorithm>
 #include <cctype>
@@ -302,6 +308,9 @@ void Editor::DrawContentBrowser() {
                 if (sound != nullptr) {
                     m_Audio.Play(*sound, 1.0f, entry.path.filename().string());
                 }
+            } else if (LowerExtension(entry.path) == ".tmj" || LowerExtension(entry.path) == ".tmx" ||
+                LowerExtension(entry.path) == ".ldtk") {
+                ImportMap(entry.path);
             } else if (LowerExtension(entry.path) == ".hyko") {
                 m_RecentTarget = entry.path;
                 Request(PendingAction::OpenRecent);
@@ -365,4 +374,217 @@ void Editor::DrawContentBrowser() {
     }
     ImGui::EndChild();
     ImGui::End();
+}
+
+namespace {
+
+bool InsideDirectory(const std::filesystem::path& path, const std::filesystem::path& root) {
+    std::error_code error;
+    const std::filesystem::path relative = std::filesystem::relative(path, root, error);
+    return !error && !relative.empty() && relative != "." && !PathEscapes(relative);
+}
+
+std::filesystem::path UniqueFile(const std::filesystem::path& directory, const std::filesystem::path& name) {
+    std::filesystem::path path = directory / name;
+    std::error_code error;
+    const std::string stem = name.stem().string();
+    const std::string extension = name.extension().string();
+    for (int index = 2; std::filesystem::exists(path, error) && !error && index < 10000; ++index) {
+        path = directory / (stem + " " + std::to_string(index) + extension);
+    }
+    return path;
+}
+
+void WriteSpriteGrid(const std::filesystem::path& image, int frameWidth, int frameHeight, int columns, int rows, bool replaceGrid) {
+    std::filesystem::path meta = image;
+    meta.replace_extension(".meta");
+    nlohmann::json document = nlohmann::json::object();
+    std::error_code error;
+    if (std::filesystem::exists(meta, error) && !error) {
+        std::ifstream in(meta);
+        try {
+            document = nlohmann::json::parse(in);
+        } catch (const nlohmann::json::exception&) {
+            document = nlohmann::json::object();
+        }
+        const int existingWidth = document.value("frameWidth", 0);
+        const int existingHeight = document.value("frameHeight", 0);
+        const int existingColumns = document.value("columns", 0);
+        const int existingRows = document.value("rows", 0);
+        if (existingWidth == frameWidth && existingHeight == frameHeight && existingColumns == columns && existingRows == rows) {
+            return;
+        }
+        if (!replaceGrid) {
+            hyko::Warn("Sprite {} already has a different grid, so the tileset image was left unchanged", image.generic_string());
+            return;
+        }
+    }
+    document["version"] = 2;
+    document["frameWidth"] = frameWidth;
+    document["frameHeight"] = frameHeight;
+    document["columns"] = columns;
+    document["rows"] = rows;
+    if (!document.contains("pixelsPerUnit")) {
+        document["pixelsPerUnit"] = hyko::kMapPixelsPerUnit;
+    }
+    if (!document.contains("pivot")) {
+        document["pivot"] = nlohmann::json::array({0.5f, 0.5f});
+    }
+    if (!document.contains("filter")) {
+        document["filter"] = "nearest";
+    }
+    if (!document.contains("animations")) {
+        document["animations"] = nlohmann::json::array();
+    }
+    std::ofstream out(meta, std::ios::binary);
+    if (!out) {
+        hyko::Warn("Could not write sprite metadata {}", meta.generic_string());
+        return;
+    }
+    out << document.dump(2) << '\n';
+}
+
+}  // namespace
+
+void Editor::ServiceImportMap() {
+    if (!m_ImportMapRequested) {
+        return;
+    }
+    m_ImportMapRequested = false;
+    if (!m_Project || m_Playing) {
+        return;
+    }
+    const std::optional<std::filesystem::path> chosen = hyko::OpenNativeFile(
+        {{"Tile map", "*.tmj;*.tmx;*.ldtk"}}, m_Project->Root());
+    if (!chosen) {
+        return;
+    }
+    ImportMap(*chosen);
+}
+
+void Editor::ImportMap(const std::filesystem::path& path) {
+    if (!m_Project || m_Playing) {
+        hyko::Warn("Leave play mode before importing a map");
+        return;
+    }
+    const hyko::ImportedMap imported = hyko::ImportMap(path);
+    for (const std::string& warning : imported.warnings) {
+        hyko::Warn("{}", warning);
+    }
+    if (!imported.ok) {
+        hyko::Error("Could not import {}", path.generic_string());
+        return;
+    }
+
+    const std::filesystem::path sprites = m_Project->Sprites();
+    std::error_code error;
+    std::filesystem::create_directories(sprites, error);
+    std::vector<hyko::SpriteHandle> handles(imported.tilesets.size());
+    std::vector<std::filesystem::path> images(imported.tilesets.size());
+    for (std::size_t index = 0; index < imported.tilesets.size(); ++index) {
+        const hyko::ImportedTileset& tileset = imported.tilesets[index];
+        if (tileset.image.empty() || !std::filesystem::exists(tileset.image, error) || error) {
+            hyko::Warn("Tileset image for {} was not found", tileset.name.empty() ? path.filename().string() : tileset.name);
+            continue;
+        }
+        std::filesystem::path image = tileset.image;
+        const bool inside = InsideDirectory(image, m_Project->Root()) || image == m_Project->Root();
+        if (!inside) {
+            image = UniqueFile(sprites, tileset.image.filename());
+            std::filesystem::copy_file(tileset.image, image, std::filesystem::copy_options::overwrite_existing, error);
+            if (error) {
+                hyko::Warn("Could not copy {}", tileset.image.generic_string());
+                continue;
+            }
+        }
+        const bool packed = tileset.margin != 0 || tileset.spacing != 0;
+        if (packed) {
+            const std::filesystem::path destination = UniqueFile(sprites, image.stem().string() + "_packed.png");
+            std::string packError;
+            if (!hyko::PackTilesetImage(
+                    image, tileset.tileWidth, tileset.tileHeight, tileset.columns, tileset.rows, tileset.margin, tileset.spacing, destination, packError)) {
+                hyko::Warn("{}", packError.empty() ? "Could not pack tileset" : packError);
+            } else {
+                image = destination;
+            }
+        }
+        WriteSpriteGrid(image, tileset.tileWidth, tileset.tileHeight, std::max(1, tileset.columns), std::max(1, tileset.rows), !inside || packed);
+        handles[index] = m_Resources.LoadSprite(image);
+        images[index] = image;
+    }
+
+    const std::string rootName = imported.name.empty() ? path.stem().string() : imported.name;
+    const hyko::EntityId root = m_Scene.CreateEntity(rootName.empty() ? "Map" : rootName);
+    std::vector<hyko::EntityId> levels;
+    if (imported.levels.size() <= 1) {
+        if (hyko::Entity* entity = m_Scene.Find(root); entity != nullptr && entity->transform && !imported.levels.empty()) {
+            entity->transform->position = glm::vec3(imported.levels.front().position, 0.0f);
+        }
+        levels.push_back(root);
+    } else {
+        for (const hyko::ImportedLevel& level : imported.levels) {
+            const hyko::EntityId id = m_Scene.CreateEntity(level.name.empty() ? "Level" : level.name, root);
+            if (hyko::Entity* entity = m_Scene.Find(id); entity != nullptr && entity->transform) {
+                entity->transform->position = glm::vec3(level.position, 0.0f);
+            }
+            levels.push_back(id);
+        }
+    }
+
+    for (const hyko::ImportedTileLayer& layer : imported.layers) {
+        const int levelIndex = levels.empty() ? 0 : std::clamp(layer.level, 0, static_cast<int>(levels.size()) - 1);
+        const hyko::EntityId parent = levels.empty() ? root : levels[static_cast<std::size_t>(levelIndex)];
+        const hyko::EntityId id = m_Scene.CreateEntity(layer.name.empty() ? "Tilemap" : layer.name, parent);
+        if (!m_Scene.AddComponent(id, hyko::ComponentType::Tilemap)) {
+            continue;
+        }
+        hyko::Entity* entity = m_Scene.Find(id);
+        if (entity == nullptr || !entity->tilemap) {
+            continue;
+        }
+        hyko::TilemapComponent& tilemap = *entity->tilemap;
+        tilemap.columns = std::max(1, layer.columns);
+        tilemap.rows = std::max(1, layer.rows);
+        tilemap.cells = layer.cells;
+        if (tilemap.cells.size() != static_cast<std::size_t>(tilemap.columns * tilemap.rows)) {
+            tilemap.cells.assign(static_cast<std::size_t>(tilemap.columns * tilemap.rows), -1);
+        }
+        tilemap.orderInLayer = layer.order;
+        float pixelsPerUnit = hyko::kMapPixelsPerUnit;
+        if (layer.tileset >= 0 && layer.tileset < static_cast<int>(handles.size()) && !handles[static_cast<std::size_t>(layer.tileset)].IsNull()) {
+            const hyko::SpriteHandle handle = handles[static_cast<std::size_t>(layer.tileset)];
+            tilemap.asset = handle;
+            tilemap.spritePath = MakeAssetId(images[static_cast<std::size_t>(layer.tileset)]);
+            if (const hyko::SpriteAsset* sprite = m_Resources.Get(handle)) {
+                pixelsPerUnit = std::max(sprite->Metadata().pixelsPerUnit, 0.01f);
+            }
+        }
+        tilemap.tileSize = layer.tileSize * (hyko::kMapPixelsPerUnit / pixelsPerUnit);
+    }
+
+    for (const hyko::ImportedObject& object : imported.objects) {
+        const int levelIndex = levels.empty() ? 0 : std::clamp(object.level, 0, static_cast<int>(levels.size()) - 1);
+        const hyko::EntityId parent = levels.empty() ? root : levels[static_cast<std::size_t>(levelIndex)];
+        const hyko::EntityId id = m_Scene.CreateEntity(object.name.empty() ? "Object" : object.name, parent);
+        if (hyko::Entity* entity = m_Scene.Find(id); entity != nullptr && entity->transform) {
+            entity->transform->position = glm::vec3(object.position, 0.0f);
+        }
+        if (object.frame < 0 || object.tileset < 0 || object.tileset >= static_cast<int>(handles.size())) {
+            continue;
+        }
+        const hyko::SpriteHandle handle = handles[static_cast<std::size_t>(object.tileset)];
+        if (handle.IsNull() || !m_Scene.AddComponent(id, hyko::ComponentType::Sprite)) {
+            continue;
+        }
+        hyko::Entity* entity = m_Scene.Find(id);
+        if (entity == nullptr || !entity->sprite) {
+            continue;
+        }
+        entity->sprite->asset = handle;
+        entity->sprite->spritePath = MakeAssetId(images[static_cast<std::size_t>(object.tileset)]);
+        entity->sprite->frame = object.frame;
+        entity->sprite->animation.clear();
+    }
+
+    m_Selected = root;
 }

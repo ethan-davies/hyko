@@ -32,7 +32,7 @@ public:
     bool Save();
 
 private:
-    enum class Tool { Pencil, Eraser, Eyedropper };
+    enum class Tool { Pencil, Eraser, Eyedropper, Bucket, Line, Rectangle, Ellipse, Marquee };
     enum class Browse { None, Open, Save, Import };
     enum class Prompt { None, NewSprite, Open, OpenFile, Close };
 
@@ -58,6 +58,12 @@ private:
     const hyko::SpriteAsset* Sprite() const;
     // Unloads a sprite that was never saved. A saved sprite stays in the manager.
     void DropUnsaved();
+    void PaintPixel(int x, int y, std::uint8_t red, std::uint8_t green, std::uint8_t blue, std::uint8_t alpha, bool refresh);
+    void CommitShape();
+    void FloodAt(int x, int y);
+    void DrawSwatches();
+    bool InSelection(int x, int y) const;
+    void BlitSelection(int destX, int destY);
 
     hyko::ResourceManager* m_Resources = nullptr;
     std::filesystem::path m_AssetsRoot;
@@ -66,7 +72,27 @@ private:
     bool m_Open = false;
     bool m_Focused = false;
     Tool m_Tool = Tool::Pencil;
-    float m_Color[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    float m_Color[4] = {0.00f, 0.00f, 0.00f, 1.0f};
+    bool m_MirrorX = false;
+    bool m_MirrorY = false;
+    bool m_OnionSkin = false;
+    bool m_ShapeDrag = false;
+    int m_ShapeX0 = 0;
+    int m_ShapeY0 = 0;
+    int m_ShapeX1 = 0;
+    int m_ShapeY1 = 0;
+    bool m_Selecting = false;
+    bool m_HasSelection = false;
+    int m_SelX = 0;
+    int m_SelY = 0;
+    int m_SelW = 0;
+    int m_SelH = 0;
+    bool m_Moving = false;
+    int m_MoveX = 0;
+    int m_MoveY = 0;
+    int m_GrabX = 0;
+    int m_GrabY = 0;
+    std::vector<unsigned char> m_MovePixels;
     int m_Frame = 0;
     int m_Zoom = 16;
     bool m_Stroke = false;

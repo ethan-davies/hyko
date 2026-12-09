@@ -33,6 +33,8 @@ add_library(hyko STATIC
     src/SpriteAsset.cpp
     src/SpriteSheet.cpp
     src/Texture.cpp
+    src/TilemapOps.cpp
+    src/MapImport.cpp
     src/Window.cpp
 )
 
@@ -49,7 +51,7 @@ file(TO_CMAKE_PATH "${CMAKE_SOURCE_DIR}/assets" HYKO_ASSET_DIR)
 target_compile_definitions(hyko PUBLIC "HYKO_ASSET_DIR=\"${HYKO_ASSET_DIR}\"")
 
 target_link_libraries(hyko PUBLIC glm::glm box2d::box2d)
-target_link_libraries(hyko PRIVATE glfw glad nlohmann_json::nlohmann_json)
+target_link_libraries(hyko PRIVATE glfw glad nlohmann_json::nlohmann_json zlibstatic)
 target_link_libraries(hyko PUBLIC hyko_miniaudio)
 
 if(MSVC)

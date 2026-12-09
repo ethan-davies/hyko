@@ -3,6 +3,7 @@
 #include "hyko/SpriteSheet.h"
 
 #include <glm/vec2.hpp>
+#include <glm/vec4.hpp>
 
 #include <cstdint>
 #include <filesystem>
@@ -25,6 +26,8 @@ struct SpriteMetadata {
     SpriteFilter filter = SpriteFilter::Nearest;
     std::string defaultClip;
     std::string notes;
+    // Empty uses the editor's built-in swatches. Stored only after the user edits them.
+    std::vector<glm::vec4> palette;
 };
 
 // A named loop inside a sprite file. `frames` are indices into the sprite's grid.
@@ -64,7 +67,9 @@ public:
     TextureRegion Frame(int index) const;
     const unsigned char* Pixels(int frame) const;
 
-    void SetPixel(int frame, int x, int y, std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a);
+    void SetPixel(int frame, int x, int y, std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a, bool refresh = true);
+    // Uploads the current frames after a batch of SetPixel calls with refresh left false.
+    void RefreshTexture();
     bool GetPixel(int frame, int x, int y, std::uint8_t& r, std::uint8_t& g, std::uint8_t& b, std::uint8_t& a) const;
 
     bool AddFrame();
