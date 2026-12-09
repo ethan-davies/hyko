@@ -6,6 +6,7 @@
 #include "hyko/Font.h"
 #include "hyko/Log.h"
 #include "hyko/Camera.h"
+#include "hyko/Lighting2D.h"
 #include "hyko/PhysicsWorld.h"
 #include "hyko/Prefab.h"
 #include "hyko/Renderer2D.h"
@@ -154,7 +155,8 @@ public:
         , m_MeshShader(m_Resources.LoadShader(
               hyko::AssetPath("shaders/mesh.vert"),
               hyko::AssetPath("shaders/mesh.frag")))
-        , m_Renderer3D(m_Resources, m_MeshShader) {
+        , m_Renderer3D(m_Resources, m_MeshShader)
+        , m_Lighting2D(m_Resources) {
         std::error_code error;
         const std::filesystem::path audioSettings = AudioSettingsFile(m_Config);
         if (std::filesystem::is_regular_file(audioSettings, error) && !error) {
@@ -258,10 +260,21 @@ protected:
             m_Renderer.Begin(pass.camera, resetStats);
             resetStats = false;
             m_Scene.Render(m_Renderer, m_Resources);
-            if (pass.drawUi && m_Font) {
-                m_Scene.RenderUi(m_Renderer, *m_Font, pass.camera, &m_Resources);
-            }
             m_Renderer.End();
+            m_Lighting2D.RenderAndComposite(
+                m_Scene,
+                pass.camera,
+                m_Renderer,
+                m_Resources,
+                pass.x,
+                pass.y,
+                pass.width,
+                pass.height);
+            if (pass.drawUi && m_Font) {
+                m_Renderer.Begin(pass.camera, false);
+                m_Scene.RenderUi(m_Renderer, *m_Font, pass.camera, &m_Resources);
+                m_Renderer.End();
+            }
         }
         glDisable(GL_SCISSOR_TEST);
         glViewport(0, 0, fbW, fbH);
@@ -419,6 +432,7 @@ private:
     hyko::Renderer2D m_Renderer;
     hyko::ShaderHandle m_MeshShader;
     hyko::Renderer3D m_Renderer3D;
+    hyko::Lighting2D m_Lighting2D;
     hyko::AudioEngine m_Audio;
     std::unique_ptr<hyko::Font> m_Font;
     std::unique_ptr<hyko::PhysicsWorld> m_Physics;

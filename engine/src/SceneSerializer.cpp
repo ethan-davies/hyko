@@ -697,6 +697,9 @@ json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
         sprite["order"] = entity.sprite->orderInLayer;
         sprite["flipX"] = entity.sprite->flipX;
         sprite["flipY"] = entity.sprite->flipY;
+        if (!entity.sprite->normalMapPath.empty()) {
+            sprite["normalMap"] = entity.sprite->normalMapPath;
+        }
         node["sprite"] = std::move(sprite);
     }
 
@@ -874,6 +877,57 @@ json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
         node["camera"] = std::move(camera);
     }
 
+    if (entity.camera2D) {
+        json cam2d;
+        const Camera2DControllerComponent& c = *entity.camera2D;
+        if (c.followTarget != kNullEntity) {
+            cam2d["followTarget"] = c.followTarget;
+        }
+        cam2d["followOffset"] = WriteVec2(c.followOffset);
+        cam2d["smoothTime"] = c.smoothTime;
+        cam2d["deadzone"] = WriteVec2(c.deadzone);
+        cam2d["clampToBounds"] = c.clampToBounds;
+        cam2d["boundsMin"] = WriteVec2(c.boundsMin);
+        cam2d["boundsMax"] = WriteVec2(c.boundsMax);
+        cam2d["traumaDecay"] = c.traumaDecay;
+        cam2d["maxShakeOffset"] = c.maxShakeOffset;
+        cam2d["maxShakeAngleDegrees"] = c.maxShakeAngleDegrees;
+        cam2d["shakeFrequency"] = c.shakeFrequency;
+        cam2d["pixelPerfect"] = c.pixelPerfect;
+        cam2d["pixelsPerUnit"] = c.pixelsPerUnit;
+        node["camera2d"] = std::move(cam2d);
+    }
+
+    if (entity.light2D) {
+        json light;
+        const Light2DComponent& l = *entity.light2D;
+        light["type"] = l.type == Light2DType::Spot ? "spot" : "point";
+        light["color"] = WriteVec3(l.color);
+        light["intensity"] = l.intensity;
+        light["radius"] = l.radius;
+        light["falloff"] = l.falloff;
+        light["innerAngleDegrees"] = l.innerAngleDegrees;
+        light["outerAngleDegrees"] = l.outerAngleDegrees;
+        light["castShadows"] = l.castShadows;
+        light["zHeight"] = l.zHeight;
+        node["light2d"] = std::move(light);
+    }
+
+    if (entity.shadowCaster2D) {
+        json caster;
+        const ShadowCaster2DComponent& s = *entity.shadowCaster2D;
+        caster["offset"] = WriteVec2(s.offset);
+        caster["halfExtents"] = WriteVec2(s.halfExtents);
+        if (!s.points.empty()) {
+            json pts = json::array();
+            for (const glm::vec2& p : s.points) {
+                pts.push_back(WriteVec2(p));
+            }
+            caster["points"] = std::move(pts);
+        }
+        node["shadowCaster2d"] = std::move(caster);
+    }
+
     if (entity.mesh) {
         json mesh;
         mesh["primitive"] = MeshPrimitiveName(entity.mesh->primitive);
@@ -1037,6 +1091,10 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
         }
         if (value.contains("flipY") && value.at("flipY").is_boolean()) {
             sprite.flipY = value.at("flipY").get<bool>();
+        }
+        sprite.normalMapPath = ReadString(value, "normalMap");
+        if (!sprite.normalMapPath.empty() && assets.textureFromId) {
+            sprite.normalMap = assets.textureFromId(sprite.normalMapPath);
         }
         if (!sprite.spritePath.empty()) {
             sprite.asset = ResolveSprite(assets, sprite.spritePath, entity.name);
@@ -1404,6 +1462,107 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
         entity.camera = camera;
     }
 
+    if (node.contains("camera2d") && node.at("camera2d").is_object()) {
+        Camera2DControllerComponent cam2d;
+        const json& value = node.at("camera2d");
+        if (value.contains("followTarget")) {
+            EntityId target = kNullEntity;
+            if (ReadId(value.at("followTarget"), target)) {
+                cam2d.followTarget = target;
+            }
+        }
+        if (value.contains("followOffset")) {
+            ReadVec2(value.at("followOffset"), cam2d.followOffset);
+        }
+        if (value.contains("smoothTime") && value.at("smoothTime").is_number()) {
+            cam2d.smoothTime = value.at("smoothTime").get<float>();
+        }
+        if (value.contains("deadzone")) {
+            ReadVec2(value.at("deadzone"), cam2d.deadzone);
+        }
+        if (value.contains("clampToBounds") && value.at("clampToBounds").is_boolean()) {
+            cam2d.clampToBounds = value.at("clampToBounds").get<bool>();
+        }
+        if (value.contains("boundsMin")) {
+            ReadVec2(value.at("boundsMin"), cam2d.boundsMin);
+        }
+        if (value.contains("boundsMax")) {
+            ReadVec2(value.at("boundsMax"), cam2d.boundsMax);
+        }
+        if (value.contains("traumaDecay") && value.at("traumaDecay").is_number()) {
+            cam2d.traumaDecay = value.at("traumaDecay").get<float>();
+        }
+        if (value.contains("maxShakeOffset") && value.at("maxShakeOffset").is_number()) {
+            cam2d.maxShakeOffset = value.at("maxShakeOffset").get<float>();
+        }
+        if (value.contains("maxShakeAngleDegrees") && value.at("maxShakeAngleDegrees").is_number()) {
+            cam2d.maxShakeAngleDegrees = value.at("maxShakeAngleDegrees").get<float>();
+        }
+        if (value.contains("shakeFrequency") && value.at("shakeFrequency").is_number()) {
+            cam2d.shakeFrequency = value.at("shakeFrequency").get<float>();
+        }
+        if (value.contains("pixelPerfect") && value.at("pixelPerfect").is_boolean()) {
+            cam2d.pixelPerfect = value.at("pixelPerfect").get<bool>();
+        }
+        if (value.contains("pixelsPerUnit") && value.at("pixelsPerUnit").is_number()) {
+            cam2d.pixelsPerUnit = value.at("pixelsPerUnit").get<float>();
+        }
+        entity.camera2D = cam2d;
+    }
+
+    if (node.contains("light2d") && node.at("light2d").is_object()) {
+        Light2DComponent light;
+        const json& value = node.at("light2d");
+        if (ReadString(value, "type") == "spot") {
+            light.type = Light2DType::Spot;
+        }
+        if (value.contains("color")) {
+            ReadVec3(value.at("color"), light.color, 1.0f);
+        }
+        if (value.contains("intensity") && value.at("intensity").is_number()) {
+            light.intensity = value.at("intensity").get<float>();
+        }
+        if (value.contains("radius") && value.at("radius").is_number()) {
+            light.radius = value.at("radius").get<float>();
+        }
+        if (value.contains("falloff") && value.at("falloff").is_number()) {
+            light.falloff = value.at("falloff").get<float>();
+        }
+        if (value.contains("innerAngleDegrees") && value.at("innerAngleDegrees").is_number()) {
+            light.innerAngleDegrees = value.at("innerAngleDegrees").get<float>();
+        }
+        if (value.contains("outerAngleDegrees") && value.at("outerAngleDegrees").is_number()) {
+            light.outerAngleDegrees = value.at("outerAngleDegrees").get<float>();
+        }
+        if (value.contains("castShadows") && value.at("castShadows").is_boolean()) {
+            light.castShadows = value.at("castShadows").get<bool>();
+        }
+        if (value.contains("zHeight") && value.at("zHeight").is_number()) {
+            light.zHeight = value.at("zHeight").get<float>();
+        }
+        entity.light2D = light;
+    }
+
+    if (node.contains("shadowCaster2d") && node.at("shadowCaster2d").is_object()) {
+        ShadowCaster2DComponent caster;
+        const json& value = node.at("shadowCaster2d");
+        if (value.contains("offset")) {
+            ReadVec2(value.at("offset"), caster.offset);
+        }
+        if (value.contains("halfExtents")) {
+            ReadVec2(value.at("halfExtents"), caster.halfExtents);
+        }
+        if (value.contains("points") && value.at("points").is_array()) {
+            for (const json& pt : value.at("points")) {
+                glm::vec2 parsed(0.0f);
+                if (ReadVec2(pt, parsed)) {
+                    caster.points.push_back(parsed);
+                }
+            }
+        }
+        entity.shadowCaster2D = std::move(caster);
+    }
+
     if (node.contains("particles") && node.at("particles").is_object()) {
         ParticleEmitterComponent emitter;
         const json& value = node.at("particles");
@@ -1600,6 +1759,12 @@ bool SaveScene(
     physics2d["gravity"] = WriteVec2(scene.Physics2D().gravity);
     physics2d["fixedDeltaTime"] = scene.Physics2D().fixedDeltaTime;
     doc["physics2d"] = std::move(physics2d);
+    json lighting2d;
+    lighting2d["enabled"] = scene.Lighting2D().enabled;
+    lighting2d["ambientColor"] = WriteVec3(scene.Lighting2D().ambientColor);
+    lighting2d["ambientIntensity"] = scene.Lighting2D().ambientIntensity;
+    lighting2d["enableShadows"] = scene.Lighting2D().enableShadows;
+    doc["lighting2d"] = std::move(lighting2d);
     doc["layers"] = std::move(layers);
     doc["entities"] = std::move(entities);
 
@@ -1740,6 +1905,23 @@ bool LoadScene(Scene& scene, const std::filesystem::path& path, const SceneAsset
             }
         }
         scene.SetPhysics2D(physics2d);
+        Lighting2DSettings lighting2d;
+        if (doc.contains("lighting2d") && doc.at("lighting2d").is_object()) {
+            const json& l = doc.at("lighting2d");
+            if (l.contains("enabled") && l.at("enabled").is_boolean()) {
+                lighting2d.enabled = l.at("enabled").get<bool>();
+            }
+            if (l.contains("ambientColor")) {
+                ReadVec3(l.at("ambientColor"), lighting2d.ambientColor, 0.2f);
+            }
+            if (l.contains("ambientIntensity") && l.at("ambientIntensity").is_number()) {
+                lighting2d.ambientIntensity = l.at("ambientIntensity").get<float>();
+            }
+            if (l.contains("enableShadows") && l.at("enableShadows").is_boolean()) {
+                lighting2d.enableShadows = l.at("enableShadows").get<bool>();
+            }
+        }
+        scene.SetLighting2D(lighting2d);
         return true;
     } catch (const json::exception& ex) {
         Error("Could not read scene {}: {}", path.generic_string(), ex.what());

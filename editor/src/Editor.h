@@ -19,6 +19,7 @@
 #include "hyko/Framebuffer.h"
 #include "hyko/Log.h"
 #include "hyko/PhysicsWorld.h"
+#include "hyko/Lighting2D.h"
 #include "hyko/Renderer2D.h"
 #include "hyko/Renderer3D.h"
 #include "hyko/ResourceManager.h"
@@ -212,6 +213,7 @@ private:
     hyko::Framebuffer m_Framebuffer;
     hyko::Renderer2D m_Renderer;
     hyko::Renderer3D m_Renderer3D;
+    hyko::Lighting2D m_Lighting2D;
     hyko::Scene m_Scene;
     hyko::ScriptRuntime m_Scripts;
     std::unique_ptr<hyko::PhysicsWorld> m_Physics;

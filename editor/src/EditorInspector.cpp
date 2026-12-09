@@ -745,6 +745,112 @@ void Editor::DrawProperties() {
             ImGui::PopID();
         }
 
+        if (entity->camera2D) {
+            ImGui::PushID("Camera2DController");
+            const SectionMenu menu = DrawSectionHeader("Camera 2D Controller", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::Camera2DController);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->camera2D = hyko::Camera2DControllerComponent{};
+                }
+                hyko::Camera2DControllerComponent& ctrl = *entity->camera2D;
+                ImGui::SeparatorText("Target Follow");
+                const char* preview = "(None)";
+                if (const hyko::Entity* target = m_Scene.Find(ctrl.followTarget)) {
+                    preview = target->name.c_str();
+                }
+                if (ImGui::BeginCombo("Target", preview)) {
+                    if (ImGui::Selectable("(None)", ctrl.followTarget == hyko::kNullEntity)) {
+                        ctrl.followTarget = hyko::kNullEntity;
+                    }
+                    for (const hyko::Entity& candidate : m_Scene.Entities()) {
+                        if (candidate.id == entity->id) {
+                            continue;
+                        }
+                        const bool selected = candidate.id == ctrl.followTarget;
+                        ImGui::PushID(static_cast<int>(candidate.id));
+                        if (ImGui::Selectable(candidate.name.c_str(), selected)) {
+                            ctrl.followTarget = candidate.id;
+                        }
+                        if (selected) {
+                            ImGui::SetItemDefaultFocus();
+                        }
+                        ImGui::PopID();
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::DragFloat2("Follow Offset", &ctrl.followOffset.x, 0.05f);
+                ImGui::DragFloat("Smooth Time", &ctrl.smoothTime, 0.01f, 0.0f, 5.0f, "%.2f s");
+                ImGui::DragFloat2("Deadzone", &ctrl.deadzone.x, 0.05f, 0.0f, 100.0f);
+
+                ImGui::SeparatorText("World Bounds");
+                ImGui::Checkbox("Clamp to Bounds", &ctrl.clampToBounds);
+                if (ctrl.clampToBounds) {
+                    ImGui::DragFloat2("Bounds Min", &ctrl.boundsMin.x, 0.1f);
+                    ImGui::DragFloat2("Bounds Max", &ctrl.boundsMax.x, 0.1f);
+                }
+
+                ImGui::SeparatorText("Screen Shake");
+                ImGui::DragFloat("Trauma Decay", &ctrl.traumaDecay, 0.05f, 0.0f, 20.0f);
+                ImGui::DragFloat("Max Offset", &ctrl.maxShakeOffset, 0.02f, 0.0f, 10.0f);
+                ImGui::DragFloat("Max Angle", &ctrl.maxShakeAngleDegrees, 0.1f, 0.0f, 45.0f, "%.1f deg");
+                ImGui::DragFloat("Frequency", &ctrl.shakeFrequency, 0.5f, 1.0f, 100.0f);
+
+                ImGui::SeparatorText("Pixel Perfect");
+                ImGui::Checkbox("Snap to Pixel Grid", &ctrl.pixelPerfect);
+                if (ctrl.pixelPerfect) {
+                    ImGui::DragFloat("Pixels Per Unit", &ctrl.pixelsPerUnit, 1.0f, 1.0f, 512.0f, "%.1f");
+                }
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->light2D) {
+            ImGui::PushID("Light2D");
+            const SectionMenu menu = DrawSectionHeader("Light 2D", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::Light2D);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->light2D = hyko::Light2DComponent{};
+                }
+                hyko::Light2DComponent& light = *entity->light2D;
+                const char* types[] = {"Point", "Spot"};
+                int typeIdx = static_cast<int>(light.type);
+                if (ImGui::Combo("Type", &typeIdx, types, 2)) {
+                    light.type = static_cast<hyko::Light2DType>(typeIdx);
+                }
+                ImGui::ColorEdit3("Color", &light.color.x);
+                ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, 20.0f);
+                ImGui::DragFloat("Radius", &light.radius, 0.1f, 0.05f, 200.0f);
+                ImGui::DragFloat("Falloff", &light.falloff, 0.05f, 0.05f, 10.0f);
+                if (light.type == hyko::Light2DType::Spot) {
+                    ImGui::DragFloat("Inner Angle", &light.innerAngleDegrees, 0.5f, 0.0f, 180.0f, "%.1f deg");
+                    ImGui::DragFloat("Outer Angle", &light.outerAngleDegrees, 0.5f, 0.0f, 180.0f, "%.1f deg");
+                }
+                ImGui::Checkbox("Cast Shadows", &light.castShadows);
+                ImGui::DragFloat("Z Height", &light.zHeight, 0.05f, 0.05f, 20.0f);
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->shadowCaster2D) {
+            ImGui::PushID("ShadowCaster2D");
+            const SectionMenu menu = DrawSectionHeader("Shadow Caster 2D", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::ShadowCaster2D);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->shadowCaster2D = hyko::ShadowCaster2DComponent{};
+                }
+                hyko::ShadowCaster2DComponent& caster = *entity->shadowCaster2D;
+                ImGui::DragFloat2("Offset", &caster.offset.x, 0.05f);
+                ImGui::DragFloat2("Half Extents", &caster.halfExtents.x, 0.05f, 0.01f, 100.0f);
+            }
+            ImGui::PopID();
+        }
+
         if (entity->particles) {
             ImGui::PushID("Particles");
             if (m_Playing) {
@@ -1484,6 +1590,24 @@ void Editor::DrawProperties() {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::Sprite);
                 }
             }
+            if (!entity->camera2D && matches("Camera 2D Controller")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Camera 2D Controller")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::Camera2DController);
+                }
+            }
+            if (!entity->light2D && matches("Light 2D")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Light 2D")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::Light2D);
+                }
+            }
+            if (!entity->shadowCaster2D && matches("Shadow Caster 2D")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Shadow Caster 2D")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::ShadowCaster2D);
+                }
+            }
             if (!entity->collider && matches("Box Collider")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Box Collider")) {
@@ -1785,6 +1909,17 @@ void Editor::DrawViewportSettings() {
         if (m_Renderer.ReloadShader()) {
             hyko::Info("Shader reloaded");
         }
+    }
+
+    ImGui::SeparatorText("2D Lighting");
+    hyko::Lighting2DSettings lighting = m_Scene.Lighting2D();
+    bool lightingChanged = false;
+    lightingChanged |= ImGui::Checkbox("Enable 2D Lighting", &lighting.enabled);
+    lightingChanged |= ImGui::ColorEdit3("Ambient Color", &lighting.ambientColor.x);
+    lightingChanged |= ImGui::DragFloat("Ambient Intensity", &lighting.ambientIntensity, 0.02f, 0.0f, 5.0f);
+    lightingChanged |= ImGui::Checkbox("Enable 2D Shadows", &lighting.enableShadows);
+    if (lightingChanged) {
+        m_Scene.SetLighting2D(lighting);
     }
     ImGui::End();
 }

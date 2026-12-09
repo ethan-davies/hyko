@@ -15,6 +15,7 @@ add_library(hyko STATIC
     src/Font.cpp
     src/Framebuffer.cpp
     src/Input.cpp
+    src/Lighting2D.cpp
     src/Log.cpp
     src/Camera.cpp
     src/cgltf.c

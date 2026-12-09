@@ -67,6 +67,9 @@ enum class ComponentType {
     CapsuleCollider2D,
     PolygonCollider2D,
     Joint2D,
+    Camera2DController,
+    Light2D,
+    ShadowCaster2D,
 };
 
 // Pointer state for the frame, filled by the editor while playing.
@@ -102,6 +105,9 @@ struct Entity {
     std::optional<AnimatorComponent> animator;
     std::optional<UiComponent> ui;
     std::optional<CameraComponent> camera;
+    std::optional<Camera2DControllerComponent> camera2D;
+    std::optional<Light2DComponent> light2D;
+    std::optional<ShadowCaster2DComponent> shadowCaster2D;
     std::optional<MeshComponent> mesh;
     std::optional<MaterialComponent> material;
     std::optional<AudioSourceComponent> audioSource;
@@ -186,6 +192,10 @@ public:
     void SetLayers(std::vector<SortingLayer> layers);
     const Physics2DSettings& Physics2D() const { return m_Physics2D; }
     void SetPhysics2D(const Physics2DSettings& settings) { m_Physics2D = settings; }
+    const Lighting2DSettings& Lighting2D() const { return m_Lighting2D; }
+    void SetLighting2D(const Lighting2DSettings& settings) { m_Lighting2D = settings; }
+    // Adds trauma in [0, 1] to `cameraEntity` (or the primary camera when kNullEntity).
+    bool AddCameraShake(EntityId cameraEntity, float trauma);
     bool AddLayer(const std::string& name);
     bool RenameLayer(const std::string& from, const std::string& to);
     bool RemoveLayer(const std::string& name);
@@ -287,6 +297,7 @@ private:
     void DrawShape(const Entity& entity, Renderer2D& renderer) const;
     void DrawParticles(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const;
     void AdvanceAnimators();
+    void UpdateCamera2D(float dt, const Camera* view);
     void UpdateUi(const ActionMap* actions, const Camera* view, EventBus* events);
 
     struct Particle {
@@ -310,6 +321,7 @@ private:
     std::unordered_map<EntityId, std::size_t> m_EntityIndex;
     std::vector<SortingLayer> m_Layers{SortingLayer{"Default"}};
     Physics2DSettings m_Physics2D;
+    Lighting2DSettings m_Lighting2D;
     EntityId m_NextId = 1;
     ViewportPointer m_Pointer;
     EntityId m_UiFocus = kNullEntity;

@@ -92,7 +92,8 @@ Editor::Editor(bool smoke)
           m_Resources.LoadShader(hyko::AssetPath("shaders/quad.vert"), hyko::AssetPath("shaders/quad.frag")))
     , m_Renderer3D(
           m_Resources,
-          m_Resources.LoadShader(hyko::AssetPath("shaders/mesh.vert"), hyko::AssetPath("shaders/mesh.frag"))) {
+          m_Resources.LoadShader(hyko::AssetPath("shaders/mesh.vert"), hyko::AssetPath("shaders/mesh.frag")))
+    , m_Lighting2D(m_Resources) {
     m_GridShader = m_Resources.LoadShader(hyko::AssetPath("shaders/grid.vert"), hyko::AssetPath("shaders/grid.frag"));
     glGenVertexArrays(1, &m_GridVao);
     m_Window.SetEventBus(&m_Events);
@@ -355,6 +356,7 @@ void Editor::RenderScene() {
         m_Scene.Render(m_Renderer, m_Resources, m_HiddenLayers);
         DrawColliderOverlay(m_Camera);
         m_Renderer.End();
+        m_Lighting2D.RenderAndComposite(m_Scene, m_Camera, m_Renderer, m_Resources, 0, 0, width, height);
 
         if (m_ShowUiInViewport && m_Font) {
             const hyko::Camera gameView = GameCamera(width, height);
@@ -385,10 +387,21 @@ void Editor::RenderScene() {
             m_Scene.Render(m_Renderer, m_Resources, m_HiddenLayers);
             DrawColliderOverlay(pass.camera);
             DrawAnimatorLabels(pass.camera);
-            if (pass.drawUi && m_Font) {
-                m_Scene.RenderUi(m_Renderer, *m_Font, pass.camera, &m_Resources);
-            }
             m_Renderer.End();
+            m_Lighting2D.RenderAndComposite(
+                m_Scene,
+                pass.camera,
+                m_Renderer,
+                m_Resources,
+                pass.x,
+                pass.y,
+                pass.width,
+                pass.height);
+            if (pass.drawUi && m_Font) {
+                m_Renderer.Begin(pass.camera, false);
+                m_Scene.RenderUi(m_Renderer, *m_Font, pass.camera, &m_Resources);
+                m_Renderer.End();
+            }
         }
         glDisable(GL_SCISSOR_TEST);
         glViewport(0, 0, width, height);

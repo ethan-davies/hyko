@@ -480,6 +480,24 @@ bool Scene::AddComponent(EntityId id, ComponentType type) {
         }
         entity->audioSource = AudioSourceComponent{};
         return true;
+    case ComponentType::Camera2DController:
+        if (entity->camera2D) {
+            return false;
+        }
+        entity->camera2D = Camera2DControllerComponent{};
+        return true;
+    case ComponentType::Light2D:
+        if (entity->light2D) {
+            return false;
+        }
+        entity->light2D = Light2DComponent{};
+        return true;
+    case ComponentType::ShadowCaster2D:
+        if (entity->shadowCaster2D) {
+            return false;
+        }
+        entity->shadowCaster2D = ShadowCaster2DComponent{};
+        return true;
     }
     return false;
 }
@@ -593,6 +611,24 @@ bool Scene::RemoveComponent(EntityId id, ComponentType type) {
             return false;
         }
         entity->audioSource.reset();
+        return true;
+    case ComponentType::Camera2DController:
+        if (!entity->camera2D) {
+            return false;
+        }
+        entity->camera2D.reset();
+        return true;
+    case ComponentType::Light2D:
+        if (!entity->light2D) {
+            return false;
+        }
+        entity->light2D.reset();
+        return true;
+    case ComponentType::ShadowCaster2D:
+        if (!entity->shadowCaster2D) {
+            return false;
+        }
+        entity->shadowCaster2D.reset();
         return true;
     }
     return false;
@@ -873,7 +909,8 @@ bool SameSprite(const SpriteComponent& a, const SpriteComponent& b) {
     return a.tint == b.tint && a.spritePath == b.spritePath && a.asset == b.asset && a.animation == b.animation &&
         a.frame == b.frame && a.framesPerSecond == b.framesPerSecond && a.accumulator == b.accumulator &&
         a.sortingLayer == b.sortingLayer && a.orderInLayer == b.orderInLayer && a.flipX == b.flipX &&
-        a.flipY == b.flipY && SameSubTexture(a.subTexture, b.subTexture);
+        a.flipY == b.flipY && a.normalMapPath == b.normalMapPath && a.normalMap == b.normalMap &&
+        SameSubTexture(a.subTexture, b.subTexture);
 }
 
 bool SameTilemap(const TilemapComponent& a, const TilemapComponent& b) {
@@ -962,6 +999,9 @@ bool SameEntity(const Entity& a, const Entity& b) {
     if (!SameOptional(a.camera, b.camera)) {
         return false;
     }
+    if (a.camera2D != b.camera2D || a.light2D != b.light2D || a.shadowCaster2D != b.shadowCaster2D) {
+        return false;
+    }
     if (a.particles.has_value() != b.particles.has_value() || (a.particles && !(*a.particles == *b.particles))) {
         return false;
     }
@@ -975,7 +1015,7 @@ bool SameEntity(const Entity& a, const Entity& b) {
 
 bool Scene::operator==(const Scene& other) const {
     if (m_NextId != other.m_NextId || m_Entities.size() != other.m_Entities.size() || m_Layers != other.m_Layers ||
-        m_Physics2D != other.m_Physics2D) {
+        m_Physics2D != other.m_Physics2D || m_Lighting2D != other.m_Lighting2D) {
         return false;
     }
     for (std::size_t index = 0; index < m_Entities.size(); ++index) {
@@ -1050,8 +1090,23 @@ std::vector<CameraPass> Scene::CameraPasses(int framebufferWidth, int framebuffe
             continue;
         }
         const WorldTransform world = GetWorldTransform(entity.id);
+        glm::vec3 camPos = world.position;
+        glm::quat camRot = world.rotation;
+        if (entity.camera2D) {
+            camPos.x += entity.camera2D->shakeOffset.x;
+            camPos.y += entity.camera2D->shakeOffset.y;
+            if (entity.camera2D->shakeAngleRadians != 0.0f) {
+                camRot = camRot * glm::angleAxis(entity.camera2D->shakeAngleRadians, glm::vec3(0.0f, 0.0f, 1.0f));
+            }
+            if (entity.camera2D->pixelPerfect && entity.camera2D->pixelsPerUnit > 0.0f &&
+                entity.camera->projection == ProjectionMode::Orthographic) {
+                const float ppu = entity.camera2D->pixelsPerUnit;
+                camPos.x = std::round(camPos.x * ppu) / ppu;
+                camPos.y = std::round(camPos.y * ppu) / ppu;
+            }
+        }
         Ranked item;
-        item.pass.camera.Configure(*entity.camera, world.position, world.rotation, pixels.width, pixels.height);
+        item.pass.camera.Configure(*entity.camera, camPos, camRot, pixels.width, pixels.height);
         item.pass.id = entity.id;
         item.pass.x = pixels.x;
         item.pass.y = pixels.y;
@@ -1289,7 +1344,134 @@ void Scene::Update(
     }
 
     SimulateParticles(dt);
+    UpdateCamera2D(dt, view);
     UpdateUi(actions, view, events);
+}
+
+bool Scene::AddCameraShake(EntityId cameraEntity, float trauma) {
+    if (trauma <= 0.0f) {
+        return false;
+    }
+    Entity* target = nullptr;
+    if (cameraEntity != kNullEntity) {
+        target = Find(cameraEntity);
+    } else {
+        for (Entity& entity : m_Entities) {
+            if (entity.camera && entity.camera->primary && IsActiveInHierarchy(entity.id)) {
+                target = &entity;
+                break;
+            }
+        }
+        if (target == nullptr) {
+            for (Entity& entity : m_Entities) {
+                if (entity.camera && IsActiveInHierarchy(entity.id)) {
+                    target = &entity;
+                    break;
+                }
+            }
+        }
+    }
+    if (target == nullptr || !target->camera2D) {
+        return false;
+    }
+    target->camera2D->trauma = std::clamp(target->camera2D->trauma + trauma, 0.0f, 1.0f);
+    return true;
+}
+
+void Scene::UpdateCamera2D(float dt, const Camera* view) {
+    if (dt <= 0.0f) {
+        return;
+    }
+    for (Entity& entity : m_Entities) {
+        if (!entity.camera2D || !entity.transform || !IsActiveInHierarchy(entity.id)) {
+            continue;
+        }
+        Camera2DControllerComponent& ctrl = *entity.camera2D;
+        const WorldTransform camWorld = GetWorldTransform(entity.id);
+        glm::vec2 camXY(camWorld.position.x, camWorld.position.y);
+        bool moved = false;
+
+        if (ctrl.followTarget != kNullEntity) {
+            const Entity* target = Find(ctrl.followTarget);
+            if (target != nullptr && IsActiveInHierarchy(target->id)) {
+                const WorldTransform targetWorld = GetWorldTransform(target->id);
+                const glm::vec2 targetXY = glm::vec2(targetWorld.position.x, targetWorld.position.y) + ctrl.followOffset;
+                const glm::vec2 delta = targetXY - camXY;
+                glm::vec2 desired = camXY;
+                const float dzX = std::max(0.0f, ctrl.deadzone.x);
+                const float dzY = std::max(0.0f, ctrl.deadzone.y);
+                if (std::abs(delta.x) > dzX) {
+                    desired.x = targetXY.x - (delta.x > 0.0f ? dzX : -dzX);
+                }
+                if (std::abs(delta.y) > dzY) {
+                    desired.y = targetXY.y - (delta.y > 0.0f ? dzY : -dzY);
+                }
+                if (ctrl.smoothTime <= 0.0f) {
+                    camXY = desired;
+                } else {
+                    const float alpha = 1.0f - std::exp(-dt / ctrl.smoothTime);
+                    camXY = glm::mix(camXY, desired, alpha);
+                }
+                moved = true;
+            }
+        }
+
+        if (ctrl.clampToBounds) {
+            float halfW = 0.0f;
+            float halfH = 0.0f;
+            if (entity.camera && entity.camera->projection == ProjectionMode::Orthographic) {
+                halfH = entity.camera->orthographicSize;
+                const float aspect = (view != nullptr && view->Aspect() > 0.0f) ? view->Aspect() : (16.0f / 9.0f);
+                halfW = halfH * aspect;
+            }
+            const float minX = ctrl.boundsMin.x + halfW;
+            const float maxX = ctrl.boundsMax.x - halfW;
+            if (minX <= maxX) {
+                camXY.x = std::clamp(camXY.x, minX, maxX);
+            } else {
+                camXY.x = 0.5f * (ctrl.boundsMin.x + ctrl.boundsMax.x);
+            }
+            const float minY = ctrl.boundsMin.y + halfH;
+            const float maxY = ctrl.boundsMax.y - halfH;
+            if (minY <= maxY) {
+                camXY.y = std::clamp(camXY.y, minY, maxY);
+            } else {
+                camXY.y = 0.5f * (ctrl.boundsMin.y + ctrl.boundsMax.y);
+            }
+            moved = true;
+        }
+
+        if (moved) {
+            if (entity.parent == kNullEntity) {
+                entity.transform->position.x = camXY.x;
+                entity.transform->position.y = camXY.y;
+            } else {
+                glm::mat4 worldMat = camWorld.matrix;
+                worldMat[3].x = camXY.x;
+                worldMat[3].y = camXY.y;
+                SetWorldTransform(entity.id, worldMat);
+            }
+        }
+
+        if (ctrl.trauma > 0.0f) {
+            ctrl.shakeTime += dt;
+            const float shake = ctrl.trauma * ctrl.trauma;
+            const float t = ctrl.shakeTime * std::max(0.0f, ctrl.shakeFrequency);
+            const float nx = std::sin(t * 1.0f) * 0.6f + std::sin(t * 2.37f + 1.3f) * 0.4f;
+            const float ny = std::cos(t * 1.13f + 0.7f) * 0.6f + std::sin(t * 2.71f + 2.1f) * 0.4f;
+            const float na = std::sin(t * 1.41f + 3.1f) * 0.6f + std::cos(t * 2.19f + 0.5f) * 0.4f;
+            ctrl.shakeOffset = glm::vec2(nx, ny) * (ctrl.maxShakeOffset * shake);
+            ctrl.shakeAngleRadians = glm::radians(ctrl.maxShakeAngleDegrees) * shake * na;
+            ctrl.trauma = std::max(0.0f, ctrl.trauma - std::max(0.0f, ctrl.traumaDecay) * dt);
+            if (ctrl.trauma <= 0.0f) {
+                ctrl.shakeOffset = glm::vec2(0.0f);
+                ctrl.shakeAngleRadians = 0.0f;
+            }
+        } else {
+            ctrl.shakeOffset = glm::vec2(0.0f);
+            ctrl.shakeAngleRadians = 0.0f;
+        }
+    }
 }
 
 std::vector<Drawable> Scene::Drawables(std::span<const std::string> hidden) const {
@@ -2063,6 +2245,12 @@ void Scene::BeginPlay() {
         if (entity.audioSource) {
             entity.audioSource->voice = {};
             entity.audioSource->started = false;
+        }
+        if (entity.camera2D) {
+            entity.camera2D->trauma = 0.0f;
+            entity.camera2D->shakeTime = 0.0f;
+            entity.camera2D->shakeOffset = glm::vec2(0.0f);
+            entity.camera2D->shakeAngleRadians = 0.0f;
         }
     }
 }

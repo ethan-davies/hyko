@@ -390,6 +390,14 @@ struct ScriptRuntime::Impl {
     int GetVelocity(EntityId id, HykoVec2* out);
     void Raycast(const HykoVec2* origin, const HykoVec2* translation, HykoRayHit* out) const;
     void SetGravity2D(const HykoVec2* gravity);
+    void AddCameraShake(EntityId camera, float trauma);
+    void SetCameraFollowTarget(EntityId camera, EntityId target);
+    void SetCameraBounds(EntityId camera, const HykoVec2* min, const HykoVec2* max, int enabled);
+    void SetCameraPixelPerfect(EntityId camera, int enabled, float pixelsPerUnit);
+    void SetLight2DColor(EntityId id, const HykoVec3* color);
+    void SetLight2DIntensity(EntityId id, float intensity);
+    void SetLight2DRadius(EntityId id, float radius);
+    void SetAmbientLight2D(const HykoVec3* color, float intensity, int enabled);
     int GetGravity2D(HykoVec2* out) const;
     void RaycastMasked2D(const HykoVec2* origin, const HykoVec2* translation, std::uint64_t maskBits, HykoRayHit* out) const;
     int RaycastAll2D(const HykoVec2* origin, const HykoVec2* translation, std::uint64_t maskBits, HykoRayHit* out, int capacity) const;
@@ -554,6 +562,30 @@ void ScriptRuntime::Impl::BuildHost() {
     };
     host.setGravity2D = [](void* user, const HykoVec2* gravity) {
         static_cast<Impl*>(user)->SetGravity2D(gravity);
+    };
+    host.addCameraShake = [](void* user, EntityId camera, float trauma) {
+        static_cast<Impl*>(user)->AddCameraShake(camera, trauma);
+    };
+    host.setCameraFollowTarget = [](void* user, EntityId camera, EntityId target) {
+        static_cast<Impl*>(user)->SetCameraFollowTarget(camera, target);
+    };
+    host.setCameraBounds = [](void* user, EntityId camera, const HykoVec2* min, const HykoVec2* max, int enabled) {
+        static_cast<Impl*>(user)->SetCameraBounds(camera, min, max, enabled);
+    };
+    host.setCameraPixelPerfect = [](void* user, EntityId camera, int enabled, float pixelsPerUnit) {
+        static_cast<Impl*>(user)->SetCameraPixelPerfect(camera, enabled, pixelsPerUnit);
+    };
+    host.setLight2DColor = [](void* user, EntityId id, const HykoVec3* color) {
+        static_cast<Impl*>(user)->SetLight2DColor(id, color);
+    };
+    host.setLight2DIntensity = [](void* user, EntityId id, float intensity) {
+        static_cast<Impl*>(user)->SetLight2DIntensity(id, intensity);
+    };
+    host.setLight2DRadius = [](void* user, EntityId id, float radius) {
+        static_cast<Impl*>(user)->SetLight2DRadius(id, radius);
+    };
+    host.setAmbientLight2D = [](void* user, const HykoVec3* color, float intensity, int enabled) {
+        static_cast<Impl*>(user)->SetAmbientLight2D(color, intensity, enabled);
     };
     host.getGravity2D = [](void* user, HykoVec2* out) {
         return static_cast<Impl*>(user)->GetGravity2D(out);
@@ -2153,6 +2185,110 @@ void ScriptRuntime::Impl::SetGravity2D(const HykoVec2* gravity) {
     services.physics->SetGravity(glm::vec2(gravity->x, gravity->y));
 }
 
+void ScriptRuntime::Impl::AddCameraShake(EntityId camera, float trauma) {
+    if (services.scene == nullptr) {
+        return;
+    }
+    services.scene->AddCameraShake(camera, trauma);
+}
+
+void ScriptRuntime::Impl::SetCameraFollowTarget(EntityId camera, EntityId target) {
+    if (services.scene == nullptr) {
+        return;
+    }
+    Entity* cam = camera != kNullEntity ? services.scene->Find(camera) : nullptr;
+    if (cam == nullptr) {
+        if (const Entity* primary = services.scene->PrimaryCamera()) {
+            cam = services.scene->Find(primary->id);
+        }
+    }
+    if (cam == nullptr || !cam->camera2D) {
+        return;
+    }
+    cam->camera2D->followTarget = target;
+}
+
+void ScriptRuntime::Impl::SetCameraBounds(EntityId camera, const HykoVec2* min, const HykoVec2* max, int enabled) {
+    if (services.scene == nullptr || min == nullptr || max == nullptr) {
+        return;
+    }
+    Entity* cam = camera != kNullEntity ? services.scene->Find(camera) : nullptr;
+    if (cam == nullptr) {
+        if (const Entity* primary = services.scene->PrimaryCamera()) {
+            cam = services.scene->Find(primary->id);
+        }
+    }
+    if (cam == nullptr || !cam->camera2D) {
+        return;
+    }
+    cam->camera2D->clampToBounds = enabled != 0;
+    cam->camera2D->boundsMin = glm::vec2(min->x, min->y);
+    cam->camera2D->boundsMax = glm::vec2(max->x, max->y);
+}
+
+void ScriptRuntime::Impl::SetCameraPixelPerfect(EntityId camera, int enabled, float pixelsPerUnit) {
+    if (services.scene == nullptr) {
+        return;
+    }
+    Entity* cam = camera != kNullEntity ? services.scene->Find(camera) : nullptr;
+    if (cam == nullptr) {
+        if (const Entity* primary = services.scene->PrimaryCamera()) {
+            cam = services.scene->Find(primary->id);
+        }
+    }
+    if (cam == nullptr || !cam->camera2D) {
+        return;
+    }
+    cam->camera2D->pixelPerfect = enabled != 0;
+    if (pixelsPerUnit > 0.0f) {
+        cam->camera2D->pixelsPerUnit = pixelsPerUnit;
+    }
+}
+
+void ScriptRuntime::Impl::SetLight2DColor(EntityId id, const HykoVec3* color) {
+    if (services.scene == nullptr || color == nullptr) {
+        return;
+    }
+    Entity* entity = services.scene->Find(id);
+    if (entity == nullptr || !entity->light2D) {
+        return;
+    }
+    entity->light2D->color = glm::vec3(color->x, color->y, color->z);
+}
+
+void ScriptRuntime::Impl::SetLight2DIntensity(EntityId id, float intensity) {
+    if (services.scene == nullptr) {
+        return;
+    }
+    Entity* entity = services.scene->Find(id);
+    if (entity == nullptr || !entity->light2D) {
+        return;
+    }
+    entity->light2D->intensity = std::max(0.0f, intensity);
+}
+
+void ScriptRuntime::Impl::SetLight2DRadius(EntityId id, float radius) {
+    if (services.scene == nullptr) {
+        return;
+    }
+    Entity* entity = services.scene->Find(id);
+    if (entity == nullptr || !entity->light2D) {
+        return;
+    }
+    entity->light2D->radius = std::max(0.0f, radius);
+}
+
+void ScriptRuntime::Impl::SetAmbientLight2D(const HykoVec3* color, float intensity, int enabled) {
+    if (services.scene == nullptr || color == nullptr) {
+        return;
+    }
+    Lighting2DSettings settings = services.scene->Lighting2D();
+    settings.ambientColor = glm::vec3(color->x, color->y, color->z);
+    settings.ambientIntensity = std::max(0.0f, intensity);
+    settings.enabled = enabled != 0;
+    services.scene->SetLighting2D(settings);
+}
+
 int ScriptRuntime::Impl::GetGravity2D(HykoVec2* out) const {
     if (out == nullptr || services.physics == nullptr) {
         return 0;
@@ -2593,6 +2729,12 @@ int ScriptRuntime::Impl::HasComponent(EntityId id, int type) const {
         return entity->polygonCollider.has_value() ? 1 : 0;
     case ComponentType::Joint2D:
         return entity->joint2D.has_value() ? 1 : 0;
+    case ComponentType::Camera2DController:
+        return entity->camera2D.has_value() ? 1 : 0;
+    case ComponentType::Light2D:
+        return entity->light2D.has_value() ? 1 : 0;
+    case ComponentType::ShadowCaster2D:
+        return entity->shadowCaster2D.has_value() ? 1 : 0;
     }
     return 0;
 }

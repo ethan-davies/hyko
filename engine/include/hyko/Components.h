@@ -56,6 +56,9 @@ struct SpriteComponent {
     int orderInLayer = 0;
     bool flipX = false;
     bool flipY = false;
+    // Optional tangent-space normal map used by 2D lighting.
+    std::string normalMapPath;
+    TextureHandle normalMap;
     // Direct texture for callers that are not using a sprite file. Ignored while `asset` resolves.
     SubTexture subTexture;
 };
@@ -451,6 +454,84 @@ struct CameraComponent {
 
     // Empty when the rect covers less than one pixel.
     ViewportPixels PixelRect(int framebufferWidth, int framebufferHeight) const;
+};
+
+// Built-in 2D camera controller helpers: smooth target follow with deadzone,
+// world-bounds clamping, trauma-based screen shake, and pixel-perfect snapping.
+// Runtime shake fields are excluded from equality and serialization.
+struct Camera2DControllerComponent {
+    EntityId followTarget = kNullEntity;
+    glm::vec2 followOffset{0.0f, 0.0f};
+    // Exponential damping time constant in seconds. 0 snaps immediately.
+    float smoothTime = 0.15f;
+    // Half-extents around the camera center where the target can move freely.
+    glm::vec2 deadzone{0.0f, 0.0f};
+
+    bool clampToBounds = false;
+    glm::vec2 boundsMin{-100.0f, -100.0f};
+    glm::vec2 boundsMax{100.0f, 100.0f};
+
+    float traumaDecay = 1.5f;
+    float maxShakeOffset = 0.5f;
+    float maxShakeAngleDegrees = 3.0f;
+    float shakeFrequency = 25.0f;
+
+    bool pixelPerfect = false;
+    float pixelsPerUnit = 16.0f;
+
+    // Runtime-only shake state.
+    float trauma = 0.0f;
+    float shakeTime = 0.0f;
+    glm::vec2 shakeOffset{0.0f, 0.0f};
+    float shakeAngleRadians = 0.0f;
+
+    bool operator==(const Camera2DControllerComponent& other) const {
+        return followTarget == other.followTarget && followOffset == other.followOffset &&
+            smoothTime == other.smoothTime && deadzone == other.deadzone &&
+            clampToBounds == other.clampToBounds && boundsMin == other.boundsMin &&
+            boundsMax == other.boundsMax && traumaDecay == other.traumaDecay &&
+            maxShakeOffset == other.maxShakeOffset && maxShakeAngleDegrees == other.maxShakeAngleDegrees &&
+            shakeFrequency == other.shakeFrequency && pixelPerfect == other.pixelPerfect &&
+            pixelsPerUnit == other.pixelsPerUnit;
+    }
+};
+
+struct Lighting2DSettings {
+    bool enabled = false;
+    glm::vec3 ambientColor{0.15f, 0.15f, 0.2f};
+    float ambientIntensity = 1.0f;
+    bool enableShadows = true;
+
+    friend bool operator==(const Lighting2DSettings&, const Lighting2DSettings&) = default;
+};
+
+enum class Light2DType {
+    Point,
+    Spot,
+};
+
+struct Light2DComponent {
+    Light2DType type = Light2DType::Point;
+    glm::vec3 color{1.0f, 0.95f, 0.85f};
+    float intensity = 1.0f;
+    float radius = 5.0f;
+    float falloff = 1.0f;
+    float innerAngleDegrees = 25.0f;
+    float outerAngleDegrees = 45.0f;
+    bool castShadows = false;
+    // Virtual Z height above the 2D plane for normal-mapped sprites.
+    float zHeight = 1.0f;
+
+    friend bool operator==(const Light2DComponent&, const Light2DComponent&) = default;
+};
+
+struct ShadowCaster2DComponent {
+    glm::vec2 offset{0.0f, 0.0f};
+    glm::vec2 halfExtents{0.5f, 0.5f};
+    // Optional custom closed polygon in local space. When empty, uses the box from offset/halfExtents.
+    std::vector<glm::vec2> points;
+
+    friend bool operator==(const ShadowCaster2DComponent&, const ShadowCaster2DComponent&) = default;
 };
 
 struct ParticleEmitterComponent {

@@ -557,6 +557,14 @@ struct HykoHost {
     void (*raycast3D)(void* user, const HykoVec3* origin, const HykoVec3* translation, HykoRayHit3D* out) = nullptr;
     // Extended 2D physics slots.
     void (*setGravity2D)(void* user, const HykoVec2* gravity) = nullptr;
+    void (*addCameraShake)(void* user, EntityId camera, float trauma) = nullptr;
+    void (*setCameraFollowTarget)(void* user, EntityId camera, EntityId target) = nullptr;
+    void (*setCameraBounds)(void* user, EntityId camera, const HykoVec2* min, const HykoVec2* max, int enabled) = nullptr;
+    void (*setCameraPixelPerfect)(void* user, EntityId camera, int enabled, float pixelsPerUnit) = nullptr;
+    void (*setLight2DColor)(void* user, EntityId id, const HykoVec3* color) = nullptr;
+    void (*setLight2DIntensity)(void* user, EntityId id, float intensity) = nullptr;
+    void (*setLight2DRadius)(void* user, EntityId id, float radius) = nullptr;
+    void (*setAmbientLight2D)(void* user, const HykoVec3* color, float intensity, int enabled) = nullptr;
     int (*getGravity2D)(void* user, HykoVec2* out) = nullptr;
     void (*raycastMasked2D)(
         void* user,
@@ -832,6 +840,50 @@ public:
     Physics3DContext Physics3D() const { return Physics3DContext(m_Host); }
 
     void SetGravity2D(Vec2 gravity) const { Physics2D().SetGravity(gravity); }
+    void AddCameraShake(float trauma, EntityId camera = kNullEntity) const {
+        if (m_Host != nullptr && m_Host->addCameraShake != nullptr) {
+            m_Host->addCameraShake(m_Host->user, camera, trauma);
+        }
+    }
+    void SetCameraFollowTarget(EntityId target, EntityId camera = kNullEntity) const {
+        if (m_Host != nullptr && m_Host->setCameraFollowTarget != nullptr) {
+            m_Host->setCameraFollowTarget(m_Host->user, camera, target);
+        }
+    }
+    void SetCameraBounds(Vec2 min, Vec2 max, bool enabled = true, EntityId camera = kNullEntity) const {
+        if (m_Host != nullptr && m_Host->setCameraBounds != nullptr) {
+            const HykoVec2 rawMin{min.x, min.y};
+            const HykoVec2 rawMax{max.x, max.y};
+            m_Host->setCameraBounds(m_Host->user, camera, &rawMin, &rawMax, enabled ? 1 : 0);
+        }
+    }
+    void SetCameraPixelPerfect(bool enabled, float pixelsPerUnit = 16.0f, EntityId camera = kNullEntity) const {
+        if (m_Host != nullptr && m_Host->setCameraPixelPerfect != nullptr) {
+            m_Host->setCameraPixelPerfect(m_Host->user, camera, enabled ? 1 : 0, pixelsPerUnit);
+        }
+    }
+    void SetLight2DColor(EntityId id, Vec3 color) const {
+        if (m_Host != nullptr && m_Host->setLight2DColor != nullptr) {
+            const HykoVec3 raw{color.x, color.y, color.z};
+            m_Host->setLight2DColor(m_Host->user, id, &raw);
+        }
+    }
+    void SetLight2DIntensity(EntityId id, float intensity) const {
+        if (m_Host != nullptr && m_Host->setLight2DIntensity != nullptr) {
+            m_Host->setLight2DIntensity(m_Host->user, id, intensity);
+        }
+    }
+    void SetLight2DRadius(EntityId id, float radius) const {
+        if (m_Host != nullptr && m_Host->setLight2DRadius != nullptr) {
+            m_Host->setLight2DRadius(m_Host->user, id, radius);
+        }
+    }
+    void SetAmbientLight2D(Vec3 color, float intensity = 1.0f, bool enabled = true) const {
+        if (m_Host != nullptr && m_Host->setAmbientLight2D != nullptr) {
+            const HykoVec3 raw{color.x, color.y, color.z};
+            m_Host->setAmbientLight2D(m_Host->user, &raw, intensity, enabled ? 1 : 0);
+        }
+    }
     Vec2 Gravity2D() const { return Physics2D().Gravity(); }
     void SetVelocity(EntityId id, Vec2 velocity) const;
     Vec2 Velocity(EntityId id) const;

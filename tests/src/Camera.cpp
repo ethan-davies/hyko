@@ -304,6 +304,132 @@ void CheckPointer() {
     CHECK(scene.Pointer().scrollY == 0.0f);
 }
 
+void CheckCamera2DFollowAndDeadzone() {
+    hyko::Scene scene;
+    hyko::ResourceManager resources;
+    const hyko::EntityId target = scene.CreateEntity("Target");
+    const hyko::EntityId cam = scene.CreateEntity("Cam");
+    scene.AddComponent(cam, hyko::ComponentType::Camera);
+    scene.AddComponent(cam, hyko::ComponentType::Camera2DController);
+    scene.Find(cam)->camera->primary = true;
+    scene.Find(cam)->camera2D->followTarget = target;
+    scene.Find(cam)->camera2D->deadzone = glm::vec2(2.0f, 1.0f);
+    scene.Find(cam)->camera2D->smoothTime = 0.0f;
+
+    // Target inside deadzone should not move camera.
+    scene.Find(target)->transform->position = glm::vec3(1.5f, 0.5f, 0.0f);
+    scene.Update(0.016f, resources);
+    CHECK(Near(scene.Find(cam)->transform->position.x, 0.0f));
+    CHECK(Near(scene.Find(cam)->transform->position.y, 0.0f));
+
+    // Target outside deadzone should pull camera to edge of deadzone.
+    scene.Find(target)->transform->position = glm::vec3(5.0f, 0.5f, 0.0f);
+    scene.Update(0.016f, resources);
+    CHECK(Near(scene.Find(cam)->transform->position.x, 3.0f));
+    CHECK(Near(scene.Find(cam)->transform->position.y, 0.0f));
+
+    // Smooth follow moves partway toward target.
+    scene.Find(cam)->camera2D->smoothTime = 0.2f;
+    scene.Find(cam)->camera2D->deadzone = glm::vec2(0.0f, 0.0f);
+    scene.Find(target)->transform->position = glm::vec3(10.0f, 0.0f, 0.0f);
+    scene.Update(0.1f, resources);
+    const float x = scene.Find(cam)->transform->position.x;
+    CHECK(x > 3.0f && x < 10.0f);
+}
+
+void CheckCamera2DBoundsClamping() {
+    hyko::Scene scene;
+    hyko::ResourceManager resources;
+    const hyko::EntityId cam = scene.CreateEntity("Cam");
+    scene.AddComponent(cam, hyko::ComponentType::Camera);
+    scene.AddComponent(cam, hyko::ComponentType::Camera2DController);
+    scene.Find(cam)->camera->orthographicSize = 5.0f;
+    scene.Find(cam)->camera2D->clampToBounds = true;
+    scene.Find(cam)->camera2D->boundsMin = glm::vec2(-20.0f, -10.0f);
+    scene.Find(cam)->camera2D->boundsMax = glm::vec2(20.0f, 10.0f);
+    scene.Find(cam)->transform->position = glm::vec3(100.0f, -50.0f, 0.0f);
+
+    hyko::Camera view;
+    view.SetViewport(1000, 1000);  // aspect = 1.0 -> halfW = 5, halfH = 5
+    scene.Update(0.016f, resources, {}, nullptr, &view);
+    CHECK(Near(scene.Find(cam)->transform->position.x, 15.0f));
+    CHECK(Near(scene.Find(cam)->transform->position.y, -5.0f));
+}
+
+void CheckCamera2DShakeAndPixelPerfect() {
+    hyko::Scene scene;
+    hyko::ResourceManager resources;
+    const hyko::EntityId cam = scene.CreateEntity("Cam");
+    scene.AddComponent(cam, hyko::ComponentType::Camera);
+    scene.AddComponent(cam, hyko::ComponentType::Camera2DController);
+    scene.Find(cam)->camera->primary = true;
+    scene.Find(cam)->transform->position = glm::vec3(1.03f, -2.07f, 0.0f);
+    scene.Find(cam)->camera2D->pixelPerfect = true;
+    scene.Find(cam)->camera2D->pixelsPerUnit = 10.0f;
+
+    const std::vector<hyko::CameraPass> snapped = scene.CameraPasses(1000, 1000);
+    CHECK(!snapped.empty());
+    CHECK(Near(snapped[0].camera.Position().x, 1.0f));
+    CHECK(Near(snapped[0].camera.Position().y, -2.1f));
+
+    // Trauma-based screen shake.
+    scene.Find(cam)->camera2D->pixelPerfect = false;
+    scene.Find(cam)->camera2D->traumaDecay = 1.0f;
+    CHECK(scene.AddCameraShake(hyko::kNullEntity, 0.8f));
+    scene.Update(0.05f, resources);
+    CHECK(scene.Find(cam)->camera2D->trauma < 0.8f);
+    const std::vector<hyko::CameraPass> shaken = scene.CameraPasses(1000, 1000);
+    CHECK(!shaken.empty());
+    const glm::vec3 delta = shaken[0].camera.Position() - scene.Find(cam)->transform->position;
+    CHECK(std::abs(delta.x) > 1e-4f || std::abs(delta.y) > 1e-4f);
+
+    // Decay to zero.
+    scene.Update(2.0f, resources);
+    CHECK(Near(scene.Find(cam)->camera2D->trauma, 0.0f));
+    CHECK(Near(scene.Find(cam)->camera2D->shakeOffset.x, 0.0f));
+    CHECK(Near(scene.Find(cam)->camera2D->shakeOffset.y, 0.0f));
+}
+
+void CheckLighting2DRoundTrip() {
+    hyko::Scene scene;
+    hyko::Lighting2DSettings lighting;
+    lighting.enabled = true;
+    lighting.ambientColor = glm::vec3(0.2f, 0.25f, 0.35f);
+    lighting.ambientIntensity = 0.75f;
+    lighting.enableShadows = true;
+    scene.SetLighting2D(lighting);
+
+    const hyko::EntityId cam = scene.CreateEntity("Cam");
+    scene.AddComponent(cam, hyko::ComponentType::Camera);
+    scene.AddComponent(cam, hyko::ComponentType::Camera2DController);
+    scene.Find(cam)->camera2D->deadzone = glm::vec2(1.5f, 0.75f);
+    scene.Find(cam)->camera2D->pixelPerfect = true;
+    scene.Find(cam)->camera2D->pixelsPerUnit = 32.0f;
+
+    const hyko::EntityId light = scene.CreateEntity("Torch");
+    scene.AddComponent(light, hyko::ComponentType::Light2D);
+    scene.Find(light)->light2D->type = hyko::Light2DType::Spot;
+    scene.Find(light)->light2D->color = glm::vec3(1.0f, 0.6f, 0.2f);
+    scene.Find(light)->light2D->intensity = 2.5f;
+    scene.Find(light)->light2D->radius = 8.0f;
+    scene.Find(light)->light2D->castShadows = true;
+
+    const hyko::EntityId wall = scene.CreateEntity("Wall");
+    scene.AddComponent(wall, hyko::ComponentType::ShadowCaster2D);
+    scene.Find(wall)->shadowCaster2D->halfExtents = glm::vec2(2.0f, 0.5f);
+
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "hyko_camera2d_lighting_test.hyko";
+    glm::vec4 clearColor(0.1f, 0.1f, 0.1f, 1.0f);
+    CHECK(hyko::SaveScene(scene, file, {}, clearColor));
+
+    hyko::Scene loaded;
+    glm::vec4 loadedClear(0.0f);
+    CHECK(hyko::LoadScene(loaded, file, {}, loadedClear));
+    CHECK(loaded == scene);
+    std::error_code ec;
+    std::filesystem::remove(file, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -314,6 +440,10 @@ int main() {
     CheckCameraPasses();
     CheckSetWorldTransform();
     CheckPointer();
+    CheckCamera2DFollowAndDeadzone();
+    CheckCamera2DBoundsClamping();
+    CheckCamera2DShakeAndPixelPerfect();
+    CheckLighting2DRoundTrip();
 
     if (g_Failures != 0) {
         std::cerr << g_Failures << " check(s) failed\n";
