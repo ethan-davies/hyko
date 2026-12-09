@@ -10,6 +10,11 @@
 #include "hyko/SpriteAsset.h"
 
 #include <glm/common.hpp>
+#include <glm/geometric.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/mat3x3.hpp>
+#include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
 #include <algorithm>
@@ -31,9 +36,49 @@ glm::vec2 Rotate(const glm::vec2& value, float radians) {
     return glm::vec2(c * value.x - s * value.y, s * value.x + c * value.y);
 }
 
+glm::mat4 LocalMatrix(const TransformComponent& transform) {
+    return glm::translate(glm::mat4(1.0f), transform.position) * glm::mat4_cast(transform.rotation) *
+        glm::scale(glm::mat4(1.0f), transform.scale);
+}
+
+void DecomposeTransform(const glm::mat4& matrix, glm::vec3& position, glm::quat& rotation, glm::vec3& scale) {
+    position = glm::vec3(matrix[3]);
+    glm::vec3 x(matrix[0]);
+    glm::vec3 y(matrix[1]);
+    glm::vec3 z(matrix[2]);
+    scale.x = glm::length(x);
+    scale.y = glm::length(y);
+    scale.z = glm::length(z);
+    constexpr float kEpsilon = 1.0e-8f;
+    if (scale.x > kEpsilon) {
+        x /= scale.x;
+    } else {
+        x = glm::vec3(1.0f, 0.0f, 0.0f);
+    }
+    if (scale.y > kEpsilon) {
+        y /= scale.y;
+    } else {
+        y = glm::vec3(0.0f, 1.0f, 0.0f);
+    }
+    if (scale.z > kEpsilon) {
+        z /= scale.z;
+    } else {
+        z = glm::vec3(0.0f, 0.0f, 1.0f);
+    }
+    if (glm::determinant(glm::mat3(x, y, z)) < 0.0f) {
+        scale.x = -scale.x;
+        x = -x;
+    }
+    rotation = glm::normalize(glm::quat_cast(glm::mat3(x, y, z)));
+}
+
 glm::vec2 TransformPoint(const Scene::WorldTransform& transform, const glm::vec2& local) {
-    const glm::vec2 scaled(local.x * transform.scale.x, local.y * transform.scale.y);
-    return transform.position + Rotate(scaled, transform.rotation);
+    const glm::vec4 world = transform.matrix * glm::vec4(local.x, local.y, 0.0f, 1.0f);
+    return glm::vec2(world.x, world.y);
+}
+
+glm::vec2 XY(const glm::vec3& value) {
+    return glm::vec2(value.x, value.y);
 }
 
 int LayerByName(const std::vector<SortingLayer>& layers, const std::string& name) {
@@ -902,12 +947,9 @@ Scene::WorldTransform Scene::GetWorldTransform(EntityId id) const {
 
     WorldTransform world;
     for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-        WorldTransform next;
-        next.scale = world.scale * it->scale;
-        next.rotation = world.rotation + it->rotation;
-        next.position = TransformPoint(world, it->position);
-        world = next;
+        world.matrix = world.matrix * LocalMatrix(*it);
     }
+    DecomposeTransform(world.matrix, world.position, world.rotation, world.scale);
     return world;
 }
 
@@ -973,13 +1015,27 @@ std::vector<Contact> Scene::OverlapContacts() const {
     return contacts;
 }
 
-glm::vec2 Scene::WorldToLocal(EntityId id, const glm::vec2& worldPoint) const {
+glm::vec3 Scene::WorldToLocal(EntityId id, const glm::vec3& worldPoint) const {
     const WorldTransform world = GetWorldTransform(id);
-    const glm::vec2 translated = worldPoint - world.position;
-    const glm::vec2 unrotated = Rotate(translated, -world.rotation);
-    const float inverseX = world.scale.x != 0.0f ? 1.0f / world.scale.x : 0.0f;
-    const float inverseY = world.scale.y != 0.0f ? 1.0f / world.scale.y : 0.0f;
-    return glm::vec2(unrotated.x * inverseX, unrotated.y * inverseY);
+    const float determinant = glm::determinant(world.matrix);
+    if (std::abs(determinant) >= 1.0e-8f) {
+        const glm::vec3 local(glm::inverse(world.matrix) * glm::vec4(worldPoint, 1.0f));
+        if (std::isfinite(local.x) && std::isfinite(local.y) && std::isfinite(local.z)) {
+            return local;
+        }
+    }
+
+    glm::vec3 local = worldPoint - world.position;
+    local = glm::inverse(world.rotation) * local;
+    local.x = world.scale.x != 0.0f ? local.x / world.scale.x : 0.0f;
+    local.y = world.scale.y != 0.0f ? local.y / world.scale.y : 0.0f;
+    local.z = world.scale.z != 0.0f ? local.z / world.scale.z : 0.0f;
+    return local;
+}
+
+glm::vec2 Scene::WorldToLocal(EntityId id, const glm::vec2& worldPoint) const {
+    const glm::vec3 local = WorldToLocal(id, glm::vec3(worldPoint, 0.0f));
+    return glm::vec2(local.x, local.y);
 }
 
 void Scene::Update(
@@ -1176,7 +1232,7 @@ void Scene::DrawTilemap(const Entity& entity, Renderer2D& renderer, const Resour
     }
 
     const WorldTransform world = GetWorldTransform(entity.id);
-    const glm::vec2 scale = world.scale * map.tileSize;
+    const glm::vec2 scale = XY(world.scale) * map.tileSize;
     const glm::vec4 tint(1.0f);
     for (int y = 0; y < map.rows; ++y) {
         for (int x = 0; x < map.columns; ++x) {
@@ -1186,7 +1242,7 @@ void Scene::DrawTilemap(const Entity& entity, Renderer2D& renderer, const Resour
             }
             const glm::vec2 local((static_cast<float>(x) + 0.5f) * map.tileSize, (static_cast<float>(y) + 0.5f) * map.tileSize);
             const TextureRegion region = asset->Frame(frame);
-            renderer.DrawQuad(TransformPoint(world, local), world.rotation, scale, tint, region.texture, region.uvMin, region.uvMax);
+            renderer.DrawQuad(TransformPoint(world, local), world.ZRadians(), scale, tint, region.texture, region.uvMin, region.uvMax);
         }
     }
 }
@@ -1217,7 +1273,7 @@ void Scene::DrawSprite(const Entity& entity, Renderer2D& renderer, const Resourc
         texture = resources.Get(sprite.subTexture.texture);
     }
     const WorldTransform world = GetWorldTransform(entity.id);
-    renderer.DrawQuad(world.position, world.rotation, world.scale, sprite.tint, texture, uvMin, uvMax);
+    renderer.DrawQuad(XY(world.position), world.ZRadians(), XY(world.scale), sprite.tint, texture, uvMin, uvMax);
 }
 
 void Scene::DrawShape(const Entity& entity, Renderer2D& renderer) const {
@@ -1225,22 +1281,22 @@ void Scene::DrawShape(const Entity& entity, Renderer2D& renderer) const {
     const WorldTransform world = GetWorldTransform(entity.id);
     switch (shape.kind) {
     case ShapeKind::Square:
-        renderer.DrawQuad(world.position, world.rotation, world.scale, shape.color, nullptr);
+        renderer.DrawQuad(XY(world.position), world.ZRadians(), XY(world.scale), shape.color, nullptr);
         break;
     case ShapeKind::Circle:
-        renderer.DrawCircle(world.position, world.rotation, world.scale, shape.color);
+        renderer.DrawCircle(XY(world.position), world.ZRadians(), XY(world.scale), shape.color);
         break;
     case ShapeKind::Triangle:
-        renderer.DrawTriangle(world.position, world.rotation, world.scale, shape.color);
+        renderer.DrawTriangle(XY(world.position), world.ZRadians(), XY(world.scale), shape.color);
         break;
     case ShapeKind::Diamond:
-        renderer.DrawDiamond(world.position, world.rotation, world.scale, shape.color);
+        renderer.DrawDiamond(XY(world.position), world.ZRadians(), XY(world.scale), shape.color);
         break;
     case ShapeKind::Hexagon:
-        renderer.DrawRegularPolygon(world.position, world.rotation, world.scale, shape.color, 6);
+        renderer.DrawRegularPolygon(XY(world.position), world.ZRadians(), XY(world.scale), shape.color, 6);
         break;
     case ShapeKind::Star:
-        renderer.DrawStar(world.position, world.rotation, world.scale, shape.color);
+        renderer.DrawStar(XY(world.position), world.ZRadians(), XY(world.scale), shape.color);
         break;
     }
 }
@@ -1352,9 +1408,9 @@ void Scene::SimulateParticles(float dt) {
             const float rx = (emitter.velocityVariance.x != 0.0f) ? std::uniform_real_distribution<float>(-1.0f, 1.0f)(pool.rng) : 0.0f;
             const float ry = (emitter.velocityVariance.y != 0.0f) ? std::uniform_real_distribution<float>(-1.0f, 1.0f)(pool.rng) : 0.0f;
             const glm::vec2 baseVel(emitter.velocity.x + rx * emitter.velocityVariance.x, emitter.velocity.y + ry * emitter.velocityVariance.y);
-            const glm::vec2 worldVel = Rotate(baseVel, world.rotation);
+            const glm::vec2 worldVel = Rotate(baseVel, world.ZRadians());
 
-            particle.position = world.position;
+            particle.position = XY(world.position);
             particle.velocity = worldVel;
             particle.age = 0.0f;
             particle.lifetime = emitter.lifetime;

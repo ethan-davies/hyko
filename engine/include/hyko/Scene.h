@@ -4,7 +4,9 @@
 #include "hyko/Components.h"
 #include "hyko/EntityId.h"
 
+#include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -101,14 +103,17 @@ struct SortingLayer {
 
 // Flat list of entities. Each one owns at most one of each built-in component.
 // Scripts are a list: several behaviors, and at most one of each behavior name.
-// World rotation and scale are summed and multiplied down the parent chain,
-// which matches DrawQuad's single translate/rotate/scale and does not shear.
+// A world matrix is the parent matrix times local translate * rotate * scale.
+// 2D drawing, physics, and scripts use the XY translation and the Z angle.
 class Scene {
 public:
     struct WorldTransform {
-        glm::vec2 position{0.0f, 0.0f};
-        float rotation = 0.0f;
-        glm::vec2 scale{1.0f, 1.0f};
+        glm::mat4 matrix{1.0f};
+        glm::vec3 position{0.0f};
+        glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
+        glm::vec3 scale{1.0f};
+
+        float ZRadians() const { return glm::roll(rotation); }
     };
 
     EntityId CreateEntity(std::string name, EntityId parent = kNullEntity);
@@ -174,7 +179,9 @@ public:
     bool operator!=(const Scene& other) const { return !(*this == other); }
 
     WorldTransform GetWorldTransform(EntityId id) const;
-    // Inverse of GetWorldTransform, mapping a world point into the entity's local space.
+    // Inverse of GetWorldTransform. A zero scale axis contributes 0.
+    glm::vec3 WorldToLocal(EntityId id, const glm::vec3& world) const;
+    // World Z is 0. Returns the local XY.
     glm::vec2 WorldToLocal(EntityId id, const glm::vec2& world) const;
 
     // Axis-aligned bounds of the collider after the world transform. Empty when

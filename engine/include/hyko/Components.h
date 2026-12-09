@@ -4,7 +4,9 @@
 #include "hyko/Font.h"
 #include "hyko/Handle.h"
 
+#include <glm/gtc/quaternion.hpp>
 #include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
 #include <string>
@@ -13,9 +15,18 @@
 namespace hyko {
 
 struct TransformComponent {
-    glm::vec2 position{0.0f, 0.0f};
-    float rotation = 0.0f;
-    glm::vec2 scale{1.0f, 1.0f};
+    glm::vec3 position{0.0f};
+    glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec3 scale{1.0f};
+
+    float ZRadians() const { return glm::roll(rotation); }
+
+    // Replaces the roll and keeps pitch and yaw.
+    void SetZRadians(float radians) {
+        glm::vec3 euler = glm::eulerAngles(rotation);
+        euler.z = radians;
+        rotation = glm::quat(euler);
+    }
 };
 
 // UV rectangle of a texture owned by ResourceManager. A null handle draws as a

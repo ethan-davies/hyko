@@ -57,12 +57,12 @@ void CheckRestAndRay() {
     hyko::PhysicsWorld world;
 
     const hyko::EntityId platform = scene.CreateEntity("Platform");
-    scene.Find(platform)->transform->position = {0.0f, 0.0f};
+    scene.Find(platform)->transform->position = glm::vec3(0.0f);
     CHECK(scene.AddComponent(platform, hyko::ComponentType::BoxCollider));
     scene.Find(platform)->collider->halfExtents = {4.0f, 0.5f};
 
     const hyko::EntityId body = scene.CreateEntity("Body");
-    scene.Find(body)->transform->position = {0.0f, 3.0f};
+    scene.Find(body)->transform->position = glm::vec3(0.0f, 3.0f, 0.0f);
     CHECK(scene.AddComponent(body, hyko::ComponentType::BoxCollider));
     CHECK(scene.AddComponent(body, hyko::ComponentType::Rigidbody));
 
@@ -88,13 +88,13 @@ void CheckOneWay() {
     hyko::PhysicsWorld world;
 
     const hyko::EntityId platform = scene.CreateEntity("Platform");
-    scene.Find(platform)->transform->position = {0.0f, 0.0f};
+    scene.Find(platform)->transform->position = glm::vec3(0.0f);
     CHECK(scene.AddComponent(platform, hyko::ComponentType::BoxCollider));
     scene.Find(platform)->collider->halfExtents = {3.0f, 0.25f};
     scene.Find(platform)->collider->oneWay = true;
 
     const hyko::EntityId body = scene.CreateEntity("Body");
-    scene.Find(body)->transform->position = {0.0f, -1.5f};
+    scene.Find(body)->transform->position = glm::vec3(0.0f, -1.5f, 0.0f);
     CHECK(scene.AddComponent(body, hyko::ComponentType::BoxCollider));
     CHECK(scene.AddComponent(body, hyko::ComponentType::Rigidbody));
     world.SetVelocity(body, {0.0f, 15.0f});
@@ -134,7 +134,7 @@ void CheckCollisionEvent() {
     scene.Find(platform)->collider->halfExtents = {2.0f, 0.5f};
 
     const hyko::EntityId body = scene.CreateEntity("Body");
-    scene.Find(body)->transform->position = {0.0f, 0.2f};
+    scene.Find(body)->transform->position = glm::vec3(0.0f, 0.2f, 0.0f);
     CHECK(scene.AddComponent(body, hyko::ComponentType::BoxCollider));
     CHECK(scene.AddComponent(body, hyko::ComponentType::Rigidbody));
     AddBumper(scene, runtime, body);

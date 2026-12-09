@@ -9,6 +9,8 @@
 #include "hyko/ResourceManager.h"
 #include "hyko/Sound.h"
 
+#include <glm/gtc/quaternion.hpp>
+
 #include <algorithm>
 #include <cstring>
 #include <unordered_set>
@@ -1436,7 +1438,8 @@ void ScriptRuntime::Impl::SetPosition(EntityId id, const HykoVec2* value) {
     }
     Entity* entity = services.scene->Find(id);
     if (entity != nullptr && entity->transform) {
-        entity->transform->position = glm::vec2(value->x, value->y);
+        entity->transform->position.x = value->x;
+        entity->transform->position.y = value->y;
         if (services.physics != nullptr) {
             services.physics->Teleport(*services.scene, id);
         }
@@ -1451,7 +1454,7 @@ int ScriptRuntime::Impl::GetRotation(EntityId id, float* out) {
     if (entity == nullptr || !entity->transform) {
         return 0;
     }
-    *out = entity->transform->rotation;
+    *out = entity->transform->ZRadians();
     return 1;
 }
 
@@ -1461,7 +1464,7 @@ void ScriptRuntime::Impl::SetRotation(EntityId id, float radians) {
     }
     Entity* entity = services.scene->Find(id);
     if (entity != nullptr && entity->transform) {
-        entity->transform->rotation = radians;
+        entity->transform->rotation = glm::angleAxis(radians, glm::vec3(0.0f, 0.0f, 1.0f));
         if (services.physics != nullptr) {
             services.physics->Teleport(*services.scene, id);
         }
@@ -1487,7 +1490,8 @@ void ScriptRuntime::Impl::SetScale(EntityId id, const HykoVec2* value) {
     }
     Entity* entity = services.scene->Find(id);
     if (entity != nullptr && entity->transform) {
-        entity->transform->scale = glm::vec2(value->x, value->y);
+        entity->transform->scale.x = value->x;
+        entity->transform->scale.y = value->y;
     }
 }
 
@@ -2152,7 +2156,7 @@ int ScriptRuntime::Impl::GetWorldRotation(EntityId id, float* out) const {
     if (out == nullptr || services.scene == nullptr || services.scene->Find(id) == nullptr) {
         return 0;
     }
-    *out = services.scene->GetWorldTransform(id).rotation;
+    *out = services.scene->GetWorldTransform(id).ZRadians();
     return 1;
 }
 

@@ -295,9 +295,9 @@ private:
     GizmoHandle m_ActiveHandle = GizmoHandle::None;
     glm::vec2 m_DragStartMouseWorld{0.0f, 0.0f};
     glm::vec2 m_DragStartEntityWorld{0.0f, 0.0f};
-    glm::vec2 m_DragStartScale{1.0f, 1.0f};
+    glm::vec3 m_DragStartScale{1.0f};
     glm::vec2 m_DragCorner{0.5f, 0.5f};
-    float m_DragStartRotation = 0.0f;
+    glm::quat m_DragStartRotation{1.0f, 0.0f, 0.0f, 0.0f};
     float m_DragStartWorldRotation = 0.0f;
     float m_DragStartAngle = 0.0f;
     double m_LastTime = 0.0;

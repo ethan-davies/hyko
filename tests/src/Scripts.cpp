@@ -321,7 +321,7 @@ void CheckCollision() {
     CHECK(FindField(*scene.Find(first), "Bumper", "hits")->integer == 1);
     CHECK(FindField(*scene.Find(first), "Bumper", "exits")->integer == 0);
 
-    scene.Find(second)->transform->position = {10.0f, 0.0f};
+    scene.Find(second)->transform->position = glm::vec3(10.0f, 0.0f, 0.0f);
     runtime.Tick(0.016f);
     runtime.PullFields(first);
     runtime.PullFields(second);
@@ -365,7 +365,7 @@ void CheckSpawn() {
         CHECK(position.x == 4.0f);
         CHECK(position.y == 5.0f);
         const hyko::EntityId id = scene.CreateEntity("Spawned");
-        scene.Find(id)->transform->position = {position.x, position.y};
+        scene.Find(id)->transform->position = glm::vec3(position.x, position.y, 0.0f);
         hyko::ScriptComponent component;
         component.behavior = "Counter";
         CHECK(runtime.FillDefaults(component));

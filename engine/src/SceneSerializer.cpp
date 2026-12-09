@@ -13,7 +13,7 @@
 namespace hyko {
 namespace {
 
-constexpr int kVersion = 2;
+constexpr int kVersion = 3;
 constexpr int kMinMapSize = 1;
 constexpr int kMaxMapSize = 256;
 
@@ -21,6 +21,14 @@ using json = nlohmann::json;
 
 json WriteVec2(const glm::vec2& value) {
     return json::array({value.x, value.y});
+}
+
+json WriteVec3(const glm::vec3& value) {
+    return json::array({value.x, value.y, value.z});
+}
+
+json WriteQuat(const glm::quat& value) {
+    return json::array({value.x, value.y, value.z, value.w});
 }
 
 json WriteVec4(const glm::vec4& value) {
@@ -45,6 +53,47 @@ bool ReadVec2(const json& value, glm::vec2& out) {
         return false;
     }
     out = glm::vec2(x, y);
+    return true;
+}
+
+bool ReadVec3(const json& value, glm::vec3& out, float missingZ) {
+    if (!value.is_array() || value.size() < 2) {
+        return false;
+    }
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = missingZ;
+    if (!ReadFloat(value.at(0), x) || !ReadFloat(value.at(1), y)) {
+        return false;
+    }
+    if (value.size() >= 3 && !ReadFloat(value.at(2), z)) {
+        return false;
+    }
+    out = glm::vec3(x, y, z);
+    return true;
+}
+
+bool ReadQuat(const json& value, glm::quat& out) {
+    if (value.is_number()) {
+        float radians = 0.0f;
+        if (!ReadFloat(value, radians)) {
+            return false;
+        }
+        out = glm::angleAxis(radians, glm::vec3(0.0f, 0.0f, 1.0f));
+        return true;
+    }
+    if (!value.is_array() || value.size() < 4) {
+        return false;
+    }
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float w = 1.0f;
+    if (!ReadFloat(value.at(0), x) || !ReadFloat(value.at(1), y) || !ReadFloat(value.at(2), z) ||
+        !ReadFloat(value.at(3), w)) {
+        return false;
+    }
+    out = glm::quat(w, x, y, z);
     return true;
 }
 
@@ -625,9 +674,9 @@ json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
 
     if (entity.transform) {
         json transform;
-        transform["position"] = WriteVec2(entity.transform->position);
-        transform["rotation"] = entity.transform->rotation;
-        transform["scale"] = WriteVec2(entity.transform->scale);
+        transform["position"] = WriteVec3(entity.transform->position);
+        transform["rotation"] = WriteQuat(entity.transform->rotation);
+        transform["scale"] = WriteVec3(entity.transform->scale);
         node["transform"] = std::move(transform);
     }
 
@@ -775,13 +824,13 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
     if (node.contains("transform") && node.at("transform").is_object()) {
         const json& value = node.at("transform");
         if (value.contains("position")) {
-            ReadVec2(value.at("position"), transform.position);
+            ReadVec3(value.at("position"), transform.position, 0.0f);
         }
-        if (value.contains("rotation") && value.at("rotation").is_number()) {
-            transform.rotation = value.at("rotation").get<float>();
+        if (value.contains("rotation")) {
+            ReadQuat(value.at("rotation"), transform.rotation);
         }
         if (value.contains("scale")) {
-            ReadVec2(value.at("scale"), transform.scale);
+            ReadVec3(value.at("scale"), transform.scale, 1.0f);
         }
     }
     entity.transform = transform;
@@ -1074,7 +1123,7 @@ bool LoadScene(Scene& scene, const std::filesystem::path& path, const SceneAsset
         return false;
     }
     int version = 0;
-    if (!doc.contains("version") || !ReadInt(doc.at("version"), version) || (version != 1 && version != kVersion)) {
+    if (!doc.contains("version") || !ReadInt(doc.at("version"), version) || version < 1 || version > kVersion) {
         Error("Scene file {} uses an unsupported version", path.generic_string());
         return false;
     }

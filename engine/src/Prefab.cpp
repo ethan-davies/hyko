@@ -178,7 +178,7 @@ EntityId InstantiatePrefab(
         CopyOnto(*destination, source);
         destination->parent = parent;
         if (source.id == fileRoot && destination->transform) {
-            destination->transform->position = position;
+            destination->transform->position = glm::vec3(position, 0.0f);
         }
     }
 

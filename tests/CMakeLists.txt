@@ -111,6 +111,13 @@ hyko_set_warnings(scene_lifecycle)
 hyko_set_sanitizers(scene_lifecycle)
 hyko_copy_runtime_dlls(scene_lifecycle)
 
+add_executable(transform src/Transform.cpp)
+target_link_libraries(transform PRIVATE hyko)
+target_compile_features(transform PRIVATE cxx_std_20)
+hyko_set_warnings(transform)
+hyko_set_sanitizers(transform)
+hyko_copy_runtime_dlls(transform)
+
 # sample_behaviors is a script library loaded by the scripts test, not a test itself.
 set(HYKO_ENGINE_TESTS
     lifetime
@@ -126,6 +133,7 @@ set(HYKO_ENGINE_TESTS
     text
     audio
     scene_lifecycle
+    transform
 )
 
 foreach(hyko_test IN LISTS HYKO_ENGINE_TESTS)

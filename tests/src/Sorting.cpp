@@ -26,7 +26,7 @@ void Expect(bool condition, const char* expression) {
 hyko::EntityId AddSprite(hyko::Scene& scene, const std::string& name, const glm::vec2& position) {
     const hyko::EntityId id = scene.CreateEntity(name);
     CHECK(scene.AddComponent(id, hyko::ComponentType::Sprite));
-    scene.Find(id)->transform->position = position;
+    scene.Find(id)->transform->position = glm::vec3(position, 0.0f);
     return id;
 }
 

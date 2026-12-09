@@ -55,9 +55,9 @@ void Editor::EnsurePrimaryCamera() {
         return;
     }
     if (camera->transform) {
-        camera->transform->position = glm::vec2(0.0f);
-        camera->transform->rotation = 0.0f;
-        camera->transform->scale = glm::vec2(1.0f);
+        camera->transform->position = glm::vec3(0.0f);
+        camera->transform->rotation = glm::quat{1.0f, 0.0f, 0.0f, 0.0f};
+        camera->transform->scale = glm::vec3(1.0f);
     }
     if (camera->camera) {
         camera->camera->orthographicSize = hyko::CameraComponent::kDefaultOrthographicSize;

@@ -6,6 +6,8 @@
 
 #include <box2d/box2d.h>
 
+#include <glm/gtc/quaternion.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
@@ -133,7 +135,8 @@ struct PhysicsWorld::Impl {
         const float damping = entity.rigidbody ? entity.rigidbody->linearDamping : 0.0f;
         const bool fixed = entity.rigidbody.has_value() && entity.rigidbody->fixedRotation;
         return record.type == type && record.oneWay == box.oneWay && record.sensor == box.sensor &&
-            record.offset == box.offset && record.half == box.halfExtents && record.scale == pose.scale &&
+            record.offset == box.offset && record.half == box.halfExtents &&
+            record.scale == glm::vec2(pose.scale.x, pose.scale.y) &&
             record.friction == box.friction && record.restitution == box.restitution && record.density == box.density &&
             record.gravityScale == gravity && record.linearDamping == damping && record.fixedRotation == fixed;
     }
@@ -146,7 +149,7 @@ struct PhysicsWorld::Impl {
         b2BodyDef bodyDef = b2DefaultBodyDef();
         bodyDef.type = ToBox(type);
         bodyDef.position = b2Vec2{pose.position.x, pose.position.y};
-        bodyDef.rotation = b2MakeRot(pose.rotation);
+        bodyDef.rotation = b2MakeRot(pose.ZRadians());
         bodyDef.gravityScale = entity.rigidbody ? entity.rigidbody->gravityScale : 1.0f;
         bodyDef.linearDamping = entity.rigidbody ? entity.rigidbody->linearDamping : 0.0f;
         bodyDef.fixedRotation = entity.rigidbody.has_value() && entity.rigidbody->fixedRotation;
@@ -165,7 +168,7 @@ struct PhysicsWorld::Impl {
         record.sensor = box.sensor;
         record.offset = box.offset;
         record.half = box.halfExtents;
-        record.scale = pose.scale;
+        record.scale = glm::vec2(pose.scale.x, pose.scale.y);
         record.friction = box.friction;
         record.restitution = box.restitution;
         record.density = std::max(box.density, 0.0f);
@@ -200,7 +203,7 @@ struct PhysicsWorld::Impl {
         const bool kinematic = record.type == BodyType::Kinematic;
         const bool teleported = teleports.contains(record.id);
         if (kinematic || teleported) {
-            b2Body_SetTransform(record.body, b2Vec2{pose.position.x, pose.position.y}, b2MakeRot(pose.rotation));
+            b2Body_SetTransform(record.body, b2Vec2{pose.position.x, pose.position.y}, b2MakeRot(pose.ZRadians()));
         }
         const auto pending = velocities.find(record.id);
         if (pending != velocities.end()) {
@@ -289,14 +292,18 @@ struct PhysicsWorld::Impl {
             const b2Transform transform = b2Body_GetTransform(record->body);
             const glm::vec2 worldPos(transform.p.x, transform.p.y);
             const float worldRot = AngleOf(transform.q);
+            const glm::quat worldQuat = glm::angleAxis(worldRot, glm::vec3(0.0f, 0.0f, 1.0f));
             if (entity->parent == kNullEntity) {
-                entity->transform->position = worldPos;
-                entity->transform->rotation = worldRot;
+                entity->transform->position.x = worldPos.x;
+                entity->transform->position.y = worldPos.y;
+                entity->transform->rotation = worldQuat;
                 continue;
             }
             const Scene::WorldTransform parent = scene.GetWorldTransform(entity->parent);
-            entity->transform->position = scene.WorldToLocal(entity->parent, worldPos);
-            entity->transform->rotation = worldRot - parent.rotation;
+            const glm::vec2 local = scene.WorldToLocal(entity->parent, worldPos);
+            entity->transform->position.x = local.x;
+            entity->transform->position.y = local.y;
+            entity->transform->rotation = glm::inverse(parent.rotation) * worldQuat;
         }
     }
 
@@ -539,7 +546,7 @@ void PhysicsWorld::Teleport(const Scene& scene, EntityId id) {
         return;
     }
     const Scene::WorldTransform pose = scene.GetWorldTransform(id);
-    b2Body_SetTransform(record->body, b2Vec2{pose.position.x, pose.position.y}, b2MakeRot(pose.rotation));
+    b2Body_SetTransform(record->body, b2Vec2{pose.position.x, pose.position.y}, b2MakeRot(pose.ZRadians()));
     b2Body_SetAwake(record->body, true);
 }
 

@@ -319,7 +319,8 @@ private:
         if (entity == nullptr || !entity->camera) {
             return camera;
         }
-        camera.SetPosition(m_Scene.GetWorldTransform(entity->id).position);
+        const glm::vec3 worldPosition = m_Scene.GetWorldTransform(entity->id).position;
+        camera.SetPosition(glm::vec2(worldPosition.x, worldPosition.y));
         const float size = entity->camera->orthographicSize;
         if (size > 0.0f) {
             camera.SetOrthographicSize(size);

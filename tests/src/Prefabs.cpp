@@ -31,8 +31,8 @@ void CheckPrefab() {
     hyko::Scene scene;
     const hyko::EntityId parent = scene.CreateEntity("Parent");
     const hyko::EntityId child = scene.CreateEntity("Child", parent);
-    scene.Find(parent)->transform->position = {10.0f, 20.0f};
-    scene.Find(child)->transform->position = {1.0f, 0.0f};
+    scene.Find(parent)->transform->position = glm::vec3(10.0f, 20.0f, 0.0f);
+    scene.Find(child)->transform->position = glm::vec3(1.0f, 0.0f, 0.0f);
 
     hyko::ScriptComponent script;
     script.behavior = "Spin";

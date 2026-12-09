@@ -2,7 +2,9 @@
 
 #include <imgui.h>
 
+#include <glm/gtc/quaternion.hpp>
 #include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
 #include <algorithm>
@@ -44,7 +46,7 @@ glm::vec2 RotateLocal(const glm::vec2& value, float radians) {
 
 glm::vec2 TransformLocal(const hyko::Scene::WorldTransform& world, const glm::vec2& local) {
     const glm::vec2 scaled(local.x * world.scale.x, local.y * world.scale.y);
-    return world.position + RotateLocal(scaled, world.rotation);
+    return glm::vec2(world.position.x, world.position.y) + RotateLocal(scaled, world.ZRadians());
 }
 
 void DrawArrow(ImDrawList* drawList, const glm::vec2& start, const glm::vec2& end, ImU32 color) {
@@ -79,9 +81,10 @@ Editor::GizmoLayout Editor::BuildGizmoLayout() const {
     }
 
     const hyko::Scene::WorldTransform world = m_Scene.GetWorldTransform(entity->id);
-    layout.origin = WorldToViewport(world.position);
-    const glm::vec2 xScreen = WorldToViewport(world.position + glm::vec2(1.0f, 0.0f));
-    const glm::vec2 yScreen = WorldToViewport(world.position + glm::vec2(0.0f, 1.0f));
+    const glm::vec2 origin(world.position.x, world.position.y);
+    layout.origin = WorldToViewport(origin);
+    const glm::vec2 xScreen = WorldToViewport(origin + glm::vec2(1.0f, 0.0f));
+    const glm::vec2 yScreen = WorldToViewport(origin + glm::vec2(0.0f, 1.0f));
     layout.axisX = layout.origin + Normalized(xScreen - layout.origin) * 72.0f;
     layout.axisY = layout.origin + Normalized(yScreen - layout.origin) * 72.0f;
 
@@ -152,10 +155,10 @@ void Editor::BeginGizmoDrag(GizmoHandle handle) {
     const hyko::Scene::WorldTransform world = m_Scene.GetWorldTransform(entity->id);
     m_ActiveHandle = handle;
     m_DragStartMouseWorld = mouseWorld;
-    m_DragStartEntityWorld = world.position;
+    m_DragStartEntityWorld = glm::vec2(world.position.x, world.position.y);
     m_DragStartScale = entity->transform->scale;
     m_DragStartRotation = entity->transform->rotation;
-    m_DragStartWorldRotation = world.rotation;
+    m_DragStartWorldRotation = world.ZRadians();
     m_DragStartAngle = std::atan2(mouseWorld.y - world.position.y, mouseWorld.x - world.position.x);
 
     const int corner = static_cast<int>(handle) - static_cast<int>(GizmoHandle::Corner0);
@@ -191,7 +194,9 @@ void Editor::ApplyGizmoDrag() {
         if (m_ActiveHandle == GizmoHandle::AxisY) {
             delta.x = 0.0f;
         }
-        transform.position = m_Scene.WorldToLocal(entity->parent, m_DragStartEntityWorld + delta);
+        const glm::vec2 local = m_Scene.WorldToLocal(entity->parent, m_DragStartEntityWorld + delta);
+        transform.position.x = local.x;
+        transform.position.y = local.y;
         return;
     }
 
@@ -206,7 +211,7 @@ void Editor::ApplyGizmoDrag() {
         while (delta < -kPi) {
             delta += 2.0f * kPi;
         }
-        transform.rotation = m_DragStartRotation + delta;
+        transform.rotation = m_DragStartRotation * glm::angleAxis(delta, glm::vec3(0.0f, 0.0f, 1.0f));
         return;
     }
 
@@ -243,7 +248,8 @@ void Editor::ApplyGizmoDrag() {
     if (std::abs(localScale.y) < 0.01f) {
         localScale.y = std::copysign(0.01f, localScale.y);
     }
-    transform.scale = localScale;
+    transform.scale.x = localScale.x;
+    transform.scale.y = localScale.y;
 }
 
 void Editor::UpdateGizmos() {
@@ -393,7 +399,8 @@ bool Editor::CameraViewCorners(const hyko::Entity& entity, glm::vec2 corners[4])
         }
     }
     const float halfWidth = halfHeight * aspect;
-    const glm::vec2 center = m_Scene.GetWorldTransform(entity.id).position;
+    const glm::vec3 center3 = m_Scene.GetWorldTransform(entity.id).position;
+    const glm::vec2 center(center3.x, center3.y);
     corners[0] = center + glm::vec2(-halfWidth, -halfHeight);
     corners[1] = center + glm::vec2(halfWidth, -halfHeight);
     corners[2] = center + glm::vec2(halfWidth, halfHeight);

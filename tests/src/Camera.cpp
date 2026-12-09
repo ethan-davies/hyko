@@ -74,7 +74,7 @@ void CheckRoundTrip() {
     const hyko::EntityId mainId = scene.CreateEntity("Main Camera");
     hyko::Entity* mainEntity = scene.Find(mainId);
     CHECK(mainEntity != nullptr && mainEntity->transform.has_value());
-    mainEntity->transform->position = glm::vec2(3.0f, -2.0f);
+    mainEntity->transform->position = glm::vec3(3.0f, -2.0f, 0.0f);
     CHECK(scene.AddComponent(mainId, hyko::ComponentType::Camera));
     mainEntity->camera->orthographicSize = 6.5f;
     mainEntity->camera->primary = true;
@@ -84,13 +84,13 @@ void CheckRoundTrip() {
     scene.Find(otherId)->camera->orthographicSize = 2.0f;
 
     const hyko::EntityId parent = scene.CreateEntity("Rig");
-    scene.Find(parent)->transform->position = glm::vec2(10.0f, 0.0f);
+    scene.Find(parent)->transform->position = glm::vec3(10.0f, 0.0f, 0.0f);
     const hyko::EntityId child = scene.CreateEntity("Child Camera", parent);
     CHECK(scene.AddComponent(child, hyko::ComponentType::Camera));
-    scene.Find(child)->transform->position = glm::vec2(1.0f, 2.0f);
+    scene.Find(child)->transform->position = glm::vec3(1.0f, 2.0f, 0.0f);
     scene.Find(child)->camera->primary = true;
     scene.Find(mainId)->camera->primary = false;
-    const glm::vec2 world = scene.GetWorldTransform(child).position;
+    const glm::vec3 world = scene.GetWorldTransform(child).position;
     CHECK(world.x == 11.0f && world.y == 2.0f);
     CHECK(scene.PrimaryCamera() != nullptr);
     CHECK(scene.PrimaryCamera()->id == child);
@@ -116,7 +116,7 @@ void CheckRoundTrip() {
     CHECK(mainLoaded != nullptr && mainLoaded->camera.has_value());
     CHECK(!mainLoaded->camera->primary);
     CHECK(mainLoaded->camera->orthographicSize == 6.5f);
-    CHECK(mainLoaded->transform->position == glm::vec2(3.0f, -2.0f));
+    CHECK(mainLoaded->transform->position == glm::vec3(3.0f, -2.0f, 0.0f));
     CHECK(mainLoaded->name == "Main Camera");
 
     const hyko::Entity* other = loaded.Find(otherId);
