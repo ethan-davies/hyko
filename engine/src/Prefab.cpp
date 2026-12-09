@@ -37,6 +37,18 @@ void RemapEntityFields(Entity& entity, const std::unordered_map<EntityId, Entity
             }
         }
     }
+    if (entity.joint2D) {
+        const auto it = remap.find(entity.joint2D->connectedEntity);
+        if (it != remap.end()) {
+            entity.joint2D->connectedEntity = it->second;
+        }
+    }
+    if (entity.joint3D) {
+        const auto it = remap.find(entity.joint3D->connectedEntity);
+        if (it != remap.end()) {
+            entity.joint3D->connectedEntity = it->second;
+        }
+    }
 }
 
 void CopyOnto(Entity& destination, const Entity& source) {
@@ -48,6 +60,14 @@ void CopyOnto(Entity& destination, const Entity& source) {
     destination.tilemap = source.tilemap;
     destination.collider = source.collider;
     destination.rigidbody = source.rigidbody;
+    destination.boxCollider3D = source.boxCollider3D;
+    destination.sphereCollider3D = source.sphereCollider3D;
+    destination.capsuleCollider3D = source.capsuleCollider3D;
+    destination.convexHullCollider3D = source.convexHullCollider3D;
+    destination.meshCollider3D = source.meshCollider3D;
+    destination.rigidbody3D = source.rigidbody3D;
+    destination.joint3D = source.joint3D;
+    destination.character3D = source.character3D;
     destination.animator = source.animator;
     destination.ui = source.ui;
     destination.camera = source.camera;

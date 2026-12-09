@@ -18,6 +18,7 @@ class ActionMap;
 class AudioEngine;
 class EventBus;
 class PhysicsWorld;
+class PhysicsWorld3D;
 class ResourceManager;
 
 // Loads a game shared library, keeps behavior instances off the scene, and
@@ -28,6 +29,7 @@ public:
         Scene* scene = nullptr;
         const ActionMap* actions = nullptr;
         PhysicsWorld* physics = nullptr;
+        PhysicsWorld3D* physics3D = nullptr;
         ResourceManager* resources = nullptr;
         AudioEngine* audio = nullptr;
         std::function<std::filesystem::path(std::string_view id)> resolve;

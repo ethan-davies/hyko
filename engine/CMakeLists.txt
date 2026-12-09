@@ -21,6 +21,7 @@ add_library(hyko STATIC
     src/cgltf.c
     src/Mesh.cpp
     src/PhysicsWorld.cpp
+    src/PhysicsWorld3D.cpp
     src/Progress.cpp
     src/Renderer2D.cpp
     src/Renderer3D.cpp
@@ -51,6 +52,12 @@ file(TO_CMAKE_PATH "${CMAKE_SOURCE_DIR}/assets" HYKO_ASSET_DIR)
 target_compile_definitions(hyko PUBLIC "HYKO_ASSET_DIR=\"${HYKO_ASSET_DIR}\"")
 
 target_link_libraries(hyko PUBLIC glm::glm box2d::box2d)
+# Jolt headers stay private. LINK_ONLY still propagates the static library to dependents.
+target_link_libraries(hyko PRIVATE Jolt)
+target_link_libraries(hyko PUBLIC $<LINK_ONLY:Jolt>)
+if(TARGET Jolt)
+    hyko_set_sanitizers(Jolt)
+endif()
 target_link_libraries(hyko PRIVATE glfw glad nlohmann_json::nlohmann_json zlibstatic)
 target_link_libraries(hyko PUBLIC hyko_miniaudio)
 

@@ -99,6 +99,14 @@ public:
     virtual void OnDestroy(Context& ctx);
     virtual void OnCollisionEnter(Context& ctx, EntityId other);
     virtual void OnCollisionExit(Context& ctx, EntityId other);
+    virtual void OnCollisionEnter2D(Context& ctx, const ContactInfo2D& contact);
+    virtual void OnCollisionExit2D(Context& ctx, const ContactInfo2D& contact);
+    virtual void OnTriggerEnter2D(Context& ctx, EntityId other);
+    virtual void OnTriggerExit2D(Context& ctx, EntityId other);
+    virtual void OnCollisionEnter3D(Context& ctx, const ContactInfo3D& contact);
+    virtual void OnCollisionExit3D(Context& ctx, const ContactInfo3D& contact);
+    virtual void OnTriggerEnter3D(Context& ctx, EntityId other);
+    virtual void OnTriggerExit3D(Context& ctx, EntityId other);
     virtual void OnEvent(Context& ctx, std::string_view name, std::string_view payload);
 };
 ```
@@ -107,7 +115,11 @@ public:
 - **`OnUpdate(ctx, dt)`**: Called once per frame while playing. `dt` is the frame delta in seconds (clamped to `0.25s`) multiplied by `TimeScale()`. It is `0` during hit-stop. Menus that should keep moving read `ctx.UnscaledDeltaTime()` instead.
 - **`OnFixedUpdate(ctx, fixedDt)`**: Called once per physics step, immediately before that step. `fixedDt` is always `1/60` s. Scaled time controls how often it runs, so a scale of `0.5` steps half as often and a scale of `0` does not step. Apply forces and velocities here so movement stays frame-rate independent. Disabled entities are skipped.
 - **`OnDestroy(ctx)`**: Called before the behavior instance is destroyed (on entity destruction, `RemoveBehavior`, scene switch, hot reload, or Stop).
-- **`OnCollisionEnter(ctx, other)` / `OnCollisionExit(ctx, other)`**: Called when physics contacts (or AABB overlaps when no physics world is active) begin or end.
+- **`OnCollisionEnter(ctx, other)` / `OnCollisionExit(ctx, other)`**: Called when 2D physics contacts (or AABB overlaps when no physics world is active) begin or end.
+- **`OnCollisionEnter2D` / `OnCollisionExit2D`**: 2D solid contacts, including the contact normal and point in `ContactInfo2D`.
+- **`OnTriggerEnter2D` / `OnTriggerExit2D`**: 2D sensor overlaps. The other entity id is the only argument.
+- **`OnCollisionEnter3D` / `OnCollisionExit3D`**: 3D solid contacts. `ContactInfo3D` carries `other`, `normal` (from this body toward the other), `point`, and `isSensor`.
+- **`OnTriggerEnter3D` / `OnTriggerExit3D`**: 3D sensor overlaps.
 - **`OnEvent(ctx, name, payload)`**: Called on all active behaviors when any script calls `ctx.EmitEvent(name, payload)`.
 
 ---
@@ -221,8 +233,10 @@ Actions are configured in `<project>/assets/input.json` (or the Editor's Input p
 
 ### Physics (2D & 3D Namespaces)
 Target 2D or 3D physics explicitly via `ctx.Physics2D()` and `ctx.Physics3D()`:
-- `ctx.Physics2D()` (Box2D): `Velocity`, `SetVelocity`, `ApplyForce`, `ApplyImpulse`, `GravityScale`, `SetGravityScale`, `AngularVelocity`, `SetAngularVelocity`, `Raycast(Vec2 origin, Vec2 translation)` -> `RayHit2D`.
-- `ctx.Physics3D()` (reserved for 3D physics): `Velocity` (`Vec3`), `SetVelocity`, `ApplyForce`, `ApplyImpulse`, `GravityScale`, `SetGravityScale`, `AngularVelocity` (`Vec3`), `SetAngularVelocity`, `Raycast(Vec3 origin, Vec3 translation)` -> `RayHit3D`.
+- `ctx.Physics2D()` (Box2D): `SetGravity`, `Gravity`, `Velocity`, `SetVelocity`, `ApplyForce`, `ApplyImpulse`, `GravityScale`, `SetGravityScale`, `AngularVelocity`, `SetAngularVelocity`, `Raycast(Vec2 origin, Vec2 translation, mask)`, `RaycastAll`, `OverlapCircle`, `OverlapBox`.
+- `ctx.Physics3D()` (Jolt): `SetGravity`, `Gravity`, `Velocity` (`Vec3`), `SetVelocity`, `ApplyForce`, `ApplyImpulse`, `GravityScale`, `SetGravityScale`, `AngularVelocity` (`Vec3`), `SetAngularVelocity`, `Raycast(Vec3 origin, Vec3 translation, mask)` -> `RayHit3D`, `RaycastAll`, `SphereCast`, `OverlapSphere`, `OverlapBox(center, halfExtents, rotation, mask)`, `SetCharacterVelocity`, `CharacterGrounded`, `CharacterGroundNormal`.
+
+`translation` is the ray or sweep direction multiplied by its length. A mask of `0xFFFFFFFF` hits every layer. `SetCharacterVelocity` sets the desired walk velocity of a character controller; a non-zero Y replaces the vertical speed for that step, and the world applies gravity. `OnFixedUpdate` runs once per step. When both worlds are simulating, that callback follows the 2D clock.
 
 For convenience in 2D scripts, `Velocity`, `SetVelocity`, `ApplyForce`, `ApplyImpulse`, `GravityScale`, `SetGravityScale`, `AngularVelocity`, `SetAngularVelocity`, and `Raycast` are also available directly on `Context`.
 

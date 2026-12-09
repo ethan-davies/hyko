@@ -983,6 +983,8 @@ void Editor::StartPlay() {
     m_StepFrame = false;
     m_Scene.BeginPlay();
     m_Physics = std::make_unique<hyko::PhysicsWorld>();
+    m_Physics3D = std::make_unique<hyko::PhysicsWorld3D>();
+    m_Physics3D->SetAssetResolver([this](std::string_view id) { return ResolveAsset(id); });
     BindScriptHost();
     m_Scripts.Start();
     m_ActiveHandle = GizmoHandle::None;
@@ -998,6 +1000,7 @@ void Editor::StopPlay() {
     ApplyEditorMix();
     m_Scripts.Stop();
     m_Physics.reset();
+    m_Physics3D.reset();
     BindScriptHost();
     m_Scene = m_PlaySnapshot;
     ApplyClearColor(m_SavedClearColor);

@@ -70,6 +70,14 @@ enum class ComponentType {
     Camera2DController,
     Light2D,
     ShadowCaster2D,
+    BoxCollider3D,
+    SphereCollider3D,
+    CapsuleCollider3D,
+    ConvexHullCollider3D,
+    MeshCollider3D,
+    Rigidbody3D,
+    Joint3D,
+    CharacterController3D,
 };
 
 // Pointer state for the frame, filled by the editor while playing.
@@ -112,6 +120,14 @@ struct Entity {
     std::optional<MaterialComponent> material;
     std::optional<AudioSourceComponent> audioSource;
     std::optional<ParticleEmitterComponent> particles;
+    std::optional<BoxCollider3DComponent> boxCollider3D;
+    std::optional<SphereCollider3DComponent> sphereCollider3D;
+    std::optional<CapsuleCollider3DComponent> capsuleCollider3D;
+    std::optional<ConvexHullCollider3DComponent> convexHullCollider3D;
+    std::optional<MeshCollider3DComponent> meshCollider3D;
+    std::optional<Rigidbody3DComponent> rigidbody3D;
+    std::optional<Joint3DComponent> joint3D;
+    std::optional<CharacterController3DComponent> character3D;
     std::vector<ScriptComponent> scripts;
 };
 
@@ -192,6 +208,8 @@ public:
     void SetLayers(std::vector<SortingLayer> layers);
     const Physics2DSettings& Physics2D() const { return m_Physics2D; }
     void SetPhysics2D(const Physics2DSettings& settings) { m_Physics2D = settings; }
+    const Physics3DSettings& Physics3D() const { return m_Physics3D; }
+    void SetPhysics3D(const Physics3DSettings& settings) { m_Physics3D = settings; }
     const Lighting2DSettings& Lighting2D() const { return m_Lighting2D; }
     void SetLighting2D(const Lighting2DSettings& settings) { m_Lighting2D = settings; }
     // Adds trauma in [0, 1] to `cameraEntity` (or the primary camera when kNullEntity).
@@ -321,6 +339,7 @@ private:
     std::unordered_map<EntityId, std::size_t> m_EntityIndex;
     std::vector<SortingLayer> m_Layers{SortingLayer{"Default"}};
     Physics2DSettings m_Physics2D;
+    Physics3DSettings m_Physics3D;
     Lighting2DSettings m_Lighting2D;
     EntityId m_NextId = 1;
     ViewportPointer m_Pointer;

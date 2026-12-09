@@ -373,6 +373,7 @@ void Editor::BindScriptHost() {
     services.scene = &m_Scene;
     services.actions = &m_Actions;
     services.physics = m_Physics.get();
+    services.physics3D = m_Physics3D.get();
     services.resources = &m_Resources;
     services.audio = &m_Audio;
     services.resolve = [this](std::string_view id) { return ResolveAsset(id); };

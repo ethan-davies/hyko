@@ -541,6 +541,54 @@ bool Scene::AddComponent(EntityId id, ComponentType type) {
         }
         entity->shadowCaster2D = ShadowCaster2DComponent{};
         return true;
+    case ComponentType::BoxCollider3D:
+        if (entity->boxCollider3D) {
+            return false;
+        }
+        entity->boxCollider3D = BoxCollider3DComponent{};
+        return true;
+    case ComponentType::SphereCollider3D:
+        if (entity->sphereCollider3D) {
+            return false;
+        }
+        entity->sphereCollider3D = SphereCollider3DComponent{};
+        return true;
+    case ComponentType::CapsuleCollider3D:
+        if (entity->capsuleCollider3D) {
+            return false;
+        }
+        entity->capsuleCollider3D = CapsuleCollider3DComponent{};
+        return true;
+    case ComponentType::ConvexHullCollider3D:
+        if (entity->convexHullCollider3D) {
+            return false;
+        }
+        entity->convexHullCollider3D = ConvexHullCollider3DComponent{};
+        return true;
+    case ComponentType::MeshCollider3D:
+        if (entity->meshCollider3D) {
+            return false;
+        }
+        entity->meshCollider3D = MeshCollider3DComponent{};
+        return true;
+    case ComponentType::Rigidbody3D:
+        if (entity->rigidbody3D) {
+            return false;
+        }
+        entity->rigidbody3D = Rigidbody3DComponent{};
+        return true;
+    case ComponentType::Joint3D:
+        if (entity->joint3D) {
+            return false;
+        }
+        entity->joint3D = Joint3DComponent{};
+        return true;
+    case ComponentType::CharacterController3D:
+        if (entity->character3D) {
+            return false;
+        }
+        entity->character3D = CharacterController3DComponent{};
+        return true;
     }
     return false;
 }
@@ -672,6 +720,54 @@ bool Scene::RemoveComponent(EntityId id, ComponentType type) {
             return false;
         }
         entity->shadowCaster2D.reset();
+        return true;
+    case ComponentType::BoxCollider3D:
+        if (!entity->boxCollider3D) {
+            return false;
+        }
+        entity->boxCollider3D.reset();
+        return true;
+    case ComponentType::SphereCollider3D:
+        if (!entity->sphereCollider3D) {
+            return false;
+        }
+        entity->sphereCollider3D.reset();
+        return true;
+    case ComponentType::CapsuleCollider3D:
+        if (!entity->capsuleCollider3D) {
+            return false;
+        }
+        entity->capsuleCollider3D.reset();
+        return true;
+    case ComponentType::ConvexHullCollider3D:
+        if (!entity->convexHullCollider3D) {
+            return false;
+        }
+        entity->convexHullCollider3D.reset();
+        return true;
+    case ComponentType::MeshCollider3D:
+        if (!entity->meshCollider3D) {
+            return false;
+        }
+        entity->meshCollider3D.reset();
+        return true;
+    case ComponentType::Rigidbody3D:
+        if (!entity->rigidbody3D) {
+            return false;
+        }
+        entity->rigidbody3D.reset();
+        return true;
+    case ComponentType::Joint3D:
+        if (!entity->joint3D) {
+            return false;
+        }
+        entity->joint3D.reset();
+        return true;
+    case ComponentType::CharacterController3D:
+        if (!entity->character3D) {
+            return false;
+        }
+        entity->character3D.reset();
         return true;
     }
     return false;
@@ -1071,6 +1167,12 @@ bool SameEntity(const Entity& a, const Entity& b) {
     if (a.mesh != b.mesh || a.material != b.material || a.audioSource != b.audioSource) {
         return false;
     }
+    if (a.boxCollider3D != b.boxCollider3D || a.sphereCollider3D != b.sphereCollider3D ||
+        a.capsuleCollider3D != b.capsuleCollider3D || a.convexHullCollider3D != b.convexHullCollider3D ||
+        a.meshCollider3D != b.meshCollider3D || a.rigidbody3D != b.rigidbody3D || a.joint3D != b.joint3D ||
+        a.character3D != b.character3D) {
+        return false;
+    }
     return a.scripts == b.scripts;
 }
 
@@ -1078,7 +1180,7 @@ bool SameEntity(const Entity& a, const Entity& b) {
 
 bool Scene::operator==(const Scene& other) const {
     if (m_NextId != other.m_NextId || m_Entities.size() != other.m_Entities.size() || m_Layers != other.m_Layers ||
-        m_Physics2D != other.m_Physics2D || m_Lighting2D != other.m_Lighting2D) {
+        m_Physics2D != other.m_Physics2D || m_Physics3D != other.m_Physics3D || m_Lighting2D != other.m_Lighting2D) {
         return false;
     }
     for (std::size_t index = 0; index < m_Entities.size(); ++index) {

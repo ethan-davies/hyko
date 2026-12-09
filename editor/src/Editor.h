@@ -19,6 +19,7 @@
 #include "hyko/Framebuffer.h"
 #include "hyko/Log.h"
 #include "hyko/PhysicsWorld.h"
+#include "hyko/PhysicsWorld3D.h"
 #include "hyko/Lighting2D.h"
 #include "hyko/Renderer2D.h"
 #include "hyko/Renderer3D.h"
@@ -223,6 +224,7 @@ private:
     hyko::Scene m_Scene;
     hyko::ScriptRuntime m_Scripts;
     std::unique_ptr<hyko::PhysicsWorld> m_Physics;
+    std::unique_ptr<hyko::PhysicsWorld3D> m_Physics3D;
     std::unique_ptr<hyko::Font> m_Font;
     std::filesystem::path m_FontPath;
     History m_History;

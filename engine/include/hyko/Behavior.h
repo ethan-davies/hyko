@@ -594,6 +594,47 @@ struct HykoHost {
         std::uint64_t maskBits,
         EntityId* out,
         int capacity) = nullptr;
+    // Extended 3D physics. Appended so older hosts leave these null.
+    void (*setGravity3D)(void* user, const HykoVec3* gravity) = nullptr;
+    int (*getGravity3D)(void* user, HykoVec3* out) = nullptr;
+    void (*raycastMasked3D)(
+        void* user,
+        const HykoVec3* origin,
+        const HykoVec3* translation,
+        std::uint32_t maskBits,
+        HykoRayHit3D* out) = nullptr;
+    int (*raycastAll3D)(
+        void* user,
+        const HykoVec3* origin,
+        const HykoVec3* translation,
+        std::uint32_t maskBits,
+        HykoRayHit3D* out,
+        int capacity) = nullptr;
+    void (*sphereCast3D)(
+        void* user,
+        const HykoVec3* origin,
+        float radius,
+        const HykoVec3* translation,
+        std::uint32_t maskBits,
+        HykoRayHit3D* out) = nullptr;
+    int (*overlapSphere3D)(
+        void* user,
+        const HykoVec3* center,
+        float radius,
+        std::uint32_t maskBits,
+        EntityId* out,
+        int capacity) = nullptr;
+    int (*overlapBox3D)(
+        void* user,
+        const HykoVec3* center,
+        const HykoVec3* halfExtents,
+        const HykoQuat* rotation,
+        std::uint32_t maskBits,
+        EntityId* out,
+        int capacity) = nullptr;
+    void (*setCharacterVelocity3D)(void* user, EntityId id, const HykoVec3* velocity) = nullptr;
+    int (*characterGrounded3D)(void* user, EntityId id) = nullptr;
+    int (*characterGroundNormal3D)(void* user, EntityId id, HykoVec3* out) = nullptr;
 };
 
 struct HykoContact2D {
@@ -602,6 +643,17 @@ struct HykoContact2D {
     float ny = 0.0f;
     float px = 0.0f;
     float py = 0.0f;
+    int isSensor = 0;
+};
+
+struct HykoContact3D {
+    EntityId other = kNullEntity;
+    float nx = 0.0f;
+    float ny = 0.0f;
+    float nz = 0.0f;
+    float px = 0.0f;
+    float py = 0.0f;
+    float pz = 0.0f;
     int isSensor = 0;
 };
 
@@ -630,6 +682,10 @@ struct HykoBehaviorDesc {
     void (*onCollisionExit2D)(void* instance, HykoHost* host, EntityId entity, const HykoContact2D* contact) = nullptr;
     void (*onTriggerEnter2D)(void* instance, HykoHost* host, EntityId entity, EntityId other) = nullptr;
     void (*onTriggerExit2D)(void* instance, HykoHost* host, EntityId entity, EntityId other) = nullptr;
+    void (*onCollisionEnter3D)(void* instance, HykoHost* host, EntityId entity, const HykoContact3D* contact) = nullptr;
+    void (*onCollisionExit3D)(void* instance, HykoHost* host, EntityId entity, const HykoContact3D* contact) = nullptr;
+    void (*onTriggerEnter3D)(void* instance, HykoHost* host, EntityId entity, EntityId other) = nullptr;
+    void (*onTriggerExit3D)(void* instance, HykoHost* host, EntityId entity, EntityId other) = nullptr;
 };
 
 struct HykoRegisterApi {
@@ -671,6 +727,13 @@ struct ContactInfo2D {
     EntityId other = kNullEntity;
     Vec2 normal{};
     Vec2 point{};
+    bool isSensor = false;
+};
+
+struct ContactInfo3D {
+    EntityId other = kNullEntity;
+    Vec3 normal{};
+    Vec3 point{};
     bool isSensor = false;
 };
 
@@ -716,8 +779,22 @@ public:
     void SetGravityScale(EntityId id, float scale) const;
     Vec3 AngularVelocity(EntityId id) const;
     void SetAngularVelocity(EntityId id, Vec3 radiansPerSecond) const;
+    void SetGravity(Vec3 gravity) const;
+    Vec3 Gravity() const;
     // `translation` is the ray direction multiplied by its length.
-    RayHit3D Raycast(Vec3 origin, Vec3 translation) const;
+    RayHit3D Raycast(Vec3 origin, Vec3 translation, std::uint32_t maskBits = 0xFFFFFFFFu) const;
+    std::vector<RayHit3D> RaycastAll(Vec3 origin, Vec3 translation, std::uint32_t maskBits = 0xFFFFFFFFu) const;
+    RayHit3D SphereCast(Vec3 origin, float radius, Vec3 translation, std::uint32_t maskBits = 0xFFFFFFFFu) const;
+    std::vector<EntityId> OverlapSphere(Vec3 center, float radius, std::uint32_t maskBits = 0xFFFFFFFFu) const;
+    std::vector<EntityId> OverlapBox(
+        Vec3 center,
+        Vec3 halfExtents,
+        Quat rotation = Quat::Identity(),
+        std::uint32_t maskBits = 0xFFFFFFFFu) const;
+    // Desired walk velocity. A non-zero Y replaces vertical speed for one step. Gravity is applied by the world.
+    void SetCharacterVelocity(EntityId id, Vec3 velocity) const;
+    bool CharacterGrounded(EntityId id) const;
+    Vec3 CharacterGroundNormal(EntityId id) const;
 
 private:
     HykoHost* m_Host = nullptr;
@@ -1034,6 +1111,22 @@ public:
         (void)ctx;
         (void)other;
     }
+    virtual void OnCollisionEnter3D(Context& ctx, const ContactInfo3D& contact) {
+        (void)ctx;
+        (void)contact;
+    }
+    virtual void OnCollisionExit3D(Context& ctx, const ContactInfo3D& contact) {
+        (void)ctx;
+        (void)contact;
+    }
+    virtual void OnTriggerEnter3D(Context& ctx, EntityId other) {
+        (void)ctx;
+        (void)other;
+    }
+    virtual void OnTriggerExit3D(Context& ctx, EntityId other) {
+        (void)ctx;
+        (void)other;
+    }
     virtual void OnEvent(Context& ctx, std::string_view name, std::string_view payload) {
         (void)ctx;
         (void)name;
@@ -1138,6 +1231,44 @@ void TriggerExit2DThunk(void* instance, HykoHost* host, EntityId entity, EntityI
 }
 
 template <typename T>
+void Enter3DThunk(void* instance, HykoHost* host, EntityId entity, const HykoContact3D* raw) {
+    Context ctx(host, entity);
+    ContactInfo3D info;
+    if (raw != nullptr) {
+        info.other = raw->other;
+        info.normal = Vec3{raw->nx, raw->ny, raw->nz};
+        info.point = Vec3{raw->px, raw->py, raw->pz};
+        info.isSensor = raw->isSensor != 0;
+    }
+    static_cast<T*>(instance)->OnCollisionEnter3D(ctx, info);
+}
+
+template <typename T>
+void Exit3DThunk(void* instance, HykoHost* host, EntityId entity, const HykoContact3D* raw) {
+    Context ctx(host, entity);
+    ContactInfo3D info;
+    if (raw != nullptr) {
+        info.other = raw->other;
+        info.normal = Vec3{raw->nx, raw->ny, raw->nz};
+        info.point = Vec3{raw->px, raw->py, raw->pz};
+        info.isSensor = raw->isSensor != 0;
+    }
+    static_cast<T*>(instance)->OnCollisionExit3D(ctx, info);
+}
+
+template <typename T>
+void TriggerEnter3DThunk(void* instance, HykoHost* host, EntityId entity, EntityId other) {
+    Context ctx(host, entity);
+    static_cast<T*>(instance)->OnTriggerEnter3D(ctx, other);
+}
+
+template <typename T>
+void TriggerExit3DThunk(void* instance, HykoHost* host, EntityId entity, EntityId other) {
+    Context ctx(host, entity);
+    static_cast<T*>(instance)->OnTriggerExit3D(ctx, other);
+}
+
+template <typename T>
 void EventThunk(void* instance, HykoHost* host, EntityId entity, const char* name, const char* payload) {
     Context ctx(host, entity);
     static_cast<T*>(instance)->OnEvent(
@@ -1236,6 +1367,10 @@ void RegisterBehavior(const char* name, std::initializer_list<HykoFieldDesc> fie
     desc.onCollisionExit2D = &Exit2DThunk<T>;
     desc.onTriggerEnter2D = &TriggerEnter2DThunk<T>;
     desc.onTriggerExit2D = &TriggerExit2DThunk<T>;
+    desc.onCollisionEnter3D = &Enter3DThunk<T>;
+    desc.onCollisionExit3D = &Exit3DThunk<T>;
+    desc.onTriggerEnter3D = &TriggerEnter3DThunk<T>;
+    desc.onTriggerExit3D = &TriggerExit3DThunk<T>;
     desc.fields = stored.empty() ? nullptr : stored.data();
     desc.fieldCount = static_cast<int>(stored.size());
     desc.onEvent = &EventThunk<T>;
@@ -2606,21 +2741,148 @@ inline void Physics3DContext::SetAngularVelocity(EntityId id, Vec3 radiansPerSec
     m_Host->setAngularVelocity3D(m_Host->user, id, &raw);
 }
 
-inline RayHit3D Physics3DContext::Raycast(Vec3 origin, Vec3 translation) const {
-    RayHit3D hit;
-    if (m_Host == nullptr || m_Host->raycast3D == nullptr) {
-        return hit;
+inline void Physics3DContext::SetGravity(Vec3 gravity) const {
+    if (m_Host == nullptr || m_Host->setGravity3D == nullptr) {
+        return;
     }
-    const HykoVec3 from{origin.x, origin.y, origin.z};
-    const HykoVec3 delta{translation.x, translation.y, translation.z};
-    HykoRayHit3D raw;
-    m_Host->raycast3D(m_Host->user, &from, &delta, &raw);
+    const HykoVec3 raw{gravity.x, gravity.y, gravity.z};
+    m_Host->setGravity3D(m_Host->user, &raw);
+}
+
+inline Vec3 Physics3DContext::Gravity() const {
+    Vec3 value;
+    if (m_Host == nullptr || m_Host->getGravity3D == nullptr) {
+        return value;
+    }
+    HykoVec3 raw;
+    if (m_Host->getGravity3D(m_Host->user, &raw) != 0) {
+        value = Vec3{raw.x, raw.y, raw.z};
+    }
+    return value;
+}
+
+inline RayHit3D ReadRayHit3D(const HykoRayHit3D& raw) {
+    RayHit3D hit;
     hit.hit = raw.hit != 0;
     hit.entity = raw.entity;
     hit.point = Vec3{raw.x, raw.y, raw.z};
     hit.normal = Vec3{raw.nx, raw.ny, raw.nz};
     hit.fraction = raw.fraction;
     return hit;
+}
+
+inline RayHit3D Physics3DContext::Raycast(Vec3 origin, Vec3 translation, std::uint32_t maskBits) const {
+    if (m_Host == nullptr) {
+        return {};
+    }
+    const HykoVec3 from{origin.x, origin.y, origin.z};
+    const HykoVec3 delta{translation.x, translation.y, translation.z};
+    HykoRayHit3D raw{};
+    if (m_Host->raycastMasked3D != nullptr) {
+        m_Host->raycastMasked3D(m_Host->user, &from, &delta, maskBits, &raw);
+        return ReadRayHit3D(raw);
+    }
+    if (m_Host->raycast3D == nullptr) {
+        return {};
+    }
+    m_Host->raycast3D(m_Host->user, &from, &delta, &raw);
+    return ReadRayHit3D(raw);
+}
+
+inline std::vector<RayHit3D> Physics3DContext::RaycastAll(Vec3 origin, Vec3 translation, std::uint32_t maskBits) const {
+    std::vector<RayHit3D> result;
+    if (m_Host == nullptr || m_Host->raycastAll3D == nullptr) {
+        return result;
+    }
+    const HykoVec3 from{origin.x, origin.y, origin.z};
+    const HykoVec3 delta{translation.x, translation.y, translation.z};
+    const int total = m_Host->raycastAll3D(m_Host->user, &from, &delta, maskBits, nullptr, 0);
+    if (total <= 0) {
+        return result;
+    }
+    std::vector<HykoRayHit3D> raw(static_cast<std::size_t>(total));
+    const int written = m_Host->raycastAll3D(m_Host->user, &from, &delta, maskBits, raw.data(), total);
+    result.reserve(static_cast<std::size_t>(written));
+    for (int index = 0; index < written; ++index) {
+        result.push_back(ReadRayHit3D(raw[static_cast<std::size_t>(index)]));
+    }
+    return result;
+}
+
+inline RayHit3D Physics3DContext::SphereCast(Vec3 origin, float radius, Vec3 translation, std::uint32_t maskBits) const {
+    if (m_Host == nullptr || m_Host->sphereCast3D == nullptr) {
+        return {};
+    }
+    const HykoVec3 from{origin.x, origin.y, origin.z};
+    const HykoVec3 delta{translation.x, translation.y, translation.z};
+    HykoRayHit3D raw{};
+    m_Host->sphereCast3D(m_Host->user, &from, radius, &delta, maskBits, &raw);
+    return ReadRayHit3D(raw);
+}
+
+inline std::vector<EntityId> Physics3DContext::OverlapSphere(Vec3 center, float radius, std::uint32_t maskBits) const {
+    std::vector<EntityId> result;
+    if (m_Host == nullptr || m_Host->overlapSphere3D == nullptr) {
+        return result;
+    }
+    const HykoVec3 point{center.x, center.y, center.z};
+    const int total = m_Host->overlapSphere3D(m_Host->user, &point, radius, maskBits, nullptr, 0);
+    if (total <= 0) {
+        return result;
+    }
+    result.resize(static_cast<std::size_t>(total));
+    const int written = m_Host->overlapSphere3D(m_Host->user, &point, radius, maskBits, result.data(), total);
+    result.resize(static_cast<std::size_t>(written));
+    return result;
+}
+
+inline std::vector<EntityId> Physics3DContext::OverlapBox(
+    Vec3 center,
+    Vec3 halfExtents,
+    Quat rotation,
+    std::uint32_t maskBits) const {
+    std::vector<EntityId> result;
+    if (m_Host == nullptr || m_Host->overlapBox3D == nullptr) {
+        return result;
+    }
+    const HykoVec3 point{center.x, center.y, center.z};
+    const HykoVec3 half{halfExtents.x, halfExtents.y, halfExtents.z};
+    const HykoQuat quat{rotation.w, rotation.x, rotation.y, rotation.z};
+    const int total = m_Host->overlapBox3D(m_Host->user, &point, &half, &quat, maskBits, nullptr, 0);
+    if (total <= 0) {
+        return result;
+    }
+    result.resize(static_cast<std::size_t>(total));
+    const int written = m_Host->overlapBox3D(m_Host->user, &point, &half, &quat, maskBits, result.data(), total);
+    result.resize(static_cast<std::size_t>(written));
+    return result;
+}
+
+inline void Physics3DContext::SetCharacterVelocity(EntityId id, Vec3 velocity) const {
+    if (m_Host == nullptr || m_Host->setCharacterVelocity3D == nullptr) {
+        return;
+    }
+    const HykoVec3 raw{velocity.x, velocity.y, velocity.z};
+    m_Host->setCharacterVelocity3D(m_Host->user, id, &raw);
+}
+
+inline bool Physics3DContext::CharacterGrounded(EntityId id) const {
+    if (m_Host == nullptr || m_Host->characterGrounded3D == nullptr) {
+        return false;
+    }
+    return m_Host->characterGrounded3D(m_Host->user, id) != 0;
+}
+
+inline Vec3 Physics3DContext::CharacterGroundNormal(EntityId id) const {
+    Vec3 value{0.0f, 1.0f, 0.0f};
+    if (m_Host == nullptr || m_Host->characterGroundNormal3D == nullptr) {
+        return value;
+    }
+    HykoVec3 raw;
+    if (m_Host->characterGroundNormal3D(m_Host->user, id, &raw) != 0) {
+        value = Vec3{raw.x, raw.y, raw.z};
+    }
+    return value;
 }
 
 inline void Context::EmitEvent(std::string_view name, std::string_view payload) const {

@@ -73,6 +73,13 @@ hyko_set_warnings(physics)
 hyko_set_sanitizers(physics)
 hyko_copy_runtime_dlls(physics)
 
+add_executable(physics3d src/Physics3D.cpp)
+target_link_libraries(physics3d PRIVATE hyko)
+target_compile_features(physics3d PRIVATE cxx_std_20)
+hyko_set_warnings(physics3d)
+hyko_set_sanitizers(physics3d)
+hyko_copy_runtime_dlls(physics3d)
+
 add_executable(stage_g src/StageG.cpp)
 target_link_libraries(stage_g PRIVATE hyko)
 target_compile_features(stage_g PRIVATE cxx_std_20)
@@ -142,6 +149,7 @@ set(HYKO_ENGINE_TESTS
     scripts
     animator
     physics
+    physics3d
     stage_g
     ui
     text

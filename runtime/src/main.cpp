@@ -8,6 +8,7 @@
 #include "hyko/Camera.h"
 #include "hyko/Lighting2D.h"
 #include "hyko/PhysicsWorld.h"
+#include "hyko/PhysicsWorld3D.h"
 #include "hyko/Prefab.h"
 #include "hyko/Renderer2D.h"
 #include "hyko/Renderer3D.h"
@@ -174,6 +175,8 @@ public:
         }
 
         m_Physics = std::make_unique<hyko::PhysicsWorld>();
+        m_Physics3D = std::make_unique<hyko::PhysicsWorld3D>();
+        m_Physics3D->SetAssetResolver([this](std::string_view id) { return ResolveAsset(id); });
         BindScriptHost();
 
         const std::filesystem::path library = FindGameLibrary(m_Config.projectRoot);
@@ -349,6 +352,7 @@ private:
         services.scene = &m_Scene;
         services.actions = &Actions();
         services.physics = m_Physics.get();
+        services.physics3D = m_Physics3D.get();
         services.resources = &m_Resources;
         services.audio = &m_Audio;
         services.resolve = [this](std::string_view id) { return ResolveAsset(id); };
@@ -436,6 +440,7 @@ private:
     hyko::AudioEngine m_Audio;
     std::unique_ptr<hyko::Font> m_Font;
     std::unique_ptr<hyko::PhysicsWorld> m_Physics;
+    std::unique_ptr<hyko::PhysicsWorld3D> m_Physics3D;
     hyko::Scene m_Scene;
     hyko::ScriptRuntime m_Scripts;
     glm::vec4 m_ClearColor{41.0f / 255.0f, 41.0f / 255.0f, 41.0f / 255.0f, 1.0f};

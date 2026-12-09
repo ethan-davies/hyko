@@ -5,6 +5,7 @@
 #include "hyko/Log.h"
 #include "hyko/SceneSerializer.h"
 #include "hyko/PhysicsWorld.h"
+#include "hyko/PhysicsWorld3D.h"
 #include "hyko/Progress.h"
 #include "hyko/ResourceManager.h"
 #include "hyko/Sound.h"
@@ -75,6 +76,10 @@ struct BehaviorRecord {
     void (*onCollisionExit2D)(void*, HykoHost*, EntityId, const HykoContact2D*) = nullptr;
     void (*onTriggerEnter2D)(void*, HykoHost*, EntityId, EntityId) = nullptr;
     void (*onTriggerExit2D)(void*, HykoHost*, EntityId, EntityId) = nullptr;
+    void (*onCollisionEnter3D)(void*, HykoHost*, EntityId, const HykoContact3D*) = nullptr;
+    void (*onCollisionExit3D)(void*, HykoHost*, EntityId, const HykoContact3D*) = nullptr;
+    void (*onTriggerEnter3D)(void*, HykoHost*, EntityId, EntityId) = nullptr;
+    void (*onTriggerExit3D)(void*, HykoHost*, EntityId, EntityId) = nullptr;
     void (*onEvent)(void*, HykoHost*, EntityId, const char*, const char*) = nullptr;
     std::vector<FieldRecord> fields;
 };
@@ -126,6 +131,10 @@ std::unique_ptr<BehaviorRecord> MakeRecord(const HykoBehaviorDesc& desc, bool fr
     record->onCollisionExit2D = desc.onCollisionExit2D;
     record->onTriggerEnter2D = desc.onTriggerEnter2D;
     record->onTriggerExit2D = desc.onTriggerExit2D;
+    record->onCollisionEnter3D = desc.onCollisionEnter3D;
+    record->onCollisionExit3D = desc.onCollisionExit3D;
+    record->onTriggerEnter3D = desc.onTriggerEnter3D;
+    record->onTriggerExit3D = desc.onTriggerExit3D;
     record->onEvent = desc.onEvent;
     const int count = std::max(0, desc.fieldCount);
     if (desc.fields != nullptr) {
@@ -404,6 +413,27 @@ struct ScriptRuntime::Impl {
     int OverlapCircle2D(const HykoVec2* center, float radius, std::uint64_t maskBits, EntityId* out, int capacity) const;
     int OverlapBox2D(const HykoVec2* center, const HykoVec2* halfExtents, float angleRadians, std::uint64_t maskBits, EntityId* out, int capacity) const;
     void NotifyPhysics2D(EntityId self, EntityId other, bool enter, const glm::vec2& normal, const glm::vec2& point, bool isSensor);
+    void NotifyPhysics3D(EntityId self, EntityId other, bool enter, const glm::vec3& normal, const glm::vec3& point, bool isSensor);
+    void DispatchPhysics3DContacts();
+    void SetVelocity3D(EntityId id, const HykoVec3* value);
+    int GetVelocity3D(EntityId id, HykoVec3* out) const;
+    void ApplyForce3D(EntityId id, const HykoVec3* force);
+    void ApplyImpulse3D(EntityId id, const HykoVec3* impulse);
+    float GetGravityScale3D(EntityId id) const;
+    void SetGravityScale3D(EntityId id, float scale);
+    int GetAngularVelocity3D(EntityId id, HykoVec3* out) const;
+    void SetAngularVelocity3D(EntityId id, const HykoVec3* omega);
+    void Raycast3D(const HykoVec3* origin, const HykoVec3* translation, std::uint32_t maskBits, HykoRayHit3D* out) const;
+    int RaycastAll3D(const HykoVec3* origin, const HykoVec3* translation, std::uint32_t maskBits, HykoRayHit3D* out, int capacity) const;
+    void SphereCast3D(const HykoVec3* origin, float radius, const HykoVec3* translation, std::uint32_t maskBits, HykoRayHit3D* out) const;
+    int OverlapSphere3D(const HykoVec3* center, float radius, std::uint32_t maskBits, EntityId* out, int capacity) const;
+    int OverlapBox3D(const HykoVec3* center, const HykoVec3* halfExtents, const HykoQuat* rotation, std::uint32_t maskBits, EntityId* out, int capacity) const;
+    void SetGravity3D(const HykoVec3* gravity);
+    int GetGravity3D(HykoVec3* out) const;
+    void SetCharacterVelocity3D(EntityId id, const HykoVec3* velocity);
+    int CharacterGrounded3D(EntityId id) const;
+    int CharacterGroundNormal3D(EntityId id, HykoVec3* out) const;
+    void TouchBodies(EntityId id);
     int UiClicked(EntityId id) const;
     void SetUiText(EntityId id, const char* text);
     void SetUiValue(EntityId id, float value);
@@ -766,6 +796,55 @@ void ScriptRuntime::Impl::BuildHost() {
     host.getWorldScale3D = [](void* user, EntityId id, HykoVec3* out) {
         return static_cast<const Impl*>(user)->GetWorldScale3D(id, out);
     };
+    host.setVelocity3D = [](void* user, EntityId id, const HykoVec3* value) {
+        static_cast<Impl*>(user)->SetVelocity3D(id, value);
+    };
+    host.getVelocity3D = [](void* user, EntityId id, HykoVec3* out) {
+        return static_cast<const Impl*>(user)->GetVelocity3D(id, out);
+    };
+    host.applyForce3D = [](void* user, EntityId id, const HykoVec3* force) {
+        static_cast<Impl*>(user)->ApplyForce3D(id, force);
+    };
+    host.applyImpulse3D = [](void* user, EntityId id, const HykoVec3* impulse) {
+        static_cast<Impl*>(user)->ApplyImpulse3D(id, impulse);
+    };
+    host.getGravityScale3D = [](void* user, EntityId id) { return static_cast<const Impl*>(user)->GetGravityScale3D(id); };
+    host.setGravityScale3D = [](void* user, EntityId id, float scale) {
+        static_cast<Impl*>(user)->SetGravityScale3D(id, scale);
+    };
+    host.getAngularVelocity3D = [](void* user, EntityId id, HykoVec3* out) {
+        return static_cast<const Impl*>(user)->GetAngularVelocity3D(id, out);
+    };
+    host.setAngularVelocity3D = [](void* user, EntityId id, const HykoVec3* omega) {
+        static_cast<Impl*>(user)->SetAngularVelocity3D(id, omega);
+    };
+    host.raycast3D = [](void* user, const HykoVec3* origin, const HykoVec3* translation, HykoRayHit3D* out) {
+        static_cast<const Impl*>(user)->Raycast3D(origin, translation, 0xFFFFFFFFu, out);
+    };
+    host.setGravity3D = [](void* user, const HykoVec3* gravity) { static_cast<Impl*>(user)->SetGravity3D(gravity); };
+    host.getGravity3D = [](void* user, HykoVec3* out) { return static_cast<const Impl*>(user)->GetGravity3D(out); };
+    host.raycastMasked3D = [](void* user, const HykoVec3* origin, const HykoVec3* translation, std::uint32_t maskBits, HykoRayHit3D* out) {
+        static_cast<const Impl*>(user)->Raycast3D(origin, translation, maskBits, out);
+    };
+    host.raycastAll3D = [](void* user, const HykoVec3* origin, const HykoVec3* translation, std::uint32_t maskBits, HykoRayHit3D* out, int capacity) {
+        return static_cast<const Impl*>(user)->RaycastAll3D(origin, translation, maskBits, out, capacity);
+    };
+    host.sphereCast3D = [](void* user, const HykoVec3* origin, float radius, const HykoVec3* translation, std::uint32_t maskBits, HykoRayHit3D* out) {
+        static_cast<const Impl*>(user)->SphereCast3D(origin, radius, translation, maskBits, out);
+    };
+    host.overlapSphere3D = [](void* user, const HykoVec3* center, float radius, std::uint32_t maskBits, EntityId* out, int capacity) {
+        return static_cast<const Impl*>(user)->OverlapSphere3D(center, radius, maskBits, out, capacity);
+    };
+    host.overlapBox3D = [](void* user, const HykoVec3* center, const HykoVec3* halfExtents, const HykoQuat* rotation, std::uint32_t maskBits, EntityId* out, int capacity) {
+        return static_cast<const Impl*>(user)->OverlapBox3D(center, halfExtents, rotation, maskBits, out, capacity);
+    };
+    host.setCharacterVelocity3D = [](void* user, EntityId id, const HykoVec3* velocity) {
+        static_cast<Impl*>(user)->SetCharacterVelocity3D(id, velocity);
+    };
+    host.characterGrounded3D = [](void* user, EntityId id) { return static_cast<const Impl*>(user)->CharacterGrounded3D(id); };
+    host.characterGroundNormal3D = [](void* user, EntityId id, HykoVec3* out) {
+        return static_cast<const Impl*>(user)->CharacterGroundNormal3D(id, out);
+    };
 }
 
 void ScriptRuntime::Impl::RebuildNames() {
@@ -1103,6 +1182,9 @@ void ScriptRuntime::Impl::DestroyNow(EntityId id) {
         if (services.physics != nullptr) {
             services.physics->Forget(each);
         }
+        if (services.physics3D != nullptr) {
+            services.physics3D->Forget(each);
+        }
         DestroyInstancesOf(each, true);
     }
     services.scene->DestroyEntity(id);
@@ -1285,6 +1367,337 @@ void ScriptRuntime::Impl::DispatchPhysicsContacts() {
     }
 }
 
+void ScriptRuntime::Impl::NotifyPhysics3D(
+    EntityId self,
+    EntityId other,
+    bool enter,
+    const glm::vec3& normal,
+    const glm::vec3& point,
+    bool isSensor) {
+    struct Hit {
+        void* object = nullptr;
+        void (*contactFn)(void*, HykoHost*, EntityId, const HykoContact3D*) = nullptr;
+        void (*triggerFn)(void*, HykoHost*, EntityId, EntityId) = nullptr;
+        EntityId entity = kNullEntity;
+    };
+    std::vector<Hit> hits;
+    for (const LiveInstance& instance : instances) {
+        if (instance.entity != self || !instance.started || instance.object == nullptr || instance.record == nullptr ||
+            !IsEntityActive(instance.entity)) {
+            continue;
+        }
+        Hit hit;
+        hit.object = instance.object;
+        if (isSensor) {
+            hit.triggerFn = enter ? instance.record->onTriggerEnter3D : instance.record->onTriggerExit3D;
+        } else {
+            hit.contactFn = enter ? instance.record->onCollisionEnter3D : instance.record->onCollisionExit3D;
+        }
+        hit.entity = instance.entity;
+        hits.push_back(hit);
+    }
+    HykoContact3D contact;
+    contact.other = other;
+    contact.nx = normal.x;
+    contact.ny = normal.y;
+    contact.nz = normal.z;
+    contact.px = point.x;
+    contact.py = point.y;
+    contact.pz = point.z;
+    contact.isSensor = isSensor ? 1 : 0;
+    ++depth;
+    for (const Hit& hit : hits) {
+        if (Pending(hit.entity)) {
+            continue;
+        }
+        if (hit.contactFn != nullptr) {
+            hit.contactFn(hit.object, &host, hit.entity, &contact);
+        }
+        if (hit.triggerFn != nullptr && !Pending(hit.entity)) {
+            hit.triggerFn(hit.object, &host, hit.entity, other);
+        }
+    }
+    --depth;
+}
+
+void ScriptRuntime::Impl::DispatchPhysics3DContacts() {
+    if (services.physics3D == nullptr) {
+        return;
+    }
+    for (const PhysicsWorld3D::Touch& touch : services.physics3D->Contacts()) {
+        NotifyPhysics3D(touch.a, touch.b, touch.enter, touch.normal, touch.point, touch.isSensor);
+        NotifyPhysics3D(touch.b, touch.a, touch.enter, -touch.normal, touch.point, touch.isSensor);
+    }
+}
+
+void ScriptRuntime::Impl::TouchBodies(EntityId id) {
+    if (services.scene == nullptr) {
+        return;
+    }
+    if (services.physics != nullptr) {
+        services.physics->Teleport(*services.scene, id);
+    }
+    if (services.physics3D != nullptr) {
+        services.physics3D->Teleport(*services.scene, id);
+    }
+}
+
+void WriteRayHit3D(const PhysicsWorld3D::RayHit& hit, HykoRayHit3D* out) {
+    out->hit = hit.hit ? 1 : 0;
+    out->entity = hit.entity;
+    out->x = hit.point.x;
+    out->y = hit.point.y;
+    out->z = hit.point.z;
+    out->nx = hit.normal.x;
+    out->ny = hit.normal.y;
+    out->nz = hit.normal.z;
+    out->fraction = hit.fraction;
+}
+
+void ScriptRuntime::Impl::SetVelocity3D(EntityId id, const HykoVec3* value) {
+    if (value == nullptr || services.physics3D == nullptr) {
+        return;
+    }
+    services.physics3D->SetVelocity(id, glm::vec3(value->x, value->y, value->z));
+}
+
+int ScriptRuntime::Impl::GetVelocity3D(EntityId id, HykoVec3* out) const {
+    if (out == nullptr || services.physics3D == nullptr) {
+        return 0;
+    }
+    const glm::vec3 velocity = services.physics3D->Velocity(id);
+    out->x = velocity.x;
+    out->y = velocity.y;
+    out->z = velocity.z;
+    return 1;
+}
+
+void ScriptRuntime::Impl::ApplyForce3D(EntityId id, const HykoVec3* force) {
+    if (force == nullptr || services.physics3D == nullptr) {
+        return;
+    }
+    services.physics3D->ApplyForce(id, glm::vec3(force->x, force->y, force->z));
+}
+
+void ScriptRuntime::Impl::ApplyImpulse3D(EntityId id, const HykoVec3* impulse) {
+    if (impulse == nullptr || services.physics3D == nullptr) {
+        return;
+    }
+    services.physics3D->ApplyImpulse(id, glm::vec3(impulse->x, impulse->y, impulse->z));
+}
+
+float ScriptRuntime::Impl::GetGravityScale3D(EntityId id) const {
+    if (services.scene == nullptr) {
+        return 0.0f;
+    }
+    const Entity* entity = services.scene->Find(id);
+    return entity != nullptr && entity->rigidbody3D ? entity->rigidbody3D->gravityScale : 0.0f;
+}
+
+void ScriptRuntime::Impl::SetGravityScale3D(EntityId id, float scale) {
+    if (services.scene != nullptr) {
+        Entity* entity = services.scene->Find(id);
+        if (entity != nullptr && entity->rigidbody3D) {
+            entity->rigidbody3D->gravityScale = scale;
+        }
+    }
+    if (services.physics3D != nullptr) {
+        services.physics3D->SetGravityScale(id, scale);
+    }
+}
+
+int ScriptRuntime::Impl::GetAngularVelocity3D(EntityId id, HykoVec3* out) const {
+    if (out == nullptr || services.physics3D == nullptr) {
+        return 0;
+    }
+    const glm::vec3 omega = services.physics3D->AngularVelocity(id);
+    out->x = omega.x;
+    out->y = omega.y;
+    out->z = omega.z;
+    return 1;
+}
+
+void ScriptRuntime::Impl::SetAngularVelocity3D(EntityId id, const HykoVec3* omega) {
+    if (omega == nullptr || services.physics3D == nullptr) {
+        return;
+    }
+    services.physics3D->SetAngularVelocity(id, glm::vec3(omega->x, omega->y, omega->z));
+}
+
+void ScriptRuntime::Impl::Raycast3D(
+    const HykoVec3* origin,
+    const HykoVec3* translation,
+    std::uint32_t maskBits,
+    HykoRayHit3D* out) const {
+    if (out == nullptr) {
+        return;
+    }
+    *out = {};
+    if (origin == nullptr || translation == nullptr || services.physics3D == nullptr) {
+        return;
+    }
+    const PhysicsWorld3D::RayHit hit = services.physics3D->Raycast(
+        glm::vec3(origin->x, origin->y, origin->z),
+        glm::vec3(translation->x, translation->y, translation->z),
+        maskBits);
+    WriteRayHit3D(hit, out);
+}
+
+int ScriptRuntime::Impl::RaycastAll3D(
+    const HykoVec3* origin,
+    const HykoVec3* translation,
+    std::uint32_t maskBits,
+    HykoRayHit3D* out,
+    int capacity) const {
+    if (origin == nullptr || translation == nullptr || services.physics3D == nullptr) {
+        return 0;
+    }
+    const std::vector<PhysicsWorld3D::RayHit> hits = services.physics3D->RaycastAll(
+        glm::vec3(origin->x, origin->y, origin->z),
+        glm::vec3(translation->x, translation->y, translation->z),
+        maskBits);
+    const int total = static_cast<int>(hits.size());
+    if (out == nullptr || capacity <= 0) {
+        return total;
+    }
+    const int count = std::min(total, capacity);
+    for (int index = 0; index < count; ++index) {
+        WriteRayHit3D(hits[static_cast<std::size_t>(index)], &out[index]);
+    }
+    return count;
+}
+
+void ScriptRuntime::Impl::SphereCast3D(
+    const HykoVec3* origin,
+    float radius,
+    const HykoVec3* translation,
+    std::uint32_t maskBits,
+    HykoRayHit3D* out) const {
+    if (out == nullptr) {
+        return;
+    }
+    *out = {};
+    if (origin == nullptr || translation == nullptr || services.physics3D == nullptr) {
+        return;
+    }
+    const PhysicsWorld3D::RayHit hit = services.physics3D->SphereCast(
+        glm::vec3(origin->x, origin->y, origin->z),
+        radius,
+        glm::vec3(translation->x, translation->y, translation->z),
+        maskBits);
+    WriteRayHit3D(hit, out);
+}
+
+int ScriptRuntime::Impl::OverlapSphere3D(
+    const HykoVec3* center,
+    float radius,
+    std::uint32_t maskBits,
+    EntityId* out,
+    int capacity) const {
+    if (center == nullptr || services.physics3D == nullptr) {
+        return 0;
+    }
+    const std::vector<EntityId> entities = services.physics3D->OverlapSphere(
+        glm::vec3(center->x, center->y, center->z),
+        radius,
+        maskBits);
+    const int total = static_cast<int>(entities.size());
+    if (out == nullptr || capacity <= 0) {
+        return total;
+    }
+    const int count = std::min(total, capacity);
+    for (int index = 0; index < count; ++index) {
+        out[index] = entities[static_cast<std::size_t>(index)];
+    }
+    return count;
+}
+
+int ScriptRuntime::Impl::OverlapBox3D(
+    const HykoVec3* center,
+    const HykoVec3* halfExtents,
+    const HykoQuat* rotation,
+    std::uint32_t maskBits,
+    EntityId* out,
+    int capacity) const {
+    if (center == nullptr || halfExtents == nullptr || services.physics3D == nullptr) {
+        return 0;
+    }
+    glm::quat quat(1.0f, 0.0f, 0.0f, 0.0f);
+    if (rotation != nullptr) {
+        quat = glm::quat(rotation->w, rotation->x, rotation->y, rotation->z);
+    }
+    const std::vector<EntityId> entities = services.physics3D->OverlapBox(
+        glm::vec3(center->x, center->y, center->z),
+        glm::vec3(halfExtents->x, halfExtents->y, halfExtents->z),
+        quat,
+        maskBits);
+    const int total = static_cast<int>(entities.size());
+    if (out == nullptr || capacity <= 0) {
+        return total;
+    }
+    const int count = std::min(total, capacity);
+    for (int index = 0; index < count; ++index) {
+        out[index] = entities[static_cast<std::size_t>(index)];
+    }
+    return count;
+}
+
+void ScriptRuntime::Impl::SetGravity3D(const HykoVec3* gravity) {
+    if (gravity == nullptr) {
+        return;
+    }
+    const glm::vec3 value(gravity->x, gravity->y, gravity->z);
+    if (services.scene != nullptr) {
+        Physics3DSettings settings = services.scene->Physics3D();
+        settings.gravity = value;
+        services.scene->SetPhysics3D(settings);
+    }
+    if (services.physics3D != nullptr) {
+        services.physics3D->SetGravity(value);
+    }
+}
+
+int ScriptRuntime::Impl::GetGravity3D(HykoVec3* out) const {
+    if (out == nullptr) {
+        return 0;
+    }
+    glm::vec3 gravity(0.0f, -10.0f, 0.0f);
+    if (services.physics3D != nullptr) {
+        gravity = services.physics3D->Gravity();
+    } else if (services.scene != nullptr) {
+        gravity = services.scene->Physics3D().gravity;
+    }
+    out->x = gravity.x;
+    out->y = gravity.y;
+    out->z = gravity.z;
+    return 1;
+}
+
+void ScriptRuntime::Impl::SetCharacterVelocity3D(EntityId id, const HykoVec3* velocity) {
+    if (velocity == nullptr || services.physics3D == nullptr) {
+        return;
+    }
+    services.physics3D->SetCharacterVelocity(id, glm::vec3(velocity->x, velocity->y, velocity->z));
+}
+
+int ScriptRuntime::Impl::CharacterGrounded3D(EntityId id) const {
+    if (services.physics3D == nullptr) {
+        return 0;
+    }
+    return services.physics3D->CharacterGrounded(id) ? 1 : 0;
+}
+
+int ScriptRuntime::Impl::CharacterGroundNormal3D(EntityId id, HykoVec3* out) const {
+    if (out == nullptr || services.physics3D == nullptr) {
+        return 0;
+    }
+    const glm::vec3 normal = services.physics3D->CharacterGroundNormal(id);
+    out->x = normal.x;
+    out->y = normal.y;
+    out->z = normal.z;
+    return 1;
+}
+
 void ScriptRuntime::Impl::ResetClock() {
     elapsedTime = 0.0f;
     lastDt = 0.0f;
@@ -1425,6 +1838,9 @@ std::size_t ScriptRuntime::Impl::ApplySceneSwitches(std::size_t maxLoads, glm::v
                 ForgetOverlaps(entity);
                 if (services.physics != nullptr) {
                     services.physics->Forget(entity);
+                }
+                if (services.physics3D != nullptr) {
+                    services.physics3D->Forget(entity);
                 }
             }
             if (!doomed.empty()) {
@@ -1614,9 +2030,7 @@ void ScriptRuntime::Impl::SetPosition(EntityId id, const HykoVec2* value) {
     if (entity != nullptr && entity->transform) {
         entity->transform->position.x = value->x;
         entity->transform->position.y = value->y;
-        if (services.physics != nullptr) {
-            services.physics->Teleport(*services.scene, id);
-        }
+        TouchBodies(id);
     }
 }
 
@@ -1639,9 +2053,7 @@ void ScriptRuntime::Impl::SetRotation(EntityId id, float radians) {
     Entity* entity = services.scene->Find(id);
     if (entity != nullptr && entity->transform) {
         entity->transform->rotation = glm::angleAxis(radians, glm::vec3(0.0f, 0.0f, 1.0f));
-        if (services.physics != nullptr) {
-            services.physics->Teleport(*services.scene, id);
-        }
+        TouchBodies(id);
     }
 }
 
@@ -1703,9 +2115,7 @@ void ScriptRuntime::Impl::SetPosition3D(EntityId id, const HykoVec3* value) {
     Entity* entity = services.scene->Find(id);
     if (entity != nullptr && entity->transform) {
         entity->transform->position = glm::vec3(value->x, value->y, value->z);
-        if (services.physics != nullptr) {
-            services.physics->Teleport(*services.scene, id);
-        }
+        TouchBodies(id);
     }
 }
 
@@ -1733,9 +2143,7 @@ void ScriptRuntime::Impl::SetRotation3D(EntityId id, const HykoQuat* value) {
         const glm::quat q(value->w, value->x, value->y, value->z);
         const float lenSq = glm::dot(q, q);
         entity->transform->rotation = lenSq > 1e-12f ? glm::normalize(q) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-        if (services.physics != nullptr) {
-            services.physics->Teleport(*services.scene, id);
-        }
+        TouchBodies(id);
     }
 }
 
@@ -2735,6 +3143,22 @@ int ScriptRuntime::Impl::HasComponent(EntityId id, int type) const {
         return entity->light2D.has_value() ? 1 : 0;
     case ComponentType::ShadowCaster2D:
         return entity->shadowCaster2D.has_value() ? 1 : 0;
+    case ComponentType::BoxCollider3D:
+        return entity->boxCollider3D.has_value() ? 1 : 0;
+    case ComponentType::SphereCollider3D:
+        return entity->sphereCollider3D.has_value() ? 1 : 0;
+    case ComponentType::CapsuleCollider3D:
+        return entity->capsuleCollider3D.has_value() ? 1 : 0;
+    case ComponentType::ConvexHullCollider3D:
+        return entity->convexHullCollider3D.has_value() ? 1 : 0;
+    case ComponentType::MeshCollider3D:
+        return entity->meshCollider3D.has_value() ? 1 : 0;
+    case ComponentType::Rigidbody3D:
+        return entity->rigidbody3D.has_value() ? 1 : 0;
+    case ComponentType::Joint3D:
+        return entity->joint3D.has_value() ? 1 : 0;
+    case ComponentType::CharacterController3D:
+        return entity->character3D.has_value() ? 1 : 0;
     }
     return 0;
 }
@@ -3323,9 +3747,21 @@ void ScriptRuntime::StepFixed(float scaledDt, EventBus* events) {
         scaledDt = 0.0f;
     }
     PhysicsWorld* physics = m_Impl->services.physics;
+    PhysicsWorld3D* physics3D = m_Impl->services.physics3D;
     if (physics != nullptr) {
         physics->Step(*m_Impl->services.scene, scaledDt, events, &Impl::FixedStepBridge, m_Impl.get());
         DispatchPhysics();
+    }
+    if (physics3D != nullptr) {
+        if (physics != nullptr) {
+            physics3D->Step(*m_Impl->services.scene, scaledDt, events);
+        } else {
+            physics3D->Step(*m_Impl->services.scene, scaledDt, events, &Impl::FixedStepBridge, m_Impl.get());
+        }
+        m_Impl->DispatchPhysics3DContacts();
+        m_Impl->Flush();
+    }
+    if (physics != nullptr || physics3D != nullptr) {
         return;
     }
 

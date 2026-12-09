@@ -220,6 +220,23 @@ struct RigidbodyComponent {
     friend bool operator==(const RigidbodyComponent&, const RigidbodyComponent&) = default;
 };
 
+namespace PhysicsLayer3D {
+inline constexpr std::uint32_t Default = 1u << 0;
+inline constexpr std::uint32_t World = 1u << 1;
+inline constexpr std::uint32_t Player = 1u << 2;
+inline constexpr std::uint32_t Enemy = 1u << 3;
+inline constexpr std::uint32_t Projectile = 1u << 4;
+inline constexpr std::uint32_t Trigger = 1u << 5;
+inline constexpr std::uint32_t All = 0xFFFFFFFFu;
+}  // namespace PhysicsLayer3D
+
+struct Physics3DSettings {
+    glm::vec3 gravity{0.0f, -10.0f, 0.0f};
+    float fixedDeltaTime = 1.0f / 60.0f;
+
+    friend bool operator==(const Physics3DSettings&, const Physics3DSettings&) = default;
+};
+
 enum class AnimatorParamType {
     Bool,
     Float,
@@ -376,6 +393,141 @@ struct MeshComponent {
     MeshHandle mesh;
 
     friend bool operator==(const MeshComponent&, const MeshComponent&) = default;
+};
+
+struct BoxCollider3DComponent {
+    glm::vec3 offset{0.0f};
+    glm::vec3 halfExtents{0.5f, 0.5f, 0.5f};
+    float friction = 0.3f;
+    float restitution = 0.0f;
+    float density = 1.0f;
+    bool sensor = false;
+    std::uint32_t categoryBits = PhysicsLayer3D::Default;
+    std::uint32_t maskBits = PhysicsLayer3D::All;
+
+    friend bool operator==(const BoxCollider3DComponent&, const BoxCollider3DComponent&) = default;
+};
+
+struct SphereCollider3DComponent {
+    glm::vec3 offset{0.0f};
+    float radius = 0.5f;
+    float friction = 0.3f;
+    float restitution = 0.0f;
+    float density = 1.0f;
+    bool sensor = false;
+    std::uint32_t categoryBits = PhysicsLayer3D::Default;
+    std::uint32_t maskBits = PhysicsLayer3D::All;
+
+    friend bool operator==(const SphereCollider3DComponent&, const SphereCollider3DComponent&) = default;
+};
+
+struct CapsuleCollider3DComponent {
+    glm::vec3 offset{0.0f};
+    float radius = 0.25f;
+    // Total capsule height along local Y, including both hemispherical end caps.
+    float height = 1.0f;
+    float friction = 0.3f;
+    float restitution = 0.0f;
+    float density = 1.0f;
+    bool sensor = false;
+    std::uint32_t categoryBits = PhysicsLayer3D::Default;
+    std::uint32_t maskBits = PhysicsLayer3D::All;
+
+    friend bool operator==(const CapsuleCollider3DComponent&, const CapsuleCollider3DComponent&) = default;
+};
+
+struct ConvexHullCollider3DComponent {
+    glm::vec3 offset{0.0f};
+    // Convex hull vertices in local space. Ignored when `fromMesh` is set.
+    std::vector<glm::vec3> points{
+        {-0.5f, -0.5f, -0.5f},
+        {0.5f, -0.5f, -0.5f},
+        {0.5f, 0.5f, -0.5f},
+        {-0.5f, 0.5f, -0.5f},
+        {-0.5f, -0.5f, 0.5f},
+        {0.5f, -0.5f, 0.5f},
+        {0.5f, 0.5f, 0.5f},
+        {-0.5f, 0.5f, 0.5f},
+    };
+    // Builds the hull from the entity mesh (or mesh collider) instead of `points`.
+    bool fromMesh = false;
+    float friction = 0.3f;
+    float restitution = 0.0f;
+    float density = 1.0f;
+    bool sensor = false;
+    std::uint32_t categoryBits = PhysicsLayer3D::Default;
+    std::uint32_t maskBits = PhysicsLayer3D::All;
+
+    friend bool operator==(const ConvexHullCollider3DComponent&, const ConvexHullCollider3DComponent&) = default;
+};
+
+// Static triangle mesh. A dynamic or kinematic rigid body on the same entity is simulated as static.
+struct MeshCollider3DComponent {
+    glm::vec3 offset{0.0f};
+    MeshPrimitive primitive = MeshPrimitive::Cube;
+    std::string meshPath;
+    float friction = 0.3f;
+    float restitution = 0.0f;
+    bool sensor = false;
+    std::uint32_t categoryBits = PhysicsLayer3D::World;
+    std::uint32_t maskBits = PhysicsLayer3D::All;
+
+    friend bool operator==(const MeshCollider3DComponent&, const MeshCollider3DComponent&) = default;
+};
+
+enum class Joint3DType {
+    Hinge,
+    Fixed,
+    Point,
+    Slider,
+};
+
+struct Joint3DComponent {
+    Joint3DType type = Joint3DType::Fixed;
+    EntityId connectedEntity = kNullEntity;
+    glm::vec3 localAnchorA{0.0f};
+    glm::vec3 localAnchorB{0.0f};
+    // Hinge axis and slider direction, in the owner's local space.
+    glm::vec3 localAxis{0.0f, 1.0f, 0.0f};
+    bool collideConnected = false;
+    bool enableLimit = false;
+    // Radians for a hinge, meters for a slider.
+    float lowerLimit = -0.5f;
+    float upperLimit = 0.5f;
+    bool enableMotor = false;
+    float motorSpeed = 0.0f;
+    float maxMotorTorque = 10.0f;
+
+    friend bool operator==(const Joint3DComponent&, const Joint3DComponent&) = default;
+};
+
+// A 3D collider with no rigidbody is a static body.
+struct Rigidbody3DComponent {
+    BodyType type = BodyType::Dynamic;
+    float gravityScale = 1.0f;
+    float linearDamping = 0.0f;
+    float angularDamping = 0.0f;
+    bool lockTranslationX = false;
+    bool lockTranslationY = false;
+    bool lockTranslationZ = false;
+    bool lockRotationX = false;
+    bool lockRotationY = false;
+    bool lockRotationZ = false;
+
+    friend bool operator==(const Rigidbody3DComponent&, const Rigidbody3DComponent&) = default;
+};
+
+// Kinematic capsule moved by Jolt's virtual character. Slopes, stairs, and ground state are simulated.
+struct CharacterController3DComponent {
+    float radius = 0.3f;
+    float height = 1.8f;
+    float maxSlopeDegrees = 45.0f;
+    float stepHeight = 0.3f;
+    float mass = 70.0f;
+    std::uint32_t categoryBits = PhysicsLayer3D::Player;
+    std::uint32_t maskBits = PhysicsLayer3D::All;
+
+    friend bool operator==(const CharacterController3DComponent&, const CharacterController3DComponent&) = default;
 };
 
 // Empty shader paths use the built-in lit shader. `albedoTexture` is resolved from `albedoPath`.

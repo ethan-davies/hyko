@@ -247,6 +247,21 @@ SectionMenu DrawSectionHeader(const char* label, bool canRemove) {
     return result;
 }
 
+void EditLayerBits(const char* label, std::uint32_t& bits) {
+    ImGui::InputScalar(label, ImGuiDataType_U32, &bits);
+}
+
+void EditColliderSurface(float& friction, float& restitution, float* density, bool& sensor, std::uint32_t& category, std::uint32_t& mask) {
+    DragInputFloat("friction", "Friction", &friction, 0.01f, 0.0f, 5.0f, "%.2f");
+    DragInputFloat("restitution", "Bounce", &restitution, 0.01f, 0.0f, 1.0f, "%.2f");
+    if (density != nullptr) {
+        DragInputFloat("density", "Density", density, 0.01f, 0.0f, 50.0f, "%.2f");
+    }
+    ImGui::Checkbox("Sensor", &sensor);
+    EditLayerBits("Category bits", category);
+    EditLayerBits("Mask bits", mask);
+}
+
 bool EditText(const char* id, std::string& text, std::size_t capacity = 64) {
     std::string buffer(capacity, '\0');
     std::snprintf(buffer.data(), capacity, "%s", text.c_str());
@@ -1542,6 +1557,252 @@ void Editor::DrawProperties() {
             ImGui::PopID();
         }
 
+        if (entity->boxCollider3D) {
+            ImGui::PushID("BoxCollider3D");
+            const SectionMenu menu = DrawSectionHeader("Box Collider 3D", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::BoxCollider3D);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->boxCollider3D = hyko::BoxCollider3DComponent{};
+                }
+                hyko::BoxCollider3DComponent& collider = *entity->boxCollider3D;
+                ImGui::TextUnformatted("Offset");
+                DragAxes3("offset", &collider.offset.x, 0.02f, 0.0f, 0.0f);
+                ImGui::TextUnformatted("Half size");
+                DragAxes3("extents", &collider.halfExtents.x, 0.02f, 0.0f, 100.0f);
+                collider.halfExtents = glm::max(collider.halfExtents, glm::vec3(0.0f));
+                EditColliderSurface(
+                    collider.friction,
+                    collider.restitution,
+                    &collider.density,
+                    collider.sensor,
+                    collider.categoryBits,
+                    collider.maskBits);
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->sphereCollider3D) {
+            ImGui::PushID("SphereCollider3D");
+            const SectionMenu menu = DrawSectionHeader("Sphere Collider 3D", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::SphereCollider3D);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->sphereCollider3D = hyko::SphereCollider3DComponent{};
+                }
+                hyko::SphereCollider3DComponent& collider = *entity->sphereCollider3D;
+                ImGui::TextUnformatted("Offset");
+                DragAxes3("offset", &collider.offset.x, 0.02f, 0.0f, 0.0f);
+                DragInputFloat("radius", "Radius", &collider.radius, 0.01f, 0.01f, 100.0f, "%.2f");
+                EditColliderSurface(
+                    collider.friction,
+                    collider.restitution,
+                    &collider.density,
+                    collider.sensor,
+                    collider.categoryBits,
+                    collider.maskBits);
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->capsuleCollider3D) {
+            ImGui::PushID("CapsuleCollider3D");
+            const SectionMenu menu = DrawSectionHeader("Capsule Collider 3D", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::CapsuleCollider3D);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->capsuleCollider3D = hyko::CapsuleCollider3DComponent{};
+                }
+                hyko::CapsuleCollider3DComponent& collider = *entity->capsuleCollider3D;
+                ImGui::TextUnformatted("Offset");
+                DragAxes3("offset", &collider.offset.x, 0.02f, 0.0f, 0.0f);
+                DragInputFloat("radius", "Radius", &collider.radius, 0.01f, 0.01f, 100.0f, "%.2f");
+                DragInputFloat("height", "Height", &collider.height, 0.01f, 0.02f, 100.0f, "%.2f");
+                EditColliderSurface(
+                    collider.friction,
+                    collider.restitution,
+                    &collider.density,
+                    collider.sensor,
+                    collider.categoryBits,
+                    collider.maskBits);
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->convexHullCollider3D) {
+            ImGui::PushID("ConvexHullCollider3D");
+            const SectionMenu menu = DrawSectionHeader("Convex Hull Collider 3D", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::ConvexHullCollider3D);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->convexHullCollider3D = hyko::ConvexHullCollider3DComponent{};
+                }
+                hyko::ConvexHullCollider3DComponent& collider = *entity->convexHullCollider3D;
+                ImGui::TextUnformatted("Offset");
+                DragAxes3("offset", &collider.offset.x, 0.02f, 0.0f, 0.0f);
+                ImGui::Checkbox("From mesh", &collider.fromMesh);
+                if (!collider.fromMesh) {
+                    ImGui::Text("Points: %zu", collider.points.size());
+                    for (std::size_t i = 0; i < collider.points.size(); ++i) {
+                        ImGui::PushID(static_cast<int>(i));
+                        DragAxes3("pt", &collider.points[i].x, 0.02f, 0.0f, 0.0f);
+                        ImGui::PopID();
+                    }
+                    if (ImGui::SmallButton("Add Point")) {
+                        collider.points.push_back(glm::vec3(0.0f));
+                    }
+                    if (collider.points.size() > 4) {
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton("Remove Last")) {
+                            collider.points.pop_back();
+                        }
+                    }
+                }
+                EditColliderSurface(
+                    collider.friction,
+                    collider.restitution,
+                    &collider.density,
+                    collider.sensor,
+                    collider.categoryBits,
+                    collider.maskBits);
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->meshCollider3D) {
+            ImGui::PushID("MeshCollider3D");
+            const SectionMenu menu = DrawSectionHeader("Mesh Collider 3D", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::MeshCollider3D);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->meshCollider3D = hyko::MeshCollider3DComponent{};
+                }
+                hyko::MeshCollider3DComponent& collider = *entity->meshCollider3D;
+                ImGui::TextUnformatted("Offset");
+                DragAxes3("offset", &collider.offset.x, 0.02f, 0.0f, 0.0f);
+                const char* kinds[] = {"Cube", "Sphere", "Plane", "Capsule", "Cylinder"};
+                int kindIndex = static_cast<int>(collider.primitive);
+                ImGui::TextUnformatted("Primitive");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::Combo("##mesh-collider-primitive", &kindIndex, kinds, IM_ARRAYSIZE(kinds))) {
+                    collider.primitive = static_cast<hyko::MeshPrimitive>(kindIndex);
+                }
+                ImGui::TextUnformatted("Model");
+                EditText("##mesh-collider-path", collider.meshPath, 256);
+                EditColliderSurface(
+                    collider.friction,
+                    collider.restitution,
+                    nullptr,
+                    collider.sensor,
+                    collider.categoryBits,
+                    collider.maskBits);
+                SectionNote("Mesh colliders are static. A dynamic rigidbody on this entity is simulated as static.");
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->rigidbody3D) {
+            ImGui::PushID("Rigidbody3D");
+            const SectionMenu menu = DrawSectionHeader("Rigidbody 3D", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::Rigidbody3D);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->rigidbody3D = hyko::Rigidbody3DComponent{};
+                }
+                hyko::Rigidbody3DComponent& body = *entity->rigidbody3D;
+                const char* types[] = {"Static", "Kinematic", "Dynamic"};
+                int type = static_cast<int>(body.type);
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::Combo("##body3d-type", &type, types, 3)) {
+                    body.type = static_cast<hyko::BodyType>(type);
+                }
+                DragInputFloat("gravity", "Gravity", &body.gravityScale, 0.01f, -10.0f, 10.0f, "%.2f");
+                DragInputFloat("damping", "Damping", &body.linearDamping, 0.01f, 0.0f, 20.0f, "%.2f");
+                DragInputFloat("angular", "Angular damping", &body.angularDamping, 0.01f, 0.0f, 20.0f, "%.2f");
+                ImGui::Checkbox("Lock X", &body.lockTranslationX);
+                ImGui::SameLine();
+                ImGui::Checkbox("Lock Y", &body.lockTranslationY);
+                ImGui::SameLine();
+                ImGui::Checkbox("Lock Z", &body.lockTranslationZ);
+                ImGui::Checkbox("Lock rot X", &body.lockRotationX);
+                ImGui::SameLine();
+                ImGui::Checkbox("Lock rot Y", &body.lockRotationY);
+                ImGui::SameLine();
+                ImGui::Checkbox("Lock rot Z", &body.lockRotationZ);
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->joint3D) {
+            ImGui::PushID("Joint3D");
+            const SectionMenu menu = DrawSectionHeader("Joint 3D", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::Joint3D);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->joint3D = hyko::Joint3DComponent{};
+                }
+                hyko::Joint3DComponent& joint = *entity->joint3D;
+                const char* jointTypes[] = {"Hinge", "Fixed", "Point", "Slider"};
+                int kind = static_cast<int>(joint.type);
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::Combo("##joint3d-type", &kind, jointTypes, 4)) {
+                    joint.type = static_cast<hyko::Joint3DType>(kind);
+                }
+                int connected = static_cast<int>(joint.connectedEntity);
+                if (ImGui::InputInt("Connected ID", &connected)) {
+                    joint.connectedEntity = connected > 0 ? static_cast<hyko::EntityId>(connected) : hyko::kNullEntity;
+                }
+                ImGui::TextUnformatted("Local anchor A");
+                DragAxes3("anchorA", &joint.localAnchorA.x, 0.02f, 0.0f, 0.0f);
+                ImGui::TextUnformatted("Local anchor B");
+                DragAxes3("anchorB", &joint.localAnchorB.x, 0.02f, 0.0f, 0.0f);
+                ImGui::TextUnformatted("Local axis");
+                DragAxes3("axis", &joint.localAxis.x, 0.02f, 0.0f, 0.0f);
+                ImGui::Checkbox("Collide connected", &joint.collideConnected);
+                if (joint.type == hyko::Joint3DType::Hinge || joint.type == hyko::Joint3DType::Slider) {
+                    ImGui::Checkbox("Enable limit", &joint.enableLimit);
+                    if (joint.enableLimit) {
+                        DragInputFloat("lower", "Lower limit", &joint.lowerLimit, 0.02f, -10.0f, 10.0f, "%.2f");
+                        DragInputFloat("upper", "Upper limit", &joint.upperLimit, 0.02f, -10.0f, 10.0f, "%.2f");
+                    }
+                    ImGui::Checkbox("Enable motor", &joint.enableMotor);
+                    if (joint.enableMotor) {
+                        DragInputFloat("motorSpeed", "Motor speed", &joint.motorSpeed, 0.05f, -50.0f, 50.0f, "%.2f");
+                        DragInputFloat("maxTorque", "Max torque", &joint.maxMotorTorque, 0.1f, 0.0f, 1000.0f, "%.2f");
+                    }
+                }
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->character3D) {
+            ImGui::PushID("CharacterController3D");
+            const SectionMenu menu = DrawSectionHeader("Character Controller 3D", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::CharacterController3D);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->character3D = hyko::CharacterController3DComponent{};
+                }
+                hyko::CharacterController3DComponent& character = *entity->character3D;
+                DragInputFloat("radius", "Radius", &character.radius, 0.01f, 0.05f, 5.0f, "%.2f");
+                DragInputFloat("height", "Height", &character.height, 0.01f, 0.1f, 10.0f, "%.2f");
+                DragInputFloat("slope", "Max slope", &character.maxSlopeDegrees, 0.2f, 0.0f, 89.0f, "%.1f");
+                DragInputFloat("step", "Step height", &character.stepHeight, 0.01f, 0.0f, 2.0f, "%.2f");
+                DragInputFloat("mass", "Mass", &character.mass, 0.5f, 0.1f, 500.0f, "%.1f");
+                EditLayerBits("Category bits", character.categoryBits);
+                EditLayerBits("Mask bits", character.maskBits);
+            }
+            ImGui::PopID();
+        }
+
         if (entity->animator) {
             ImGui::PushID("Animator");
             const SectionMenu menu = DrawSectionHeader("Animator", true);
@@ -1709,6 +1970,54 @@ void Editor::DrawProperties() {
                 builtinListed = true;
                 if (ImGui::MenuItem("Rigidbody")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::Rigidbody);
+                }
+            }
+            if (!entity->boxCollider3D && matches("Box Collider 3D")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Box Collider 3D")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::BoxCollider3D);
+                }
+            }
+            if (!entity->sphereCollider3D && matches("Sphere Collider 3D")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Sphere Collider 3D")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::SphereCollider3D);
+                }
+            }
+            if (!entity->capsuleCollider3D && matches("Capsule Collider 3D")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Capsule Collider 3D")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::CapsuleCollider3D);
+                }
+            }
+            if (!entity->convexHullCollider3D && matches("Convex Hull Collider 3D")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Convex Hull Collider 3D")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::ConvexHullCollider3D);
+                }
+            }
+            if (!entity->meshCollider3D && matches("Mesh Collider 3D")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Mesh Collider 3D")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::MeshCollider3D);
+                }
+            }
+            if (!entity->rigidbody3D && matches("Rigidbody 3D")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Rigidbody 3D")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::Rigidbody3D);
+                }
+            }
+            if (!entity->joint3D && matches("Joint 3D")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Joint 3D")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::Joint3D);
+                }
+            }
+            if (!entity->character3D && matches("Character Controller 3D")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Character Controller 3D")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::CharacterController3D);
                 }
             }
             if (!entity->animator && matches("Animator")) {
