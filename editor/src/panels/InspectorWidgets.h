@@ -312,7 +312,97 @@ inline void DrawClipField(const char* id, std::string& clip, const hyko::SpriteA
     ImGui::EndCombo();
 }
 
-inline void DrawAnimatorEditor(hyko::AnimatorComponent& animator, const hyko::SpriteAsset* asset, const hyko::Skeleton* skeleton) {
+inline float AuthoredClipDuration(
+    const hyko::SpriteAsset* asset,
+    const hyko::Skeleton* skeleton,
+    const std::string& clip,
+    float spriteFps) {
+    if (skeleton != nullptr) {
+        if (const hyko::SkeletalClip* found = skeleton->FindClip(clip)) {
+            return found->duration > 0.0f ? found->duration : 0.0f;
+        }
+    }
+    if (asset == nullptr) {
+        return 0.0f;
+    }
+    const hyko::SpriteClip* found = asset->FindClip(clip);
+    if (found == nullptr || found->frames.empty()) {
+        return 0.0f;
+    }
+    const float fps = spriteFps > 0.0f ? spriteFps : found->framesPerSecond;
+    if (!(fps > 0.0f)) {
+        return 0.0f;
+    }
+    return static_cast<float>(found->frames.size()) / fps;
+}
+
+inline void DrawExitTime(hyko::AnimatorTransition& transition) {
+    ImGui::Checkbox("Exit time", &transition.hasExitTime);
+    if (!transition.hasExitTime) {
+        return;
+    }
+    transition.exitTime = std::clamp(transition.exitTime, 0.0f, 1.0f);
+    DragInputFloat("exit", "Exit at", &transition.exitTime, 0.01f, 0.0f, 1.0f, "%.2f");
+    transition.exitTime = std::clamp(transition.exitTime, 0.0f, 1.0f);
+    if (transition.exitTime >= 0.999f) {
+        ImGui::TextDisabled("When the clip finishes");
+    }
+}
+
+inline void DrawStateEvents(
+    hyko::AnimatorState& state,
+    const hyko::SpriteAsset* asset,
+    const hyko::Skeleton* skeleton,
+    float spriteFps) {
+    ImGui::TextUnformatted("Events");
+    const float duration = AuthoredClipDuration(asset, skeleton, state.clip, spriteFps);
+    const bool skeletal = skeleton != nullptr && skeleton->FindClip(state.clip) != nullptr;
+    const hyko::SpriteClip* spriteClip = !skeletal && asset != nullptr ? asset->FindClip(state.clip) : nullptr;
+    float fps = 0.0f;
+    int frameCount = 0;
+    if (spriteClip != nullptr && !spriteClip->frames.empty()) {
+        fps = spriteFps > 0.0f ? spriteFps : spriteClip->framesPerSecond;
+        frameCount = static_cast<int>(spriteClip->frames.size());
+    }
+    const bool frames = fps > 0.0f && frameCount > 0;
+    for (int index = 0; index < static_cast<int>(state.events.size()); ++index) {
+        hyko::AnimationEvent& event = state.events[static_cast<std::size_t>(index)];
+        ImGui::PushID(index + 4000);
+        EditText("##event-name", event.name);
+        if (frames) {
+            int frame = static_cast<int>(std::lround(event.time * fps));
+            frame = std::clamp(frame, 0, frameCount - 1);
+            ImGui::TextUnformatted("Frame");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::DragInt("##frame", &frame, 0.08f, 0, frameCount - 1)) {
+                event.time = static_cast<float>(frame) / fps;
+            }
+        } else if (duration > 0.0f) {
+            DragInputFloat("event-time", "Time", &event.time, 0.01f, 0.0f, duration, "%.3f s");
+            event.time = std::clamp(event.time, 0.0f, duration);
+        } else {
+            DragInputFloat("event-time", "Time", &event.time, 0.01f, 0.0f, 0.0f, "%.3f s");
+            event.time = std::max(event.time, 0.0f);
+        }
+        if (ImGui::SmallButton("Remove event")) {
+            state.events.erase(state.events.begin() + index);
+            ImGui::PopID();
+            break;
+        }
+        ImGui::PopID();
+    }
+    if (ImGui::SmallButton("Add event")) {
+        hyko::AnimationEvent event;
+        event.name = "event";
+        state.events.push_back(std::move(event));
+    }
+}
+
+inline void DrawAnimatorEditor(
+    hyko::AnimatorComponent& animator,
+    const hyko::SpriteAsset* asset,
+    const hyko::Skeleton* skeleton,
+    float spriteFps = 0.0f) {
     ImGui::TextUnformatted("Entry");
     if (animator.states.empty()) {
         EditText("##entry", animator.entry);
@@ -370,6 +460,7 @@ inline void DrawAnimatorEditor(hyko::AnimatorComponent& animator, const hyko::Sp
             DrawClipField("##clip", state.clip, asset, skeleton);
             ImGui::Checkbox("Loop", &state.loop);
             DragInputFloat("speed", "Speed", &state.speed, 0.01f, 0.0f, 8.0f, "%.2f");
+            DrawStateEvents(state, asset, skeleton, spriteFps);
             for (int edge = 0; edge < static_cast<int>(state.transitions.size()); ++edge) {
                 hyko::AnimatorTransition& transition = state.transitions[static_cast<std::size_t>(edge)];
                 ImGui::PushID(edge);
@@ -387,6 +478,7 @@ inline void DrawAnimatorEditor(hyko::AnimatorComponent& animator, const hyko::Sp
                     ImGui::EndCombo();
                 }
                 DragInputFloat("blend", "Blend", &transition.blendDuration, 0.01f, 0.0f, 5.0f, "%.2f s");
+                DrawExitTime(transition);
                 for (int test = 0; test < static_cast<int>(transition.conditions.size()); ++test) {
                     hyko::AnimatorCondition& condition = transition.conditions[static_cast<std::size_t>(test)];
                     ImGui::PushID(test);

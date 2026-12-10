@@ -98,6 +98,12 @@ json WriteAnimator(const AnimatorComponent& animator) {
             json edge;
             edge["to"] = transition.to;
             edge["blendDuration"] = transition.blendDuration;
+            if (transition.hasExitTime) {
+                edge["hasExitTime"] = true;
+                if (std::abs(transition.exitTime - 1.0f) > 1.0e-5f) {
+                    edge["exitTime"] = transition.exitTime;
+                }
+            }
             json conditions = json::array();
             for (const AnimatorCondition& condition : transition.conditions) {
                 json test;
@@ -110,6 +116,20 @@ json WriteAnimator(const AnimatorComponent& animator) {
             transitions.push_back(std::move(edge));
         }
         item["transitions"] = std::move(transitions);
+        if (!state.events.empty()) {
+            json events = json::array();
+            for (const AnimationEvent& event : state.events) {
+                json marker;
+                marker["name"] = event.name;
+                marker["time"] = event.time;
+                events.push_back(std::move(marker));
+            }
+            item["events"] = std::move(events);
+        }
+        if (state.graphPlaced) {
+            item["x"] = state.graphX;
+            item["y"] = state.graphY;
+        }
         states.push_back(std::move(item));
     }
     node["states"] = std::move(states);
@@ -166,6 +186,12 @@ AnimatorComponent ReadAnimator(const json& node) {
                     if (edge.contains("blendDuration") && edge.at("blendDuration").is_number()) {
                         transition.blendDuration = edge.at("blendDuration").get<float>();
                     }
+                    if (edge.contains("hasExitTime") && edge.at("hasExitTime").is_boolean()) {
+                        transition.hasExitTime = edge.at("hasExitTime").get<bool>();
+                    }
+                    if (edge.contains("exitTime") && edge.at("exitTime").is_number()) {
+                        transition.exitTime = edge.at("exitTime").get<float>();
+                    }
                     if (edge.contains("conditions") && edge.at("conditions").is_array()) {
                         for (const json& test : edge.at("conditions")) {
                             if (!test.is_object()) {
@@ -181,6 +207,28 @@ AnimatorComponent ReadAnimator(const json& node) {
                         }
                     }
                     state.transitions.push_back(std::move(transition));
+                }
+            }
+            if (item.contains("events") && item.at("events").is_array()) {
+                for (const json& marker : item.at("events")) {
+                    if (!marker.is_object()) {
+                        continue;
+                    }
+                    AnimationEvent event;
+                    event.name = ReadString(marker, "name");
+                    if (marker.contains("time") && marker.at("time").is_number()) {
+                        event.time = marker.at("time").get<float>();
+                    }
+                    state.events.push_back(std::move(event));
+                }
+            }
+            if (item.contains("x") || item.contains("y")) {
+                state.graphPlaced = true;
+                if (item.contains("x") && item.at("x").is_number()) {
+                    state.graphX = item.at("x").get<float>();
+                }
+                if (item.contains("y") && item.at("y").is_number()) {
+                    state.graphY = item.at("y").get<float>();
                 }
             }
             animator.states.push_back(std::move(state));

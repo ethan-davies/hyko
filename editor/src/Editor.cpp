@@ -291,6 +291,7 @@ void Editor::Run() {
             profile.physicsMs = elapsedMs(tPhysStart, Clock::now());
             const auto tSceneStart = Clock::now();
             m_Scene.Update(scaledDt, m_Resources, pointer, &m_Actions, &gameView, &m_Events, m_Physics3D.get());
+            m_Scripts.DispatchAnimationEvents();
             m_Scene.UpdateAudio(m_Audio, m_Resources, gameView);
             profile.sceneUpdateMs = elapsedMs(tSceneStart, Clock::now());
         }
@@ -463,6 +464,13 @@ void Editor::RenderUi() {
         m_UiEditor.Draw(uiCtx);
     }
     m_InputEditor.Draw();
+    AnimatorGraph::Context graph;
+    graph.scene = &m_Scene;
+    graph.resources = &m_Resources;
+    graph.playing = m_Playing;
+    graph.selected = m_Selected;
+    graph.playSelected = m_PlaySelected;
+    m_AnimatorGraph.Draw(graph);
     m_AudioManager.Draw(m_Audio, [this] { PersistEditorMix(); });
     m_Performance.Draw(m_Scene, m_Resources);
     DrawContentBrowser();
@@ -592,6 +600,10 @@ void Editor::DrawDockspace() {
             bool inputEditor = m_InputEditor.IsOpen();
             if (ImGui::MenuItem("Input Map", nullptr, &inputEditor)) {
                 m_InputEditor.SetOpen(inputEditor);
+            }
+            bool animatorGraph = m_AnimatorGraph.IsOpen();
+            if (ImGui::MenuItem("Animator", nullptr, &animatorGraph)) {
+                m_AnimatorGraph.SetOpen(animatorGraph);
             }
             bool audioManager = m_AudioManager.IsOpen();
             if (ImGui::MenuItem("Audio Manager", nullptr, &audioManager)) {

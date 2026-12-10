@@ -1315,4 +1315,41 @@ void ScriptRuntime::Impl::DispatchEvent(const QueuedEvent& event) {
     }
     --depth;
 }
+
+void ScriptRuntime::Impl::DispatchAnimationEvents() {
+    if (services.scene == nullptr) {
+        return;
+    }
+    const std::vector<AnimationNotification> events = services.scene->AnimationEvents();
+    struct Hit {
+        void* object = nullptr;
+        void (*fn)(void*, HykoHost*, EntityId, const char*) = nullptr;
+        EntityId entity = kNullEntity;
+        std::string name;
+    };
+    for (const AnimationNotification& event : events) {
+        std::vector<Hit> hits;
+        for (const LiveInstance& instance : instances) {
+            if (instance.entity != event.entity || !instance.started || instance.object == nullptr ||
+                instance.record == nullptr || instance.record->onAnimationEvent == nullptr ||
+                !IsEntityActive(instance.entity)) {
+                continue;
+            }
+            Hit hit;
+            hit.object = instance.object;
+            hit.fn = instance.record->onAnimationEvent;
+            hit.entity = instance.entity;
+            hit.name = event.name;
+            hits.push_back(std::move(hit));
+        }
+        ++depth;
+        for (const Hit& hit : hits) {
+            if (hit.fn == nullptr || Pending(hit.entity)) {
+                continue;
+            }
+            hit.fn(hit.object, &host, hit.entity, hit.name.c_str());
+        }
+        --depth;
+    }
+}
 }  // namespace hyko

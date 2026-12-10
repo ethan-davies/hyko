@@ -509,6 +509,14 @@ void ScriptRuntime::DispatchPhysics() {
     m_Impl->Flush();
 }
 
+void ScriptRuntime::DispatchAnimationEvents() {
+    if (!m_Impl->playing || m_Impl->services.scene == nullptr) {
+        return;
+    }
+    m_Impl->DispatchAnimationEvents();
+    m_Impl->Flush();
+}
+
 void ScriptRuntime::Stop() {
     m_Impl->DestroyAll();
     m_Impl->overlaps.clear();

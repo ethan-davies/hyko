@@ -20,6 +20,7 @@ add_executable(editor
     src/session/Exporter.cpp
     src/session/History.cpp
     src/session/Project.cpp
+    src/tools/AnimatorGraph.cpp
     src/tools/AudioManager.cpp
     src/tools/InputEditor.cpp
     src/tools/NativeFileDialog.cpp

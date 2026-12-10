@@ -282,7 +282,11 @@ void Editor::DrawInspectorSprite(hyko::Entity* entity) {
                         }
                     }
                 }
-                DrawAnimatorEditor(*entity->animator, clips, skeleton);
+                DrawAnimatorEditor(
+                    *entity->animator,
+                    clips,
+                    skeleton,
+                    entity->sprite ? entity->sprite->framesPerSecond : 0.0f);
             }
             ImGui::PopID();
         }

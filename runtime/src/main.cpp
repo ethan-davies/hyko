@@ -252,6 +252,7 @@ protected:
         }
         m_Scripts.StepFixed(scaledDt, &Events());
         m_Scene.Update(scaledDt, m_Resources, pointer, &Actions(), &gameView, &Events(), m_Physics3D.get());
+        m_Scripts.DispatchAnimationEvents();
         m_Scene.UpdateAudio(m_Audio, m_Resources, gameView);
     }
 

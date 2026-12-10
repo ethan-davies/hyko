@@ -284,10 +284,24 @@ struct AnimatorCondition {
     friend bool operator==(const AnimatorCondition&, const AnimatorCondition&) = default;
 };
 
+// Fired when playback passes `time` on the state's clip. Not a runtime latch.
+struct AnimationEvent {
+    std::string name;
+    // Seconds from the start of the clip. A sprite frame N is stored as N / fps.
+    float time = 0.0f;
+
+    friend bool operator==(const AnimationEvent&, const AnimationEvent&) = default;
+};
+
 struct AnimatorTransition {
     std::string to;
     // Seconds to crossfade into `to`. 0 switches immediately.
     float blendDuration = 0.0f;
+    // When set, the clip must have reached `exitTime` before the transition can fire.
+    // An empty condition list is then allowed. Without this flag, empty conditions never fire.
+    bool hasExitTime = false;
+    // Normalized 0–1. 1 waits until the clip finishes.
+    float exitTime = 1.0f;
     std::vector<AnimatorCondition> conditions;
 
     friend bool operator==(const AnimatorTransition&, const AnimatorTransition&) = default;
@@ -300,12 +314,17 @@ struct AnimatorState {
     bool loop = true;
     float speed = 1.0f;
     std::vector<AnimatorTransition> transitions;
+    std::vector<AnimationEvent> events;
+    // Graph layout. Written only after the user drags the node.
+    bool graphPlaced = false;
+    float graphX = 0.0f;
+    float graphY = 0.0f;
 
     friend bool operator==(const AnimatorState&, const AnimatorState&) = default;
 };
 
 // Drives a sprite clip or a skeletal clip from the same parameters.
-// `current` and the playback fields are runtime and are not saved.
+// `current`, `previousState`, and the playback fields are runtime and are not saved.
 struct AnimatorComponent {
     std::string entry = "Idle";
     std::string current;
@@ -319,6 +338,8 @@ struct AnimatorComponent {
     float blendElapsed = 0.0f;
     bool previousLoop = true;
     float previousSpeed = 1.0f;
+    // State name blended away from. Runtime only, for the animator graph.
+    std::string previousState;
 
     bool operator==(const AnimatorComponent& other) const {
         return entry == other.entry && current == other.current && parameters == other.parameters && states == other.states;

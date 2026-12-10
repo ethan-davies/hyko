@@ -70,6 +70,7 @@ struct BehaviorRecord {
     void (*onTriggerEnter3D)(void*, HykoHost*, EntityId, EntityId) = nullptr;
     void (*onTriggerExit3D)(void*, HykoHost*, EntityId, EntityId) = nullptr;
     void (*onEvent)(void*, HykoHost*, EntityId, const char*, const char*) = nullptr;
+    void (*onAnimationEvent)(void*, HykoHost*, EntityId, const char*) = nullptr;
     std::vector<FieldRecord> fields;
 };
 
@@ -125,6 +126,7 @@ inline std::unique_ptr<BehaviorRecord> MakeRecord(const HykoBehaviorDesc& desc, 
     record->onTriggerEnter3D = desc.onTriggerEnter3D;
     record->onTriggerExit3D = desc.onTriggerExit3D;
     record->onEvent = desc.onEvent;
+    record->onAnimationEvent = desc.onAnimationEvent;
     const int count = std::max(0, desc.fieldCount);
     if (desc.fields != nullptr) {
         for (int index = 0; index < count; ++index) {
@@ -539,6 +541,7 @@ struct ScriptRuntime::Impl {
 
     void EmitEvent(const char* name, const char* payload);
     void DispatchEvent(const QueuedEvent& event);
+    void DispatchAnimationEvents();
 };
 
 }  // namespace hyko

@@ -77,6 +77,8 @@ public:
     void StepFixed(float scaledDt, EventBus* events);
     // OnCollisionEnter and OnCollisionExit from the last physics step. No-op without a physics world.
     void DispatchPhysics();
+    // OnAnimationEvent for clips that fired during the latest scene update.
+    void DispatchAnimationEvents();
     void Stop();
 
     // Applies queued runtime scene switches made by scripts.

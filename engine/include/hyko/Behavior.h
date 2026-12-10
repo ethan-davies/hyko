@@ -720,6 +720,8 @@ struct HykoBehaviorDesc {
     void (*onCollisionExit3D)(void* instance, HykoHost* host, EntityId entity, const HykoContact3D* contact) = nullptr;
     void (*onTriggerEnter3D)(void* instance, HykoHost* host, EntityId entity, EntityId other) = nullptr;
     void (*onTriggerExit3D)(void* instance, HykoHost* host, EntityId entity, EntityId other) = nullptr;
+    // Appended so older libraries that do not pass a sized registration keep a null callback.
+    void (*onAnimationEvent)(void* instance, HykoHost* host, EntityId entity, const char* name) = nullptr;
 };
 
 struct HykoRegisterApi {
@@ -1199,6 +1201,11 @@ public:
         (void)name;
         (void)payload;
     }
+    // Fired when this entity's animator passes a keyed event such as "footstep".
+    virtual void OnAnimationEvent(Context& ctx, std::string_view name) {
+        (void)ctx;
+        (void)name;
+    }
 };
 
 namespace detail {
@@ -1344,6 +1351,12 @@ void EventThunk(void* instance, HykoHost* host, EntityId entity, const char* nam
         payload != nullptr ? std::string_view(payload) : std::string_view());
 }
 
+template <typename T>
+void AnimationEventThunk(void* instance, HykoHost* host, EntityId entity, const char* name) {
+    Context ctx(host, entity);
+    static_cast<T*>(instance)->OnAnimationEvent(ctx, name != nullptr ? std::string_view(name) : std::string_view());
+}
+
 template <typename M>
 constexpr int FieldTypeOf() {
     if constexpr (std::is_same_v<M, bool>) {
@@ -1441,6 +1454,7 @@ void RegisterBehavior(const char* name, std::initializer_list<HykoFieldDesc> fie
     desc.fields = stored.empty() ? nullptr : stored.data();
     desc.fieldCount = static_cast<int>(stored.size());
     desc.onEvent = &EventThunk<T>;
+    desc.onAnimationEvent = &AnimationEventThunk<T>;
     RegisteredBehaviors().push_back(desc);
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tools/AudioManager.h"
+#include "tools/AnimatorGraph.h"
 #include "session/EditorConfig.h"
 #include "session/Exporter.h"
 #include "session/History.h"
@@ -277,6 +278,7 @@ private:
     hyko::Window m_Window;
     hyko::ResourceManager m_Resources;
     InputEditor m_InputEditor;
+    AnimatorGraph m_AnimatorGraph;
     PerformanceMonitor m_Performance;
     AudioManager m_AudioManager;
     SpriteEditor m_SpriteEditor;

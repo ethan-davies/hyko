@@ -4,6 +4,8 @@
 #include "hyko/EventBus.h"
 #include "hyko/Input.h"
 #include "hyko/PhysicsWorld.h"
+#include "hyko/ResourceManager.h"
+#include "hyko/Scene.h"
 #include "hyko/ScriptRuntime.h"
 
 #include <cmath>
@@ -685,6 +687,49 @@ void CheckFixedStep() {
     synced.Stop();
 }
 
+void CheckAnimationDispatch(const std::filesystem::path& library) {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(library, error) || error) {
+        std::cerr << "FAIL missing sample library " << library.generic_string() << '\n';
+        ++g_Failures;
+        return;
+    }
+
+    hyko::Scene scene;
+    hyko::ResourceManager resources;
+    hyko::ScriptRuntime runtime;
+    hyko::ScriptRuntime::Services services;
+    services.scene = &scene;
+    runtime.Bind(std::move(services));
+    CHECK(runtime.Load(library));
+    CHECK(runtime.HasBehavior("AnimationListener"));
+
+    const hyko::EntityId id = scene.CreateEntity("Actor");
+    CHECK(scene.AddComponent(id, hyko::ComponentType::Animator));
+    hyko::AnimatorComponent& animator = *scene.Find(id)->animator;
+    animator.entry = "Idle";
+    animator.states.clear();
+    hyko::AnimatorState idle;
+    idle.name = "Idle";
+    idle.events.push_back(hyko::AnimationEvent{"footstep", 0.0f});
+    animator.states.push_back(std::move(idle));
+    AddBehavior(scene, runtime, id, "AnimationListener");
+    runtime.Start();
+    scene.Update(0.016f, resources);
+    runtime.DispatchAnimationEvents();
+    runtime.PullFields(id);
+    const hyko::ScriptField* hits = FindField(*scene.Find(id), "AnimationListener", "hits");
+    CHECK(hits != nullptr && hits->integer == 1);
+    const hyko::ScriptField* last = FindField(*scene.Find(id), "AnimationListener", "last");
+    CHECK(last != nullptr && last->text == "footstep");
+
+    scene.Update(0.016f, resources);
+    runtime.DispatchAnimationEvents();
+    runtime.PullFields(id);
+    CHECK(FindField(*scene.Find(id), "AnimationListener", "hits")->integer == 1);
+    runtime.Stop();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -697,7 +742,9 @@ int main(int argc, char** argv) {
     Check3DMath();
     CheckExpandedApi();
     CheckFixedStep();
-    CheckLibrary(LibraryPath(argc > 0 ? argv[0] : "scripts"));
+    const std::filesystem::path library = LibraryPath(argc > 0 ? argv[0] : "scripts");
+    CheckLibrary(library);
+    CheckAnimationDispatch(library);
     if (g_Failures != 0) {
         std::cerr << g_Failures << " script checks failed\n";
         return 1;

@@ -194,6 +194,12 @@ struct SortingLayer {
     friend bool operator==(const SortingLayer&, const SortingLayer&) = default;
 };
 
+// One animation event fired while advancing animators. Valid until the next Update.
+struct AnimationNotification {
+    EntityId entity = kNullEntity;
+    std::string name;
+};
+
 // Flat list of entities. Each one owns at most one of each built-in component.
 // Scripts are a list: several behaviors, and at most one of each behavior name.
 // A world matrix is the parent matrix times local translate * rotate * scale.
@@ -341,6 +347,9 @@ public:
     std::vector<glm::vec3> ActiveParticleVelocities(EntityId emitter) const;
     std::vector<float> ActiveParticleRotations(EntityId emitter) const;
 
+    // Animation events fired by the last Update, in order. Cleared at the start of the next Update.
+    const std::vector<AnimationNotification>& AnimationEvents() const { return m_AnimationEvents; }
+
     // Advances animators, sprite clips, and particles by `dt`, then UI. Pass scaled time so hit-stop
     // freezes motion. UI input still runs when `dt` is 0. `view` anchors widgets. Actions and the bus
     // are used only for UI. A click stays set until the next Update so the following script tick can see it.
@@ -445,6 +454,7 @@ private:
 
     std::unordered_map<EntityId, ParticlePool> m_ParticlePools;
     std::unordered_map<EntityId, VoiceHandle> m_AudioVoices;
+    std::vector<AnimationNotification> m_AnimationEvents;
 };
 
 // Widget rectangle in world space for `view` or within explicit `parentBounds`.
