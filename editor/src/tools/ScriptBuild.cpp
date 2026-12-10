@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <fstream>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -252,6 +253,120 @@ std::filesystem::path ScriptBuild::FindLibrary(const std::filesystem::path& scri
     return {};
 }
 
+namespace {
+
+std::string Lower(std::string text) {
+    for (char& character : text) {
+        character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+    }
+    return text;
+}
+
+std::string ToolName(std::string_view path) {
+    std::string text = Lower(std::string(path));
+    for (char& character : text) {
+        if (character == '\\') {
+            character = '/';
+        }
+    }
+    const std::size_t slash = text.find_last_of('/');
+    if (slash != std::string::npos) {
+        text.erase(0, slash + 1);
+    }
+    if (text.ends_with(".exe")) {
+        text.resize(text.size() - 4);
+    }
+    return text;
+}
+
+std::string CacheEntry(const std::filesystem::path& cache, std::string_view key) {
+    std::ifstream input(cache);
+    if (!input) {
+        return {};
+    }
+    const std::string prefix = std::string(key) + ":";
+    std::string fallback;
+    std::string line;
+    while (std::getline(input, line)) {
+        if (line.empty() || line[0] == '#' || line[0] == '/') {
+            continue;
+        }
+        if (!line.starts_with(prefix)) {
+            continue;
+        }
+        const std::size_t eq = line.find('=');
+        if (eq == std::string::npos || eq < prefix.size()) {
+            continue;
+        }
+        const std::string_view type(line.data() + prefix.size(), eq - prefix.size());
+        std::string value = line.substr(eq + 1);
+        while (!value.empty() && (value.back() == '\r' || value.back() == ' ' || value.back() == '\t')) {
+            value.pop_back();
+        }
+        if (type == "UNINITIALIZED") {
+            fallback = std::move(value);
+            continue;
+        }
+        if (type == "INTERNAL") {
+            continue;
+        }
+        return value;
+    }
+    return fallback;
+}
+
+bool BoolMatches(std::string_view cached, bool wanted) {
+    const std::string text = Lower(std::string(cached));
+    const bool on = text == "on" || text == "1" || text == "true" || text == "yes";
+    const bool off = text == "off" || text == "0" || text == "false" || text == "no";
+    if (!on && !off) {
+        return true;
+    }
+    return on == wanted;
+}
+
+bool LibraryUsesSanitizer(const std::filesystem::path& library) {
+    std::ifstream input(library, std::ios::binary);
+    if (!input) {
+        return false;
+    }
+    input.seekg(0, std::ios::end);
+    const std::streamoff size = input.tellg();
+    if (size <= 0) {
+        return false;
+    }
+    std::string data(static_cast<std::size_t>(size), '\0');
+    input.seekg(0);
+    input.read(data.data(), size);
+    return data.find("clang_rt.asan") != std::string::npos || data.find("libasan") != std::string::npos;
+}
+
+}  // namespace
+
+bool ScriptBuild::StaleToolchain(const std::filesystem::path& scriptsDir) {
+#if HYKO_SANITIZE
+    constexpr bool hostSanitized = true;
+#else
+    constexpr bool hostSanitized = false;
+#endif
+    const std::filesystem::path library = FindLibrary(scriptsDir);
+    if (!library.empty() && LibraryUsesSanitizer(library) != hostSanitized) {
+        return true;
+    }
+    const std::filesystem::path cache = scriptsDir / "build" / "CMakeCache.txt";
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(cache, error) || error) {
+        return false;
+    }
+    const std::string cachedSanitize = CacheEntry(cache, "HYKO_SANITIZE");
+    if (!cachedSanitize.empty() && !BoolMatches(cachedSanitize, hostSanitized)) {
+        return true;
+    }
+    const std::string cachedCompiler = CacheEntry(cache, "CMAKE_CXX_COMPILER");
+    const std::string hostCompiler = HYKO_CXX_COMPILER;
+    return !cachedCompiler.empty() && !hostCompiler.empty() && ToolName(cachedCompiler) != ToolName(hostCompiler);
+}
+
 static bool IsCMakeLists(const std::string& relativePath) {
     std::string lower = relativePath;
     for (char& character : lower) {
@@ -360,7 +475,19 @@ int ScriptBuild::Run(const std::filesystem::path& scriptsDir, bool forceConfigur
     const std::string sanitize = HYKO_SANITIZE ? "ON" : "OFF";
     std::error_code cacheError;
     const bool hasCache = std::filesystem::is_regular_file(build / "CMakeCache.txt", cacheError) && !cacheError;
-    const bool needConfigure = forceConfigure || !hasCache;
+    const bool toolchain = StaleToolchain(scriptsDir);
+    const bool needConfigure = forceConfigure || !hasCache || toolchain;
+    if (toolchain && hasCache) {
+        // CMake will not switch compilers in an existing cache. Drop it so the
+        // next configure uses this editor's compiler and sanitizer flags.
+        Push("Script library does not match this editor; reconfiguring");
+        std::error_code removeError;
+        std::filesystem::remove(build / "CMakeCache.txt", removeError);
+        std::filesystem::remove_all(build / "CMakeFiles", removeError);
+        std::filesystem::remove(build / "build.ninja", removeError);
+        std::filesystem::remove(build / ".ninja_deps", removeError);
+        std::filesystem::remove(build / ".ninja_log", removeError);
+    }
 #if defined(_WIN32)
     if (needConfigure) {
         std::wstring configure = L"cmake -S " + Quote(scriptsDir.wstring()) + L" -B " + Quote(build.wstring()) + L" -G " +

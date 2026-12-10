@@ -345,6 +345,7 @@ void Editor::ApplyProject(Project project) {
     m_Project = std::move(project);
     m_ScriptSnapshot = {};
     m_ScriptSnapshotValid = false;
+    m_ToolchainRebuildAttempted = false;
     m_ScriptRebuildQueued = false;
     m_PlayAfterScripts = false;
     m_ScriptBuild.ClearFailure();
@@ -466,7 +467,11 @@ void Editor::CompileScriptsIfNeeded() {
     }
     const std::filesystem::path library = ScriptBuild::FindLibrary(scripts);
     const bool snapshotChanged = m_ScriptSnapshotValid && snapshot != m_ScriptSnapshot;
-    bool stale = library.empty() || snapshotChanged;
+    if (snapshotChanged) {
+        m_ToolchainRebuildAttempted = false;
+    }
+    const bool toolchain = ScriptBuild::StaleToolchain(scripts);
+    bool stale = library.empty() || snapshotChanged || toolchain;
     if (!stale && snapshot.newest) {
         std::error_code error;
         const auto built = std::filesystem::last_write_time(library, error);
@@ -477,11 +482,14 @@ void Editor::CompileScriptsIfNeeded() {
         m_ScriptSnapshotValid = true;
         return;
     }
-    if (m_ScriptSnapshotValid && !snapshotChanged) {
+    if (m_ScriptSnapshotValid && !snapshotChanged && (!toolchain || m_ToolchainRebuildAttempted)) {
         return;
     }
-    const bool forceConfigure = library.empty() || !m_ScriptSnapshotValid ||
+    const bool forceConfigure = library.empty() || !m_ScriptSnapshotValid || toolchain ||
         !snapshot.SameFileList(m_ScriptSnapshot) || snapshot.CMakeListsChanged(m_ScriptSnapshot);
+    if (toolchain) {
+        m_ToolchainRebuildAttempted = true;
+    }
     m_ScriptSnapshot = std::move(snapshot);
     m_ScriptSnapshotValid = true;
     BuildScripts(forceConfigure);
@@ -524,8 +532,10 @@ void Editor::LoadProjectScripts() {
     if (!m_Project) {
         return;
     }
-    const std::filesystem::path library = ScriptBuild::FindLibrary(m_Project->Root() / "scripts");
-    if (library.empty()) {
+    const std::filesystem::path scripts = m_Project->Root() / "scripts";
+    const std::filesystem::path library = ScriptBuild::FindLibrary(scripts);
+    // An AddressSanitizer game.dll loaded into this process aborts on the next atexit.
+    if (library.empty() || ScriptBuild::StaleToolchain(scripts)) {
         return;
     }
     BindScriptHost();

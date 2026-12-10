@@ -396,6 +396,7 @@ private:
     ScriptBuild m_ScriptBuild;
     ScriptBuild::SourceSnapshot m_ScriptSnapshot;
     bool m_ScriptSnapshotValid = false;
+    bool m_ToolchainRebuildAttempted = false;
     bool m_ScriptRebuildQueued = false;
     bool m_PlayAfterScripts = false;
     float m_ScriptPoll = 0.0f;

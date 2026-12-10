@@ -46,6 +46,10 @@ public:
     const std::filesystem::path& Output() const { return m_Output; }
 
     static std::filesystem::path FindLibrary(const std::filesystem::path& scriptsDir);
+    // True when the script cache or game library was built with a different compiler or
+    // AddressSanitizer setting than this editor. Loading an ASan DLL into an unsanitized
+    // process aborts inside the CRT the first time atexit runs.
+    static bool StaleToolchain(const std::filesystem::path& scriptsDir);
     // Captures all source and CMake files under scripts, ignoring build/hot/CMakeFiles/.git.
     static SourceSnapshot SnapshotSources(const std::filesystem::path& scriptsDir);
     // Newest source or CMake file under scripts, ignoring the build tree. Empty when there is nothing to compile.

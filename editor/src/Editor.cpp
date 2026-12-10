@@ -978,10 +978,11 @@ void Editor::BeginPlay() {
         const std::filesystem::path scripts = m_Project->Root() / "scripts";
         const ScriptBuild::SourceSnapshot snapshot = ScriptBuild::SnapshotSources(scripts);
         const std::filesystem::path library = ScriptBuild::FindLibrary(scripts);
+        const bool toolchain = ScriptBuild::StaleToolchain(scripts);
         bool stale = false;
         bool forceConfigure = false;
         if (!snapshot.Empty()) {
-            if (library.empty()) {
+            if (library.empty() || toolchain) {
                 stale = true;
                 forceConfigure = true;
             } else if (m_ScriptSnapshotValid && snapshot != m_ScriptSnapshot) {
