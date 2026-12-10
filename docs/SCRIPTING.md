@@ -285,6 +285,30 @@ For convenience in 2D scripts, `Velocity`, `SetVelocity`, `ApplyForce`, `ApplyIm
 ### World text
 - `std::string Text(EntityId id)` / `void SetText(EntityId id, std::string_view text)` — the string on a world-space text component. Does nothing when that component is missing. Spawn a prefab that already has the component for floating numbers and speech.
 
+### Debug drawing
+Shapes are queued during play and drawn as an overlay after the lit scene and before the HUD. They are world-space lines, so the same calls work for an orthographic 2D camera and a perspective 3D camera. Depth testing is off, which keeps rays and hitboxes visible through geometry. Nothing is drawn while the editor is in edit mode.
+
+`duration` is seconds of scaled time. `0` keeps the shape until the next play tick, so a ray cast this frame is visible for that frame. Editor pause skips the tick, so the last shapes stay on screen while you inspect them. A scene change clears the queue. The default color is green.
+
+- `void DebugLine(Vec3 start, Vec3 end, Color color = kDebugColor, float duration = 0)` — also `DebugLine(Vec2, Vec2, ...)`, which draws on `z = 0`.
+- `void DebugRect(Vec2 center, Vec2 halfExtents, float rotationRadians = 0, Color color = kDebugColor, float duration = 0)` — four edges in the XY plane. `halfExtents` matches `OverlapBox`.
+- `void DebugCircle(Vec3 center, float radius, Color color = kDebugColor, float duration = 0)` — a 32-segment ring in the XY plane. Also `DebugCircle(Vec2, float, ...)`.
+- `void DebugBox(Vec3 center, Vec3 halfExtents, Quat rotation = Quat::Identity(), Color color = kDebugColor, float duration = 0)` — 12 edges. `halfExtents` matches `OverlapBox` on `Physics3D`.
+- `void DebugSphere(Vec3 center, float radius, Color color = kDebugColor, float duration = 0)` — three great circles.
+
+```cpp
+void OnUpdate(hyko::Context& ctx, float) override {
+    const hyko::Vec2 origin = ctx.WorldPosition(ctx.Entity());
+    const hyko::Vec2 translation{4.0f, 0.0f};
+    ctx.DebugLine(origin, origin + translation);
+    const hyko::RayHit hit = ctx.Raycast(origin, translation);
+    if (hit.hit) {
+        ctx.DebugCircle(hit.point, 0.15f, {1.0f, 0.3f, 0.2f, 1.0f}, 0.4f);
+    }
+    ctx.DebugBox(ctx.WorldPosition3D(ctx.Entity()), {0.5f, 0.5f, 0.5f}, ctx.WorldRotation3D(ctx.Entity()));
+}
+```
+
 ### Audio
 - `void PlaySound(std::string_view path, float volume = 1.0f)` — plays a sound effect (e.g., `"sounds/jump.wav"`) on the SFX bus.
 - `VoiceHandle PlayMusic(std::string_view path, float volume = 1.0f, bool loop = true)` — streams music from disk (e.g., `"music/theme.ogg"`). A null handle means playback did not start.

@@ -160,6 +160,13 @@ hyko_set_warnings(transform)
 hyko_set_sanitizers(transform)
 hyko_copy_runtime_dlls(transform)
 
+add_executable(debug_draw src/DebugDraw.cpp)
+target_link_libraries(debug_draw PRIVATE hyko)
+target_compile_features(debug_draw PRIVATE cxx_std_20)
+hyko_set_warnings(debug_draw)
+hyko_set_sanitizers(debug_draw)
+hyko_copy_runtime_dlls(debug_draw)
+
 # sample_behaviors is a script library loaded by the scripts test, not a test itself.
 set(HYKO_ENGINE_TESTS
     lifetime
@@ -182,6 +189,7 @@ set(HYKO_ENGINE_TESTS
     shading
     tilemap
     post_process
+    debug_draw
 )
 
 foreach(hyko_test IN LISTS HYKO_ENGINE_TESTS)

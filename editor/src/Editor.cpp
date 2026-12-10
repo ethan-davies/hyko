@@ -415,6 +415,7 @@ void Editor::RenderScene() {
                 pass.y,
                 pass.width,
                 pass.height);
+            m_DebugRenderer.Draw(m_Scripts.DebugOverlay(), pass.camera.ViewProjection());
             if (pass.drawUi && font != nullptr) {
                 m_Renderer.Begin(pass.camera, false, shaderTime);
                 m_Scene.RenderUi(m_Renderer, *font, pass.camera, &m_Resources);

@@ -6,6 +6,7 @@
 #include "hyko/Font.h"
 #include "hyko/Log.h"
 #include "hyko/Camera.h"
+#include "hyko/DebugRenderer.h"
 #include "hyko/Lighting2D.h"
 #include "hyko/PostProcessStack.h"
 #include "hyko/PhysicsWorld.h"
@@ -300,6 +301,7 @@ protected:
                 pass.y,
                 pass.width,
                 pass.height);
+            m_DebugRenderer.Draw(m_Scripts.DebugOverlay(), pass.camera.ViewProjection());
             const hyko::Font* uiFont = m_Resources.Get(m_Font);
             if (pass.drawUi && uiFont != nullptr) {
                 m_Renderer.Begin(pass.camera, false, shaderTime);
@@ -495,6 +497,7 @@ private:
     hyko::ShaderHandle m_MeshShader;
     hyko::Renderer3D m_Renderer3D;
     hyko::Lighting2D m_Lighting2D;
+    hyko::DebugRenderer m_DebugRenderer;
     hyko::PostProcessStack m_Post;
     hyko::AudioEngine m_Audio;
     hyko::FontHandle m_Font;

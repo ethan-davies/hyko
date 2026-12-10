@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hyko/Behavior.h"
+#include "hyko/DebugDraw.h"
 #include "hyko/Scene.h"
 
 #include <glm/vec4.hpp>
@@ -91,6 +92,9 @@ public:
     void PullFields(EntityId id);
     // OnDestroy for that behavior, without removing the component or the entity.
     void RemoveInstance(EntityId id, std::string_view behavior);
+
+    // Shapes submitted by scripts since the previous play tick. Drawing does not clear it.
+    const DebugDraw& DebugOverlay() const;
 
 private:
     struct Impl;

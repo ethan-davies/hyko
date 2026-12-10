@@ -314,6 +314,9 @@ struct Color {
     constexpr bool operator==(const Color&) const = default;
 };
 
+// Default tint for play-mode debug shapes.
+inline constexpr Color kDebugColor{0.15f, 1.0f, 0.45f, 1.0f};
+
 struct HykoVec2 {
     float x = 0.0f;
     float y = 0.0f;
@@ -647,6 +650,25 @@ struct HykoHost {
     // World-space text. Appended so older hosts leave these null.
     void (*setText)(void* user, EntityId id, const char* text) = nullptr;
     const char* (*getText)(void* user, EntityId id) = nullptr;
+    // Play-mode debug overlay. Appended so older hosts leave these null.
+    // `duration` <= 0 keeps the shape until the next play tick. A null color uses the host default.
+    void (*debugLine)(void* user, const HykoVec3* start, const HykoVec3* end, const HykoColor* color, float duration) = nullptr;
+    void (*debugRect)(
+        void* user,
+        const HykoVec2* center,
+        const HykoVec2* halfExtents,
+        float rotationRadians,
+        const HykoColor* color,
+        float duration) = nullptr;
+    void (*debugCircle)(void* user, const HykoVec3* center, float radius, const HykoColor* color, float duration) = nullptr;
+    void (*debugBox)(
+        void* user,
+        const HykoVec3* center,
+        const HykoVec3* halfExtents,
+        const HykoQuat* rotation,
+        const HykoColor* color,
+        float duration) = nullptr;
+    void (*debugSphere)(void* user, const HykoVec3* center, float radius, const HykoColor* color, float duration) = nullptr;
 };
 
 struct HykoContact2D {
@@ -1085,6 +1107,26 @@ public:
     void PlayParticles(EntityId id) const;
     void StopParticles(EntityId id) const;
     void BurstParticles(EntityId id, int count) const;
+
+    // Queued for the play-mode overlay. `duration` is seconds of scaled time; 0 lasts until the next play tick.
+    // `halfExtents` matches OverlapBox / OverlapBox3D. Circles lie in the XY plane. A null host pointer does nothing.
+    void DebugLine(Vec3 start, Vec3 end, Color color = kDebugColor, float duration = 0.0f) const;
+    void DebugLine(Vec2 start, Vec2 end, Color color = kDebugColor, float duration = 0.0f) const;
+    void DebugRect(
+        Vec2 center,
+        Vec2 halfExtents,
+        float rotationRadians = 0.0f,
+        Color color = kDebugColor,
+        float duration = 0.0f) const;
+    void DebugCircle(Vec3 center, float radius, Color color = kDebugColor, float duration = 0.0f) const;
+    void DebugCircle(Vec2 center, float radius, Color color = kDebugColor, float duration = 0.0f) const;
+    void DebugBox(
+        Vec3 center,
+        Vec3 halfExtents,
+        Quat rotation = Quat::Identity(),
+        Color color = kDebugColor,
+        float duration = 0.0f) const;
+    void DebugSphere(Vec3 center, float radius, Color color = kDebugColor, float duration = 0.0f) const;
 
     void EmitEvent(std::string_view name, std::string_view payload = {}) const;
 
@@ -2580,6 +2622,63 @@ inline void Context::BurstParticles(EntityId id, int count) const {
     if (m_Host != nullptr && m_Host->burstParticles != nullptr) {
         m_Host->burstParticles(m_Host->user, id, count);
     }
+}
+
+inline void Context::DebugLine(Vec3 start, Vec3 end, Color color, float duration) const {
+    if (m_Host == nullptr || m_Host->debugLine == nullptr) {
+        return;
+    }
+    const HykoVec3 a{start.x, start.y, start.z};
+    const HykoVec3 b{end.x, end.y, end.z};
+    const HykoColor tint{color.r, color.g, color.b, color.a};
+    m_Host->debugLine(m_Host->user, &a, &b, &tint, duration);
+}
+
+inline void Context::DebugLine(Vec2 start, Vec2 end, Color color, float duration) const {
+    DebugLine(Vec3{start.x, start.y, 0.0f}, Vec3{end.x, end.y, 0.0f}, color, duration);
+}
+
+inline void Context::DebugRect(Vec2 center, Vec2 halfExtents, float rotationRadians, Color color, float duration) const {
+    if (m_Host == nullptr || m_Host->debugRect == nullptr) {
+        return;
+    }
+    const HykoVec2 origin{center.x, center.y};
+    const HykoVec2 extents{halfExtents.x, halfExtents.y};
+    const HykoColor tint{color.r, color.g, color.b, color.a};
+    m_Host->debugRect(m_Host->user, &origin, &extents, rotationRadians, &tint, duration);
+}
+
+inline void Context::DebugCircle(Vec3 center, float radius, Color color, float duration) const {
+    if (m_Host == nullptr || m_Host->debugCircle == nullptr) {
+        return;
+    }
+    const HykoVec3 origin{center.x, center.y, center.z};
+    const HykoColor tint{color.r, color.g, color.b, color.a};
+    m_Host->debugCircle(m_Host->user, &origin, radius, &tint, duration);
+}
+
+inline void Context::DebugCircle(Vec2 center, float radius, Color color, float duration) const {
+    DebugCircle(Vec3{center.x, center.y, 0.0f}, radius, color, duration);
+}
+
+inline void Context::DebugBox(Vec3 center, Vec3 halfExtents, Quat rotation, Color color, float duration) const {
+    if (m_Host == nullptr || m_Host->debugBox == nullptr) {
+        return;
+    }
+    const HykoVec3 origin{center.x, center.y, center.z};
+    const HykoVec3 extents{halfExtents.x, halfExtents.y, halfExtents.z};
+    const HykoQuat orient{rotation.w, rotation.x, rotation.y, rotation.z};
+    const HykoColor tint{color.r, color.g, color.b, color.a};
+    m_Host->debugBox(m_Host->user, &origin, &extents, &orient, &tint, duration);
+}
+
+inline void Context::DebugSphere(Vec3 center, float radius, Color color, float duration) const {
+    if (m_Host == nullptr || m_Host->debugSphere == nullptr) {
+        return;
+    }
+    const HykoVec3 origin{center.x, center.y, center.z};
+    const HykoColor tint{color.r, color.g, color.b, color.a};
+    m_Host->debugSphere(m_Host->user, &origin, radius, &tint, duration);
 }
 
 inline void Physics2DContext::SetGravity(Vec2 gravity) const {

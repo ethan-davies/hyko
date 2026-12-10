@@ -260,6 +260,17 @@ std::string ModuleError() {
 #endif
 }
 
+glm::vec4 OverlayColor(const HykoColor* color) {
+    if (color == nullptr) {
+        return glm::vec4(kDebugColor.r, kDebugColor.g, kDebugColor.b, kDebugColor.a);
+    }
+    return glm::vec4(color->r, color->g, color->b, color->a);
+}
+
+glm::vec3 OverlayPoint(const HykoVec3& value) {
+    return glm::vec3(value.x, value.y, value.z);
+}
+
 }  // namespace
 
 struct ScriptRuntime::Impl {
@@ -290,6 +301,7 @@ struct ScriptRuntime::Impl {
     float fixedAccumulator = 0.0f;
     int depth = 0;
     bool playing = false;
+    DebugDraw debugOverlay;
 
     Impl() { BuildHost(); }
 
@@ -438,6 +450,21 @@ struct ScriptRuntime::Impl {
     void SetUiText(EntityId id, const char* text);
     void SetText(EntityId id, const char* text);
     const char* GetText(EntityId id);
+    void DebugLine(const HykoVec3* start, const HykoVec3* end, const HykoColor* color, float duration);
+    void DebugRect(
+        const HykoVec2* center,
+        const HykoVec2* halfExtents,
+        float rotationRadians,
+        const HykoColor* color,
+        float duration);
+    void DebugCircle(const HykoVec3* center, float radius, const HykoColor* color, float duration);
+    void DebugBox(
+        const HykoVec3* center,
+        const HykoVec3* halfExtents,
+        const HykoQuat* rotation,
+        const HykoColor* color,
+        float duration);
+    void DebugSphere(const HykoVec3* center, float radius, const HykoColor* color, float duration);
     void SetUiValue(EntityId id, float value);
     const char* GetUiText(EntityId id);
     float GetUiValue(EntityId id) const;
@@ -871,6 +898,21 @@ void ScriptRuntime::Impl::BuildHost() {
     host.burstParticles = [](void* user, EntityId id, int count) { static_cast<Impl*>(user)->BurstParticles(id, count); };
     host.setText = [](void* user, EntityId id, const char* text) { static_cast<Impl*>(user)->SetText(id, text); };
     host.getText = [](void* user, EntityId id) { return static_cast<Impl*>(user)->GetText(id); };
+    host.debugLine = [](void* user, const HykoVec3* start, const HykoVec3* end, const HykoColor* color, float duration) {
+        static_cast<Impl*>(user)->DebugLine(start, end, color, duration);
+    };
+    host.debugRect = [](void* user, const HykoVec2* center, const HykoVec2* halfExtents, float rotationRadians, const HykoColor* color, float duration) {
+        static_cast<Impl*>(user)->DebugRect(center, halfExtents, rotationRadians, color, duration);
+    };
+    host.debugCircle = [](void* user, const HykoVec3* center, float radius, const HykoColor* color, float duration) {
+        static_cast<Impl*>(user)->DebugCircle(center, radius, color, duration);
+    };
+    host.debugBox = [](void* user, const HykoVec3* center, const HykoVec3* halfExtents, const HykoQuat* rotation, const HykoColor* color, float duration) {
+        static_cast<Impl*>(user)->DebugBox(center, halfExtents, rotation, color, duration);
+    };
+    host.debugSphere = [](void* user, const HykoVec3* center, float radius, const HykoColor* color, float duration) {
+        static_cast<Impl*>(user)->DebugSphere(center, radius, color, duration);
+    };
 }
 
 void ScriptRuntime::Impl::RebuildNames() {
@@ -1888,6 +1930,7 @@ std::size_t ScriptRuntime::Impl::ApplySceneSwitches(std::size_t maxLoads, glm::v
 
         services.scene->ReplaceKeepingPersistent(std::move(incoming));
         clearColor = incomingClearColor;
+        debugOverlay.Clear();
 
         // Reconcile live behavior instances with the new scene.
         if (!instances.empty()) {
@@ -2924,6 +2967,58 @@ const char* ScriptRuntime::Impl::GetText(EntityId id) {
     return scratch.c_str();
 }
 
+void ScriptRuntime::Impl::DebugLine(const HykoVec3* start, const HykoVec3* end, const HykoColor* color, float duration) {
+    if (!playing || start == nullptr || end == nullptr) {
+        return;
+    }
+    debugOverlay.Line(OverlayPoint(*start), OverlayPoint(*end), OverlayColor(color), duration);
+}
+
+void ScriptRuntime::Impl::DebugRect(
+    const HykoVec2* center,
+    const HykoVec2* halfExtents,
+    float rotationRadians,
+    const HykoColor* color,
+    float duration) {
+    if (!playing || center == nullptr || halfExtents == nullptr) {
+        return;
+    }
+    debugOverlay.Rect(glm::vec2(center->x, center->y), glm::vec2(halfExtents->x, halfExtents->y), rotationRadians, OverlayColor(color), duration);
+}
+
+void ScriptRuntime::Impl::DebugCircle(const HykoVec3* center, float radius, const HykoColor* color, float duration) {
+    if (!playing || center == nullptr) {
+        return;
+    }
+    debugOverlay.Circle(OverlayPoint(*center), radius, OverlayColor(color), duration);
+}
+
+void ScriptRuntime::Impl::DebugBox(
+    const HykoVec3* center,
+    const HykoVec3* halfExtents,
+    const HykoQuat* rotation,
+    const HykoColor* color,
+    float duration) {
+    if (!playing || center == nullptr || halfExtents == nullptr) {
+        return;
+    }
+    glm::quat orient(1.0f, 0.0f, 0.0f, 0.0f);
+    if (rotation != nullptr) {
+        orient.w = rotation->w;
+        orient.x = rotation->x;
+        orient.y = rotation->y;
+        orient.z = rotation->z;
+    }
+    debugOverlay.Box(OverlayPoint(*center), OverlayPoint(*halfExtents), orient, OverlayColor(color), duration);
+}
+
+void ScriptRuntime::Impl::DebugSphere(const HykoVec3* center, float radius, const HykoColor* color, float duration) {
+    if (!playing || center == nullptr) {
+        return;
+    }
+    debugOverlay.Sphere(OverlayPoint(*center), radius, OverlayColor(color), duration);
+}
+
 void ScriptRuntime::Impl::SetUiValue(EntityId id, float value) {
     if (services.scene == nullptr) {
         return;
@@ -3786,6 +3881,7 @@ void ScriptRuntime::Start() {
     m_Impl->overlaps.clear();
     m_Impl->pendingDestroy.clear();
     m_Impl->pendingEvents.clear();
+    m_Impl->debugOverlay.Clear();
     m_Impl->CreateMissing();
     m_Impl->Flush();
 }
@@ -3794,6 +3890,7 @@ void ScriptRuntime::Tick(float dt) {
     if (!m_Impl->playing || m_Impl->services.scene == nullptr) {
         return;
     }
+    m_Impl->debugOverlay.Expire(dt);
     m_Impl->lastDt = dt;
     m_Impl->elapsedTime += dt;
     const std::size_t count = m_Impl->instances.size();
@@ -3834,8 +3931,13 @@ void ScriptRuntime::Stop() {
     m_Impl->DestroyAll();
     m_Impl->overlaps.clear();
     m_Impl->pendingEvents.clear();
+    m_Impl->debugOverlay.Clear();
     m_Impl->ResetClock();
     m_Impl->playing = false;
+}
+
+const DebugDraw& ScriptRuntime::DebugOverlay() const {
+    return m_Impl->debugOverlay;
 }
 
 void ScriptRuntime::Impl::FixedStepBridge(void* user, float fixedDt) {

@@ -21,6 +21,8 @@ add_library(hyko STATIC
     src/Log.cpp
     src/Camera.cpp
     src/cgltf.c
+    src/DebugDraw.cpp
+    src/DebugRenderer.cpp
     src/Mesh.cpp
     src/PhysicsWorld.cpp
     src/PhysicsWorld3D.cpp

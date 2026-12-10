@@ -14,6 +14,7 @@
 
 #include "hyko/ActionMap.h"
 #include "hyko/AudioEngine.h"
+#include "hyko/DebugRenderer.h"
 #include "hyko/EventBus.h"
 #include "hyko/Font.h"
 #include "hyko/Framebuffer.h"
@@ -233,6 +234,7 @@ private:
     hyko::Renderer2D m_Renderer;
     hyko::Renderer3D m_Renderer3D;
     hyko::Lighting2D m_Lighting2D;
+    hyko::DebugRenderer m_DebugRenderer;
     hyko::PostProcessStack m_Post;
     hyko::Scene m_Scene;
     hyko::ScriptRuntime m_Scripts;
