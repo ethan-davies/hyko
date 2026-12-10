@@ -1,0 +1,290 @@
+#include "hyko/SceneSerializer.h"
+
+#include "scene/SceneJson.h"
+#include "scene/SerializeDetail.h"
+
+#include "hyko/Log.h"
+#include "hyko/Mesh.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <fstream>
+#include <unordered_set>
+#include <utility>
+
+namespace hyko {
+const char* WidgetName(UiWidget kind) {
+    switch (kind) {
+    case UiWidget::Label:
+        return "label";
+    case UiWidget::Button:
+        return "button";
+    case UiWidget::Bar:
+        return "bar";
+    case UiWidget::Image:
+        return "image";
+    case UiWidget::Panel:
+        break;
+    }
+    return "panel";
+}
+
+UiWidget ReadWidget(const json& value) {
+    if (!value.is_string()) {
+        return UiWidget::Panel;
+    }
+    const std::string name = value.get<std::string>();
+    if (name == "label") {
+        return UiWidget::Label;
+    }
+    if (name == "button") {
+        return UiWidget::Button;
+    }
+    if (name == "bar") {
+        return UiWidget::Bar;
+    }
+    if (name == "image") {
+        return UiWidget::Image;
+    }
+    return UiWidget::Panel;
+}
+
+const char* TextAlignName(TextAlign align) {
+    switch (align) {
+    case TextAlign::Left:
+        return "left";
+    case TextAlign::Right:
+        return "right";
+    case TextAlign::Center:
+        break;
+    }
+    return "center";
+}
+
+TextAlign ReadTextAlign(const json& value) {
+    if (!value.is_string()) {
+        return TextAlign::Center;
+    }
+    const std::string name = value.get<std::string>();
+    if (name == "left") {
+        return TextAlign::Left;
+    }
+    if (name == "right") {
+        return TextAlign::Right;
+    }
+    return TextAlign::Center;
+}
+
+json WriteUi(const UiComponent& widget) {
+    json node;
+    node["kind"] = WidgetName(widget.kind);
+    node["visible"] = widget.visible;
+    node["zOrder"] = widget.zOrder;
+    node["anchorMin"] = WriteVec2(widget.anchorMin);
+    node["anchorMax"] = WriteVec2(widget.anchorMax);
+    node["pivot"] = WriteVec2(widget.pivot);
+    node["offset"] = WriteVec2(widget.offset);
+    node["size"] = WriteVec2(widget.size);
+    node["color"] = WriteVec4(widget.color);
+    node["fill"] = WriteVec4(widget.fill);
+    node["hoverColor"] = WriteVec4(widget.hoverColor);
+    node["borderWidth"] = widget.borderWidth;
+    node["borderColor"] = WriteVec4(widget.borderColor);
+    node["text"] = widget.text;
+    node["textSize"] = widget.textSize;
+    node["textColor"] = WriteVec4(widget.textColor);
+    node["textAlign"] = TextAlignName(widget.textAlign);
+    if (!widget.fontPath.empty()) {
+        node["font"] = widget.fontPath;
+    }
+    if (widget.outline > 0.0f) {
+        node["outline"] = widget.outline;
+        node["outlineColor"] = WriteVec4(widget.outlineColor);
+    }
+    if (widget.shadowColor.a > 0.0f && (widget.shadowOffset.x != 0.0f || widget.shadowOffset.y != 0.0f)) {
+        node["shadowOffset"] = WriteVec2(widget.shadowOffset);
+        node["shadowColor"] = WriteVec4(widget.shadowColor);
+    }
+    node["value"] = widget.value;
+    if (!widget.spritePath.empty()) {
+        node["sprite"] = widget.spritePath;
+        node["frame"] = widget.frame;
+    }
+    WriteBlend(node, widget.blend);
+    WriteShaderPaths(node, widget.shader.vertexPath, widget.shader.fragmentPath);
+    WriteUniforms(node, widget.shader.uniforms);
+    return node;
+}
+
+UiComponent ReadUi(const json& node, const SceneAssetLookup& assets, const std::string& entityName) {
+    UiComponent widget;
+    widget.kind = node.contains("kind") ? ReadWidget(node.at("kind")) : UiWidget::Panel;
+    if (node.contains("visible") && node.at("visible").is_boolean()) {
+        widget.visible = node.at("visible").get<bool>();
+    }
+    if (node.contains("zOrder") && node.at("zOrder").is_number_integer()) {
+        widget.zOrder = node.at("zOrder").get<int>();
+    }
+    if (node.contains("anchorMin")) {
+        ReadVec2(node.at("anchorMin"), widget.anchorMin);
+    }
+    if (node.contains("anchorMax")) {
+        ReadVec2(node.at("anchorMax"), widget.anchorMax);
+    }
+    if (node.contains("pivot")) {
+        ReadVec2(node.at("pivot"), widget.pivot);
+    }
+    if (node.contains("offset")) {
+        ReadVec2(node.at("offset"), widget.offset);
+    }
+    if (node.contains("size")) {
+        ReadVec2(node.at("size"), widget.size);
+    }
+    if (node.contains("color")) {
+        ReadVec4(node.at("color"), widget.color);
+    }
+    if (node.contains("fill")) {
+        ReadVec4(node.at("fill"), widget.fill);
+    }
+    if (node.contains("hoverColor")) {
+        ReadVec4(node.at("hoverColor"), widget.hoverColor);
+    }
+    if (node.contains("borderWidth") && node.at("borderWidth").is_number()) {
+        widget.borderWidth = std::max(node.at("borderWidth").get<float>(), 0.0f);
+    }
+    if (node.contains("borderColor")) {
+        ReadVec4(node.at("borderColor"), widget.borderColor);
+    }
+    widget.text = ReadString(node, "text");
+    if (node.contains("textSize") && node.at("textSize").is_number()) {
+        widget.textSize = node.at("textSize").get<float>();
+    }
+    if (node.contains("textColor")) {
+        ReadVec4(node.at("textColor"), widget.textColor);
+    }
+    if (node.contains("textAlign")) {
+        widget.textAlign = ReadTextAlign(node.at("textAlign"));
+    }
+    widget.fontPath = ReadString(node, "font");
+    if (!widget.fontPath.empty() && assets.fontFromId) {
+        widget.font = assets.fontFromId(widget.fontPath);
+    }
+    if (node.contains("outline") && node.at("outline").is_number()) {
+        widget.outline = std::max(node.at("outline").get<float>(), 0.0f);
+    }
+    if (node.contains("outlineColor")) {
+        ReadVec4(node.at("outlineColor"), widget.outlineColor);
+    }
+    if (node.contains("shadowOffset")) {
+        ReadVec2(node.at("shadowOffset"), widget.shadowOffset);
+    }
+    if (node.contains("shadowColor")) {
+        ReadVec4(node.at("shadowColor"), widget.shadowColor);
+    }
+    if (node.contains("value") && node.at("value").is_number()) {
+        widget.value = node.at("value").get<float>();
+    }
+    widget.spritePath = ReadString(node, "sprite");
+    if (!widget.spritePath.empty()) {
+        widget.asset = ResolveSprite(assets, widget.spritePath, entityName);
+    }
+    if (node.contains("frame") && node.at("frame").is_number_integer()) {
+        widget.frame = node.at("frame").get<int>();
+    }
+    ReadBlend(node, widget.blend);
+    ReadShaderBinding(node, assets, entityName, widget.shader);
+    return widget;
+}
+
+void WriteUiEntity(json& node, const Entity& entity, const SceneAssetLookup& assets) {
+    (void)node;
+    (void)entity;
+    (void)assets;
+    if (entity.ui) {
+        node["ui"] = WriteUi(*entity.ui);
+    }
+
+    if (entity.text) {
+        json text;
+        const TextComponent& label = *entity.text;
+        text["text"] = label.text;
+        if (!label.fontPath.empty()) {
+            text["font"] = label.fontPath;
+        }
+        text["size"] = label.size;
+        text["color"] = WriteVec4(label.color);
+        text["align"] = TextAlignName(label.align);
+        text["sortingLayer"] = label.sortingLayer;
+        text["orderInLayer"] = label.orderInLayer;
+        text["billboard"] = label.billboard;
+        if (label.outline > 0.0f) {
+            text["outline"] = label.outline;
+            text["outlineColor"] = WriteVec4(label.outlineColor);
+        }
+        if (label.shadowColor.a > 0.0f && (label.shadowOffset.x != 0.0f || label.shadowOffset.y != 0.0f)) {
+            text["shadowOffset"] = WriteVec2(label.shadowOffset);
+            text["shadowColor"] = WriteVec4(label.shadowColor);
+        }
+        WriteBlend(text, label.blend);
+        node["text"] = std::move(text);
+    }
+}
+
+
+void ReadUiEntity(const json& node, const SceneAssetLookup& assets, int version, Entity& entity) {
+    (void)node;
+    (void)assets;
+    (void)version;
+    (void)entity;
+    if (node.contains("ui") && node.at("ui").is_object()) {
+        entity.ui = ReadUi(node.at("ui"), assets, entity.name);
+    }
+
+    if (node.contains("text") && node.at("text").is_object()) {
+        TextComponent label;
+        const json& value = node.at("text");
+        label.text = ReadString(value, "text");
+        label.fontPath = ReadString(value, "font");
+        if (!label.fontPath.empty() && assets.fontFromId) {
+            label.font = assets.fontFromId(label.fontPath);
+        }
+        if (value.contains("size") && value.at("size").is_number()) {
+            label.size = value.at("size").get<float>();
+        }
+        if (value.contains("color")) {
+            ReadVec4(value.at("color"), label.color);
+        }
+        if (value.contains("align")) {
+            label.align = ReadTextAlign(value.at("align"));
+        }
+        const std::string layer = ReadString(value, "sortingLayer");
+        if (!layer.empty()) {
+            label.sortingLayer = layer;
+        }
+        if (value.contains("orderInLayer") && value.at("orderInLayer").is_number_integer()) {
+            label.orderInLayer = value.at("orderInLayer").get<int>();
+        }
+        if (value.contains("billboard") && value.at("billboard").is_boolean()) {
+            label.billboard = value.at("billboard").get<bool>();
+        }
+        if (value.contains("outline") && value.at("outline").is_number()) {
+            label.outline = std::max(value.at("outline").get<float>(), 0.0f);
+        }
+        if (value.contains("outlineColor")) {
+            ReadVec4(value.at("outlineColor"), label.outlineColor);
+        }
+        if (value.contains("shadowOffset")) {
+            ReadVec2(value.at("shadowOffset"), label.shadowOffset);
+        }
+        if (value.contains("shadowColor")) {
+            ReadVec4(value.at("shadowColor"), label.shadowColor);
+        }
+        ReadBlend(value, label.blend);
+        entity.text = std::move(label);
+    }
+
+}
+}  // namespace hyko

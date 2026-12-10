@@ -1,7 +1,7 @@
 #include "Editor.h"
 
 #include "EditorUtil.h"
-#include "NativeFileDialog.h"
+#include "tools/NativeFileDialog.h"
 
 #include "hyko/AssetPath.h"
 #include "hyko/Events.h"

@@ -1,16 +1,16 @@
 #pragma once
 
-#include "AudioManager.h"
-#include "EditorConfig.h"
-#include "Exporter.h"
-#include "History.h"
-#include "InputEditor.h"
-#include "PerformanceMonitor.h"
-#include "Project.h"
-#include "ScriptBuild.h"
-#include "SpriteEditor.h"
-#include "SpritePicker.h"
-#include "UiEditor.h"
+#include "tools/AudioManager.h"
+#include "session/EditorConfig.h"
+#include "session/Exporter.h"
+#include "session/History.h"
+#include "tools/InputEditor.h"
+#include "tools/PerformanceMonitor.h"
+#include "session/Project.h"
+#include "tools/ScriptBuild.h"
+#include "assets/SpriteEditor.h"
+#include "assets/SpritePicker.h"
+#include "assets/UiEditor.h"
 
 #include "hyko/ActionMap.h"
 #include "hyko/AudioEngine.h"
@@ -167,6 +167,12 @@ private:
     void DrawCreateEntityMenu(hyko::EntityId parent);
     void HandleHierarchyDrop(hyko::EntityId target, bool allowInsertAfter);
     void DrawProperties();
+    void DrawInspectorTransform(hyko::Entity* entity);
+    void DrawInspectorSprite(hyko::Entity* entity);
+    void DrawInspectorRender(hyko::Entity* entity);
+    void DrawInspectorAudio(hyko::Entity* entity);
+    void DrawInspectorPhysics(hyko::Entity* entity);
+    void DrawInspectorUi(hyko::Entity* entity);
     void DrawViewportSettings();
     void DrawLayers();
     void DrawSorting(std::string& layer, int& order);

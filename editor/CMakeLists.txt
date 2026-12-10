@@ -1,27 +1,34 @@
 add_executable(editor
-    src/main.cpp
-    src/AudioManager.cpp
     src/Editor.cpp
-    src/EditorConfig.cpp
-    src/EditorContent.cpp
-    src/EditorGizmos.cpp
-    src/EditorHierarchy.cpp
-    src/EditorInspector.cpp
-    src/EditorSession.cpp
-    src/EditorViewport.cpp
-    src/History.cpp
-    src/InputEditor.cpp
-    src/PerformanceMonitor.cpp
-    src/SpriteEditor.cpp
-    src/SpritePicker.cpp
-    src/UiEditor.cpp
-    src/NativeFileDialog.cpp
-    src/Exporter.cpp
-    src/Project.cpp
-    src/ScriptBuild.cpp
+    src/assets/SpriteEditor.cpp
+    src/assets/SpritePicker.cpp
+    src/assets/UiEditor.cpp
+    src/main.cpp
+    src/panels/EditorContent.cpp
+    src/panels/EditorGizmos.cpp
+    src/panels/EditorHierarchy.cpp
+    src/panels/EditorInspector.cpp
+    src/panels/EditorViewport.cpp
+    src/panels/InspectorAudio.cpp
+    src/panels/InspectorPhysics.cpp
+    src/panels/InspectorRender.cpp
+    src/panels/InspectorSprite.cpp
+    src/panels/InspectorTransform.cpp
+    src/panels/InspectorUi.cpp
+    src/session/EditorConfig.cpp
+    src/session/EditorSession.cpp
+    src/session/Exporter.cpp
+    src/session/History.cpp
+    src/session/Project.cpp
+    src/tools/AudioManager.cpp
+    src/tools/InputEditor.cpp
+    src/tools/NativeFileDialog.cpp
+    src/tools/PerformanceMonitor.cpp
+    src/tools/ScriptBuild.cpp
 )
 target_sources(editor PRIVATE ${imguizmo_SOURCE_DIR}/src/ImGuizmo.cpp)
 target_include_directories(editor PRIVATE ${imguizmo_SOURCE_DIR}/src)
+target_include_directories(editor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(editor PRIVATE hyko imgui glfw glad nlohmann_json::nlohmann_json)
 if(WIN32)
     target_link_libraries(editor PRIVATE comdlg32 ole32 shell32 uuid)
