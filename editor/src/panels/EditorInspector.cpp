@@ -25,6 +25,194 @@
 
 using namespace hyko::editor_detail;
 
+const char* AssetKindLabel(int kind) {
+    switch (static_cast<hyko::AssetKind>(kind)) {
+    case hyko::AssetKind::Sprite:
+        return "Sprite";
+    case hyko::AssetKind::Mesh:
+        return "Mesh";
+    case hyko::AssetKind::Material:
+        return "Material";
+    case hyko::AssetKind::Prefab:
+        return "Prefab";
+    case hyko::AssetKind::Sound:
+        return "Sound";
+    case hyko::AssetKind::Scene:
+        return "Scene";
+    }
+    return "Asset";
+}
+
+bool AssetPathMatches(int kind, const std::filesystem::path& path) {
+    switch (static_cast<hyko::AssetKind>(kind)) {
+    case hyko::AssetKind::Sprite:
+        return IsSpritePath(path);
+    case hyko::AssetKind::Mesh:
+        return IsModelPath(path);
+    case hyko::AssetKind::Material:
+        return IsImagePath(path);
+    case hyko::AssetKind::Prefab:
+        return IsPrefabPath(path);
+    case hyko::AssetKind::Sound:
+        return IsSoundPath(path);
+    case hyko::AssetKind::Scene:
+        return IsScenePath(path);
+    }
+    return false;
+}
+
+hyko::ScriptField MakeScriptElement(const hyko::ScriptField& parent) {
+    hyko::ScriptField element;
+    element.type = static_cast<hyko::ScriptFieldType>(parent.elementType);
+    if (element.type == hyko::ScriptFieldType::Color) {
+        element.color = glm::vec4(1.0f);
+    }
+    if (element.type == hyko::ScriptFieldType::Asset) {
+        element.assetKind = parent.elements.empty() ? static_cast<int>(hyko::AssetKind::Sprite) : parent.elements.back().assetKind;
+    }
+    return element;
+}
+
+bool Editor::EditAssetField(hyko::ScriptField& field, const char* label) {
+    bool changed = false;
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", AssetKindLabel(field.assetKind));
+    const std::string shown = field.text.empty() ? std::string("None") : field.text;
+    ImGui::TextUnformatted(shown.c_str());
+    if (ImGui::BeginDragDropTarget()) {
+        const bool prefab = field.assetKind == static_cast<int>(hyko::AssetKind::Prefab);
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(prefab ? kPrefabPayload : kAssetPayload)) {
+            const char* text = static_cast<const char*>(payload->Data);
+            if (text != nullptr && AssetPathMatches(field.assetKind, std::filesystem::path(text))) {
+                field.text = MakeAssetId(std::filesystem::path(text));
+                changed = true;
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
+    if (!field.text.empty() && ImGui::SmallButton("Clear")) {
+        field.text.clear();
+        changed = true;
+    }
+    return changed;
+}
+
+bool EditEnumField(hyko::ScriptField& field, const char* label, const std::vector<std::string>& names) {
+    if (names.empty()) {
+        return DragInputInt(label, label, &field.integer, 0.15f, 0, 0);
+    }
+    const int count = static_cast<int>(names.size());
+    int index = field.integer;
+    if (index < 0 || index >= count) {
+        index = 0;
+    }
+    bool changed = false;
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo(label, names[static_cast<std::size_t>(index)].c_str())) {
+        for (int nameIndex = 0; nameIndex < count; ++nameIndex) {
+            if (ImGui::Selectable(names[static_cast<std::size_t>(nameIndex)].c_str(), nameIndex == field.integer)) {
+                field.integer = nameIndex;
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
+bool Editor::EditScriptField(hyko::ScriptField& field, const char* label, const std::vector<std::string>* enumNames) {
+    bool changed = false;
+    switch (field.type) {
+    case hyko::ScriptFieldType::Bool:
+        changed = ImGui::Checkbox(label, &field.boolean);
+        break;
+    case hyko::ScriptFieldType::Int:
+        changed = DragInputInt(label, label, &field.integer, 0.15f, 0, 0);
+        break;
+    case hyko::ScriptFieldType::Float:
+        changed = DragInputFloat(label, label, &field.number, 0.05f, 0.0f, 0.0f, "%.3f");
+        break;
+    case hyko::ScriptFieldType::Vec2: {
+        ImGui::TextUnformatted(label);
+        const AxisEdit edit = DragAxes(label, &field.vec.x, 0.05f, 0.0f, 0.0f);
+        changed = edit.x || edit.y;
+        break;
+    }
+    case hyko::ScriptFieldType::Vec3: {
+        ImGui::TextUnformatted(label);
+        const AxisEdit3 edit = DragAxes3(label, &field.vec3.x, 0.05f, 0.0f, 0.0f);
+        changed = edit.x || edit.y || edit.z;
+        break;
+    }
+    case hyko::ScriptFieldType::Color: {
+        float color[4] = {field.color.x, field.color.y, field.color.z, field.color.w};
+        if (ImGui::ColorEdit4(label, color, ImGuiColorEditFlags_AlphaBar)) {
+            field.color = glm::vec4(color[0], color[1], color[2], color[3]);
+            changed = true;
+        }
+        break;
+    }
+    case hyko::ScriptFieldType::String: {
+        char buffer[512];
+        std::snprintf(buffer, sizeof(buffer), "%s", field.text.c_str());
+        ImGui::TextUnformatted(label);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::InputText("##text", buffer, sizeof(buffer))) {
+            field.text = buffer;
+            changed = true;
+        }
+        break;
+    }
+    case hyko::ScriptFieldType::Entity: {
+        std::uint64_t value = field.entity;
+        ImGui::TextUnformatted(label);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::InputScalar("##entity", ImGuiDataType_U64, &value)) {
+            field.entity = value;
+            changed = true;
+        }
+        break;
+    }
+    case hyko::ScriptFieldType::Asset:
+        changed = EditAssetField(field, label);
+        break;
+    case hyko::ScriptFieldType::Enum:
+        changed = EditEnumField(field, label, enumNames != nullptr ? *enumNames : field.enumNames);
+        break;
+    case hyko::ScriptFieldType::Vector: {
+        const std::string title = std::string(label) + " (" + std::to_string(field.elements.size()) + ")";
+        if (ImGui::TreeNodeEx(title.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+            int removeAt = -1;
+            for (int index = 0; index < static_cast<int>(field.elements.size()); ++index) {
+                ImGui::PushID(index);
+                if (ImGui::SmallButton("Remove")) {
+                    removeAt = index;
+                }
+                ImGui::SameLine();
+                const std::string elementLabel = "[" + std::to_string(index) + "]";
+                const std::vector<std::string>* names =
+                    field.elementType == static_cast<int>(hyko::ScriptFieldType::Enum) ? &field.enumNames : nullptr;
+                changed = EditScriptField(field.elements[static_cast<std::size_t>(index)], elementLabel.c_str(), names) ||
+                    changed;
+                ImGui::PopID();
+            }
+            if (removeAt >= 0) {
+                field.elements.erase(field.elements.begin() + removeAt);
+                changed = true;
+            }
+            if (ImGui::SmallButton("Add")) {
+                field.elements.push_back(MakeScriptElement(field));
+                changed = true;
+            }
+            ImGui::TreePop();
+        }
+        break;
+    }
+    }
+    return changed;
+}
+
 
 
 void Editor::EditBlendMode(hyko::BlendMode& blend) {
@@ -649,46 +837,7 @@ void Editor::DrawScripts(hyko::Entity& entity) {
             bool changed = false;
             for (hyko::ScriptField& field : script.fields) {
                 ImGui::PushID(field.name.c_str());
-                switch (field.type) {
-                case hyko::ScriptFieldType::Bool:
-                    changed = ImGui::Checkbox(field.name.c_str(), &field.boolean) || changed;
-                    break;
-                case hyko::ScriptFieldType::Int:
-                    changed = DragInputInt(field.name.c_str(), field.name.c_str(), &field.integer, 0.15f, 0, 0) || changed;
-                    break;
-                case hyko::ScriptFieldType::Float:
-                    changed =
-                        DragInputFloat(field.name.c_str(), field.name.c_str(), &field.number, 0.05f, 0.0f, 0.0f, "%.3f") ||
-                        changed;
-                    break;
-                case hyko::ScriptFieldType::Vec2: {
-                    ImGui::TextUnformatted(field.name.c_str());
-                    const AxisEdit edit = DragAxes(field.name.c_str(), &field.vec.x, 0.05f, 0.0f, 0.0f);
-                    changed = edit.x || edit.y || changed;
-                    break;
-                }
-                case hyko::ScriptFieldType::String: {
-                    char buffer[512];
-                    std::snprintf(buffer, sizeof(buffer), "%s", field.text.c_str());
-                    ImGui::TextUnformatted(field.name.c_str());
-                    ImGui::SetNextItemWidth(-FLT_MIN);
-                    if (ImGui::InputText("##text", buffer, sizeof(buffer))) {
-                        field.text = buffer;
-                        changed = true;
-                    }
-                    break;
-                }
-                case hyko::ScriptFieldType::Entity: {
-                    std::uint64_t value = field.entity;
-                    ImGui::TextUnformatted(field.name.c_str());
-                    ImGui::SetNextItemWidth(-FLT_MIN);
-                    if (ImGui::InputScalar("##entity", ImGuiDataType_U64, &value)) {
-                        field.entity = value;
-                        changed = true;
-                    }
-                    break;
-                }
-                }
+                changed = EditScriptField(field, field.name.c_str(), nullptr) || changed;
                 ImGui::PopID();
             }
             if (changed && m_Playing) {

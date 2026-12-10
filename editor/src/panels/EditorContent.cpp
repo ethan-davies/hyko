@@ -234,7 +234,7 @@ void Editor::DrawContentBrowser() {
         const ImVec2 rectMax = ImGui::GetItemRectMax();
         if (!entry.directory &&
             (IsSpritePath(entry.path) || IsModelPath(entry.path) || IsImagePath(entry.path) || IsSoundPath(entry.path) ||
-             IsShaderPath(entry.path)) &&
+             IsShaderPath(entry.path) || IsScenePath(entry.path)) &&
             ImGui::BeginDragDropSource()) {
             const std::string payload = entry.path.string();
             ImGui::SetDragDropPayload(kAssetPayload, payload.c_str(), payload.size() + 1);

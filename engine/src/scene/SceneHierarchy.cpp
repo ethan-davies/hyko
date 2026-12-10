@@ -349,13 +349,24 @@ void Scene::ReplaceKeepingPersistent(Scene incoming) {
             entity.parent = pit != remap.end() ? pit->second : kNullEntity;
         }
 
-        for (ScriptComponent& script : entity.scripts) {
-            for (ScriptField& field : script.fields) {
-                if (field.type != ScriptFieldType::Entity || field.entity == kNullEntity) {
-                    continue;
+        const auto remapField = [&](auto& self, ScriptField& field) -> void {
+            if (field.type == ScriptFieldType::Entity) {
+                if (field.entity == kNullEntity) {
+                    return;
                 }
                 const auto fit = remap.find(field.entity);
                 field.entity = fit != remap.end() ? fit->second : kNullEntity;
+                return;
+            }
+            if (field.type == ScriptFieldType::Vector) {
+                for (ScriptField& element : field.elements) {
+                    self(self, element);
+                }
+            }
+        };
+        for (ScriptComponent& script : entity.scripts) {
+            for (ScriptField& field : script.fields) {
+                remapField(remapField, field);
             }
         }
 

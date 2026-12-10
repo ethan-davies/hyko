@@ -81,8 +81,22 @@ Save the file and return to the Hyko Editor. Once compilation finishes, select a
 | `int` | Integer drag/input |
 | `float` | Float drag/input |
 | `hyko::Vec2` | 2D vector input (`x`, `y`) |
+| `hyko::Vec3` | 3D vector input (`x`, `y`, `z`) |
+| `hyko::Color` | RGBA color picker |
+| `hyko::AssetRef` | Drag-and-drop asset path. Set `kind` to `Sprite`, `Mesh`, `Material` (image), `Prefab`, `Sound`, or `Scene` |
+| enum from `HYKO_ENUM` | Dropdown of the enumerator names |
 | `std::string` | Text input |
 | `hyko::EntityId` | Entity reference picker |
+| `std::vector<T>` | Add/remove list of one of the types above. Nested vectors are not supported |
+
+`HYKO_ENUM` defines an `enum class` whose values are `0..N-1` in declaration order:
+
+```cpp
+HYKO_ENUM(Facing, Left, Right);
+Facing facing = Facing::Left;
+```
+
+An `AssetRef` stores a project-relative path. Material fields accept image files, because materials are not separate assets. Scene fields accept `.hyko` files dropped from the Content Browser.
 
 ---
 
@@ -179,6 +193,24 @@ Formatted with `std::format` and printed to the Editor Console:
 - `float TimeScale()` / `void SetTimeScale(float scale)` — `1` is normal speed, `0.5` is slow motion, and `0` freezes scaled simulation (physics, `OnFixedUpdate`, animators, particles) while `OnUpdate` still runs with `dt == 0`. Negative and non-finite values are clamped to `0`.
 
 The editor viewport toolbar can **Pause** play mode and **Step** a single `1/60` s frame. Editor pause freezes the whole simulation, including UI. `SetTimeScale(0)` does not: scripts still receive `OnUpdate` and can animate from `UnscaledDeltaTime()`.
+
+### Timers, easing, and other scripts
+Timers use scaled `OnUpdate` time, so hit-stop and time scale `0` pause them. `After(0)` runs on the next `OnUpdate`, not during the call that scheduled it. A callback can schedule more work without running it in the same tick. Destroying the behavior drops its timers.
+
+- `TimerId After(float seconds, std::function<void(Context&)> callback)`
+- `TimerId Every(float seconds, std::function<void(Context&)> callback)` — at most once per update
+- `TimerId Tween(float seconds, std::function<void(Context&, float t)> apply, Ease ease = Ease::Linear)` — `t` is eased progress from 0 to 1. A non-positive duration calls `apply` once with `t == 1` immediately
+- `void Cancel(TimerId id)`
+- `float ApplyEase(Ease ease, float t)` — `Linear`, quad, cubic, sine, and `OutBack`. `t` is clamped to `0..1`
+
+`ReadField` / `WriteField` copy a reflected field on any behavior, including this one. They return false when the behavior, field, or type does not match, and a failed write leaves the field unchanged. Supported types are the same as `HYKO_FIELD`, including enums and vectors.
+
+```cpp
+float speed = 0.0f;
+if (ctx.ReadField(enemy, "Patrol", "speed", speed)) {
+    ctx.WriteField(enemy, "Patrol", "speed", speed + 1.0f);
+}
+```
 
 ### Screen transitions
 These cover the presented image, including HUD. Progress moves with unscaled time, so a fade continues during hit-stop. Editor pause still freezes it.

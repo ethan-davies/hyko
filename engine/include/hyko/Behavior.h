@@ -9,13 +9,17 @@
 // Structs cross the boundary by pointer. Floats, ints, and raw pointers are
 // passed by value.
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <initializer_list>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -41,6 +45,11 @@ enum HykoFieldType {
     HykoFieldVec2 = 3,
     HykoFieldString = 4,
     HykoFieldEntity = 5,
+    HykoFieldVec3 = 6,
+    HykoFieldColor = 7,
+    HykoFieldAsset = 8,
+    HykoFieldEnum = 9,
+    HykoFieldVector = 10,
 };
 
 enum HykoComponentType {
@@ -317,6 +326,78 @@ struct Color {
 // Default tint for play-mode debug shapes.
 inline constexpr Color kDebugColor{0.15f, 1.0f, 0.45f, 1.0f};
 
+// Which content-browser drop a reflected asset field accepts.
+enum class AssetKind : int {
+    Sprite = 0,
+    Mesh = 1,
+    Material = 2,
+    Prefab = 3,
+    Sound = 4,
+    Scene = 5,
+};
+
+struct AssetRef {
+    AssetKind kind = AssetKind::Sprite;
+    std::string path;
+
+    bool operator==(const AssetRef&) const = default;
+};
+
+enum class Ease : int {
+    Linear = 0,
+    InQuad,
+    OutQuad,
+    InOutQuad,
+    InCubic,
+    OutCubic,
+    InOutCubic,
+    InSine,
+    OutSine,
+    InOutSine,
+    OutBack,
+};
+
+inline float ApplyEase(Ease ease, float t) {
+    if (t < 0.0f) {
+        t = 0.0f;
+    } else if (t > 1.0f) {
+        t = 1.0f;
+    }
+    switch (ease) {
+    case Ease::Linear:
+        return t;
+    case Ease::InQuad:
+        return t * t;
+    case Ease::OutQuad:
+        return t * (2.0f - t);
+    case Ease::InOutQuad:
+        return t < 0.5f ? 2.0f * t * t : -1.0f + (4.0f - 2.0f * t) * t;
+    case Ease::InCubic:
+        return t * t * t;
+    case Ease::OutCubic: {
+        const float u = t - 1.0f;
+        return u * u * u + 1.0f;
+    }
+    case Ease::InOutCubic:
+        return t < 0.5f ? 4.0f * t * t * t : (t - 1.0f) * (2.0f * t - 2.0f) * (2.0f * t - 2.0f) + 1.0f;
+    case Ease::InSine:
+        return 1.0f - std::cos(t * 1.5707963267948966f);
+    case Ease::OutSine:
+        return std::sin(t * 1.5707963267948966f);
+    case Ease::InOutSine:
+        return 0.5f * (1.0f - std::cos(t * 3.14159265358979323846f));
+    case Ease::OutBack: {
+        const float c1 = 1.70158f;
+        const float c3 = c1 + 1.0f;
+        const float u = t - 1.0f;
+        return 1.0f + c3 * u * u * u + c1 * u * u;
+    }
+    }
+    return t;
+}
+
+using TimerId = std::uint64_t;
+
 struct HykoVec2 {
     float x = 0.0f;
     float y = 0.0f;
@@ -375,7 +456,9 @@ struct HykoRayHit3D {
     float fraction = 1.0f;
 };
 
-// `string` is valid only until the next host call. The caller copies it first.
+// `string` and `list` are valid only until the next host call. The caller copies them first.
+// `z`/`w` carry Vec3 and Color. `extra` is an asset kind, an enum count, or a vector element type.
+// `list` is enum names (newline separated) or a vector payload of `listLength` bytes.
 struct HykoValue {
     int type = HykoFieldFloat;
     int boolean = 0;
@@ -385,6 +468,11 @@ struct HykoValue {
     float y = 0.0f;
     EntityId entity = kNullEntity;
     const char* string = nullptr;
+    float z = 0.0f;
+    float w = 0.0f;
+    int extra = 0;
+    const char* list = nullptr;
+    int listLength = 0;
 };
 
 struct HykoHost {
@@ -669,6 +757,9 @@ struct HykoHost {
         const HykoColor* color,
         float duration) = nullptr;
     void (*debugSphere)(void* user, const HykoVec3* center, float radius, const HykoColor* color, float duration) = nullptr;
+    // Reflected fields on another behavior. Appended so older hosts leave these null.
+    int (*getScriptField)(void* user, EntityId id, const char* behavior, const char* field, HykoValue* out) = nullptr;
+    int (*setScriptField)(void* user, EntityId id, const char* behavior, const char* field, const HykoValue* value) = nullptr;
 };
 
 struct HykoContact2D {
@@ -838,9 +929,10 @@ private:
 
 class Context {
 public:
-    Context(HykoHost* host, EntityId entity)
+    Context(HykoHost* host, EntityId entity, void* instance = nullptr)
         : m_Host(host)
-        , m_Entity(entity) {}
+        , m_Entity(entity)
+        , m_Instance(instance) {}
 
     EntityId Entity() const { return m_Entity; }
 
@@ -1132,13 +1224,28 @@ public:
 
     void EmitEvent(std::string_view name, std::string_view payload = {}) const;
 
+    // Reads or writes a reflected field on a behavior. False when the behavior, field, or type is missing.
+    template <typename T>
+    bool ReadField(EntityId id, std::string_view behavior, std::string_view field, T& out) const;
+    template <typename T>
+    bool WriteField(EntityId id, std::string_view behavior, std::string_view field, const T& value) const;
+
+    // Scaled-time timers. After(0) runs on the next OnUpdate. A non-positive tween finishes immediately.
+    TimerId After(float seconds, std::function<void(Context&)> callback) const;
+    TimerId Every(float seconds, std::function<void(Context&)> callback) const;
+    TimerId Tween(float seconds, std::function<void(Context&, float)> apply, Ease ease = Ease::Linear) const;
+    void Cancel(TimerId id) const;
+
 private:
     void Log(int level, const std::string& message) const;
     std::string Text(const char* (*read)(void* user, EntityId id), EntityId id) const;
     std::string Arg(std::string_view value) const { return std::string(value); }
+    bool ReadRawField(EntityId id, const std::string& behavior, const std::string& field, HykoValue& out) const;
+    bool WriteRawField(EntityId id, const std::string& behavior, const std::string& field, const HykoValue& value) const;
 
     HykoHost* m_Host = nullptr;
     EntityId m_Entity = kNullEntity;
+    void* m_Instance = nullptr;
 };
 
 class Behavior {
@@ -1221,6 +1328,332 @@ inline std::vector<std::vector<HykoFieldDesc>>& FieldStorage() {
 }
 
 template <typename T>
+struct IsStdVector : std::false_type {};
+
+template <typename T, typename Allocator>
+struct IsStdVector<std::vector<T, Allocator>> : std::true_type {};
+
+template <typename E, typename = void>
+struct IsReflectedEnum : std::false_type {};
+
+template <typename E>
+struct IsReflectedEnum<
+    E,
+    std::void_t<
+        decltype(HykoEnumNames(std::declval<E>())),
+        decltype(HykoEnumCount(std::declval<E>())),
+        decltype(HykoEnumJoined(std::declval<E>())),
+        decltype(HykoEnumJoinedLength(std::declval<E>()))>> : std::bool_constant<std::is_enum_v<E>> {};
+
+struct EnumNameTable {
+    std::vector<std::string> owned;
+    std::vector<const char*> views;
+    std::string joined;
+    int count = 0;
+
+    explicit EnumNameTable(const char* text) {
+        std::string current;
+        const auto flush = [&] {
+            std::size_t begin = 0;
+            while (begin < current.size() && (current[begin] == ' ' || current[begin] == '\t')) {
+                ++begin;
+            }
+            std::size_t end = current.size();
+            while (end > begin && (current[end - 1] == ' ' || current[end - 1] == '\t')) {
+                --end;
+            }
+            const std::size_t equals = current.find('=', begin);
+            if (equals != std::string::npos && equals < end) {
+                end = equals;
+                while (end > begin && (current[end - 1] == ' ' || current[end - 1] == '\t')) {
+                    --end;
+                }
+            }
+            if (end > begin) {
+                owned.push_back(current.substr(begin, end - begin));
+            }
+            current.clear();
+        };
+        if (text != nullptr) {
+            for (const char* cursor = text; *cursor != '\0'; ++cursor) {
+                if (*cursor == ',') {
+                    flush();
+                } else {
+                    current.push_back(*cursor);
+                }
+            }
+        }
+        flush();
+        views.reserve(owned.size());
+        for (std::size_t index = 0; index < owned.size(); ++index) {
+            if (index != 0) {
+                joined.push_back('\n');
+            }
+            joined += owned[index];
+        }
+        for (const std::string& name : owned) {
+            views.push_back(name.c_str());
+        }
+        count = static_cast<int>(owned.size());
+    }
+};
+
+inline std::vector<std::string> SplitLines(const char* data, int length) {
+    std::vector<std::string> names;
+    if (data == nullptr || length <= 0) {
+        return names;
+    }
+    std::string current;
+    for (int index = 0; index < length; ++index) {
+        if (data[index] == '\n') {
+            if (!current.empty()) {
+                names.push_back(current);
+            }
+            current.clear();
+        } else {
+            current.push_back(data[index]);
+        }
+    }
+    if (!current.empty()) {
+        names.push_back(std::move(current));
+    }
+    return names;
+}
+
+inline void AppendRaw(std::string& out, const void* data, std::size_t size) {
+    const auto* bytes = static_cast<const char*>(data);
+    out.append(bytes, bytes + size);
+}
+
+inline void AppendI32(std::string& out, std::int32_t value) {
+    AppendRaw(out, &value, sizeof(value));
+}
+
+inline void AppendF32(std::string& out, float value) {
+    AppendRaw(out, &value, sizeof(value));
+}
+
+inline void AppendU64(std::string& out, std::uint64_t value) {
+    AppendRaw(out, &value, sizeof(value));
+}
+
+inline void AppendString(std::string& out, std::string_view value) {
+    const auto size = static_cast<std::uint32_t>(value.size());
+    AppendRaw(out, &size, sizeof(size));
+    if (size > 0) {
+        AppendRaw(out, value.data(), size);
+    }
+}
+
+struct ByteReader {
+    const char* data = nullptr;
+    int size = 0;
+    int pos = 0;
+    bool ok = true;
+
+    bool Need(int count) {
+        if (!ok || count < 0 || pos < 0 || pos > size - count) {
+            ok = false;
+            return false;
+        }
+        return true;
+    }
+
+    std::int32_t I32() {
+        std::int32_t value = 0;
+        if (Need(static_cast<int>(sizeof(value)))) {
+            std::memcpy(&value, data + pos, sizeof(value));
+            pos += static_cast<int>(sizeof(value));
+        }
+        return value;
+    }
+
+    float F32() {
+        float value = 0.0f;
+        if (Need(static_cast<int>(sizeof(value)))) {
+            std::memcpy(&value, data + pos, sizeof(value));
+            pos += static_cast<int>(sizeof(value));
+        }
+        return value;
+    }
+
+    std::uint64_t U64() {
+        std::uint64_t value = 0;
+        if (Need(static_cast<int>(sizeof(value)))) {
+            std::memcpy(&value, data + pos, sizeof(value));
+            pos += static_cast<int>(sizeof(value));
+        }
+        return value;
+    }
+
+    std::string String() {
+        const std::uint32_t length = static_cast<std::uint32_t>(I32());
+        if (!ok || !Need(static_cast<int>(length))) {
+            return {};
+        }
+        std::string value(data + pos, data + pos + static_cast<int>(length));
+        pos += static_cast<int>(length);
+        return value;
+    }
+};
+
+inline std::string& VectorBlob() {
+    thread_local std::string buffer;
+    return buffer;
+}
+
+enum class TimerKind { After, Every, Tween };
+
+struct ScheduledTimer {
+    std::uint64_t id = 0;
+    TimerKind kind = TimerKind::After;
+    float remaining = 0.0f;
+    float interval = 0.0f;
+    float duration = 0.0f;
+    float elapsed = 0.0f;
+    Ease ease = Ease::Linear;
+    bool pending = false;
+    std::function<void(Context&)> callback;
+    std::function<void(Context&, float)> tween;
+};
+
+struct TimerState {
+    std::vector<ScheduledTimer> timers;
+    std::uint64_t nextId = 1;
+    bool ticking = false;
+};
+
+inline std::unordered_map<void*, TimerState>& TimerStates() {
+    static std::unordered_map<void*, TimerState> states;
+    return states;
+}
+
+inline void ClearTimers(void* instance) {
+    if (instance != nullptr) {
+        TimerStates().erase(instance);
+    }
+}
+
+inline void CancelTimer(void* instance, std::uint64_t id) {
+    if (instance == nullptr || id == 0) {
+        return;
+    }
+    const auto found = TimerStates().find(instance);
+    if (found == TimerStates().end()) {
+        return;
+    }
+    std::erase_if(found->second.timers, [&](const ScheduledTimer& timer) { return timer.id == id; });
+    if (found->second.timers.empty() && !found->second.ticking) {
+        TimerStates().erase(found);
+    }
+}
+
+inline ScheduledTimer* FindTimer(void* instance, std::uint64_t id) {
+    const auto found = TimerStates().find(instance);
+    if (found == TimerStates().end()) {
+        return nullptr;
+    }
+    for (ScheduledTimer& timer : found->second.timers) {
+        if (timer.id == id) {
+            return &timer;
+        }
+    }
+    return nullptr;
+}
+
+inline std::uint64_t PushTimer(void* instance, ScheduledTimer timer) {
+    if (instance == nullptr) {
+        return 0;
+    }
+    TimerState& state = TimerStates()[instance];
+    timer.id = state.nextId++;
+    if (timer.id == 0) {
+        timer.id = state.nextId++;
+    }
+    timer.pending = state.ticking;
+    const std::uint64_t id = timer.id;
+    state.timers.push_back(std::move(timer));
+    return id;
+}
+
+inline void TickTimers(void* instance, HykoHost* host, EntityId entity, float dt) {
+    const auto found = TimerStates().find(instance);
+    if (found == TimerStates().end()) {
+        return;
+    }
+    found->second.ticking = true;
+    std::vector<std::uint64_t> ids;
+    ids.reserve(found->second.timers.size());
+    for (const ScheduledTimer& timer : found->second.timers) {
+        if (!timer.pending) {
+            ids.push_back(timer.id);
+        }
+    }
+    for (const std::uint64_t id : ids) {
+        if (TimerStates().find(instance) == TimerStates().end()) {
+            return;
+        }
+        ScheduledTimer* timer = FindTimer(instance, id);
+        if (timer == nullptr || timer->pending) {
+            continue;
+        }
+        if (timer->kind == TimerKind::After) {
+            timer->remaining -= dt;
+            if (timer->remaining > 0.0f) {
+                continue;
+            }
+            std::function<void(Context&)> callback = std::move(timer->callback);
+            CancelTimer(instance, id);
+            if (callback) {
+                Context ctx(host, entity, instance);
+                callback(ctx);
+            }
+        } else if (timer->kind == TimerKind::Every) {
+            timer->remaining -= dt;
+            if (timer->remaining > 0.0f) {
+                continue;
+            }
+            const float interval = timer->interval;
+            timer->remaining += interval;
+            if (timer->remaining < 0.0f) {
+                timer->remaining = interval;
+            }
+            std::function<void(Context&)> callback = timer->callback;
+            if (callback) {
+                Context ctx(host, entity, instance);
+                callback(ctx);
+            }
+        } else {
+            const float duration = timer->duration;
+            timer->elapsed += dt;
+            const float elapsed = timer->elapsed;
+            const Ease ease = timer->ease;
+            const float u = duration <= 0.0f ? 1.0f : std::min(elapsed / duration, 1.0f);
+            const bool done = u >= 1.0f;
+            std::function<void(Context&, float)> apply = timer->tween;
+            if (done) {
+                CancelTimer(instance, id);
+            }
+            if (apply) {
+                Context ctx(host, entity, instance);
+                apply(ctx, ApplyEase(ease, u));
+            }
+        }
+    }
+    const auto again = TimerStates().find(instance);
+    if (again == TimerStates().end()) {
+        return;
+    }
+    for (ScheduledTimer& timer : again->second.timers) {
+        timer.pending = false;
+    }
+    again->second.ticking = false;
+    if (again->second.timers.empty()) {
+        TimerStates().erase(again);
+    }
+}
+
+template <typename T>
 void* CreateBehavior() {
     return new T();
 }
@@ -1232,43 +1665,45 @@ void DestroyBehavior(void* instance) {
 
 template <typename T>
 void StartThunk(void* instance, HykoHost* host, EntityId entity) {
-    Context ctx(host, entity);
+    Context ctx(host, entity, instance);
     static_cast<T*>(instance)->OnStart(ctx);
 }
 
 template <typename T>
 void UpdateThunk(void* instance, HykoHost* host, EntityId entity, float dt) {
-    Context ctx(host, entity);
+    TickTimers(instance, host, entity, dt);
+    Context ctx(host, entity, instance);
     static_cast<T*>(instance)->OnUpdate(ctx, dt);
 }
 
 template <typename T>
 void FixedUpdateThunk(void* instance, HykoHost* host, EntityId entity, float fixedDt) {
-    Context ctx(host, entity);
+    Context ctx(host, entity, instance);
     static_cast<T*>(instance)->OnFixedUpdate(ctx, fixedDt);
 }
 
 template <typename T>
 void DestroyThunk(void* instance, HykoHost* host, EntityId entity) {
-    Context ctx(host, entity);
+    Context ctx(host, entity, instance);
     static_cast<T*>(instance)->OnDestroy(ctx);
+    ClearTimers(instance);
 }
 
 template <typename T>
 void EnterThunk(void* instance, HykoHost* host, EntityId entity, EntityId other) {
-    Context ctx(host, entity);
+    Context ctx(host, entity, instance);
     static_cast<T*>(instance)->OnCollisionEnter(ctx, other);
 }
 
 template <typename T>
 void ExitThunk(void* instance, HykoHost* host, EntityId entity, EntityId other) {
-    Context ctx(host, entity);
+    Context ctx(host, entity, instance);
     static_cast<T*>(instance)->OnCollisionExit(ctx, other);
 }
 
 template <typename T>
 void Enter2DThunk(void* instance, HykoHost* host, EntityId entity, const HykoContact2D* raw) {
-    Context ctx(host, entity);
+    Context ctx(host, entity, instance);
     ContactInfo2D info;
     if (raw != nullptr) {
         info.other = raw->other;
@@ -1281,7 +1716,7 @@ void Enter2DThunk(void* instance, HykoHost* host, EntityId entity, const HykoCon
 
 template <typename T>
 void Exit2DThunk(void* instance, HykoHost* host, EntityId entity, const HykoContact2D* raw) {
-    Context ctx(host, entity);
+    Context ctx(host, entity, instance);
     ContactInfo2D info;
     if (raw != nullptr) {
         info.other = raw->other;
@@ -1294,19 +1729,19 @@ void Exit2DThunk(void* instance, HykoHost* host, EntityId entity, const HykoCont
 
 template <typename T>
 void TriggerEnter2DThunk(void* instance, HykoHost* host, EntityId entity, EntityId other) {
-    Context ctx(host, entity);
+    Context ctx(host, entity, instance);
     static_cast<T*>(instance)->OnTriggerEnter2D(ctx, other);
 }
 
 template <typename T>
 void TriggerExit2DThunk(void* instance, HykoHost* host, EntityId entity, EntityId other) {
-    Context ctx(host, entity);
+    Context ctx(host, entity, instance);
     static_cast<T*>(instance)->OnTriggerExit2D(ctx, other);
 }
 
 template <typename T>
 void Enter3DThunk(void* instance, HykoHost* host, EntityId entity, const HykoContact3D* raw) {
-    Context ctx(host, entity);
+    Context ctx(host, entity, instance);
     ContactInfo3D info;
     if (raw != nullptr) {
         info.other = raw->other;
@@ -1319,7 +1754,7 @@ void Enter3DThunk(void* instance, HykoHost* host, EntityId entity, const HykoCon
 
 template <typename T>
 void Exit3DThunk(void* instance, HykoHost* host, EntityId entity, const HykoContact3D* raw) {
-    Context ctx(host, entity);
+    Context ctx(host, entity, instance);
     ContactInfo3D info;
     if (raw != nullptr) {
         info.other = raw->other;
@@ -1332,19 +1767,19 @@ void Exit3DThunk(void* instance, HykoHost* host, EntityId entity, const HykoCont
 
 template <typename T>
 void TriggerEnter3DThunk(void* instance, HykoHost* host, EntityId entity, EntityId other) {
-    Context ctx(host, entity);
+    Context ctx(host, entity, instance);
     static_cast<T*>(instance)->OnTriggerEnter3D(ctx, other);
 }
 
 template <typename T>
 void TriggerExit3DThunk(void* instance, HykoHost* host, EntityId entity, EntityId other) {
-    Context ctx(host, entity);
+    Context ctx(host, entity, instance);
     static_cast<T*>(instance)->OnTriggerExit3D(ctx, other);
 }
 
 template <typename T>
 void EventThunk(void* instance, HykoHost* host, EntityId entity, const char* name, const char* payload) {
-    Context ctx(host, entity);
+    Context ctx(host, entity, instance);
     static_cast<T*>(instance)->OnEvent(
         ctx,
         name != nullptr ? std::string_view(name) : std::string_view(),
@@ -1353,7 +1788,7 @@ void EventThunk(void* instance, HykoHost* host, EntityId entity, const char* nam
 
 template <typename T>
 void AnimationEventThunk(void* instance, HykoHost* host, EntityId entity, const char* name) {
-    Context ctx(host, entity);
+    Context ctx(host, entity, instance);
     static_cast<T*>(instance)->OnAnimationEvent(ctx, name != nullptr ? std::string_view(name) : std::string_view());
 }
 
@@ -1371,17 +1806,97 @@ constexpr int FieldTypeOf() {
         return HykoFieldString;
     } else if constexpr (std::is_same_v<M, Vec2>) {
         return HykoFieldVec2;
+    } else if constexpr (std::is_same_v<M, Vec3>) {
+        return HykoFieldVec3;
+    } else if constexpr (std::is_same_v<M, Color>) {
+        return HykoFieldColor;
+    } else if constexpr (std::is_same_v<M, AssetRef>) {
+        return HykoFieldAsset;
+    } else if constexpr (std::is_enum_v<M>) {
+        static_assert(IsReflectedEnum<M>::value, "Declare enums with HYKO_ENUM before using them as a HYKO_FIELD");
+        return HykoFieldEnum;
+    } else if constexpr (IsStdVector<M>::value) {
+        using Element = typename M::value_type;
+        static_assert(!IsStdVector<Element>::value, "Hyko fields do not support nested std::vector values");
+        if constexpr (!IsStdVector<Element>::value) {
+            static_assert(FieldTypeOf<Element>() >= 0, "Hyko vector elements must be a supported field type");
+        }
+        return HykoFieldVector;
     } else {
-        static_assert(sizeof(M) == 0, "Hyko fields support bool, int, float, Vec2, string, and EntityId");
+        static_assert(
+            sizeof(M) == 0,
+            "Hyko fields support bool, int, float, Vec2, Vec3, Color, string, EntityId, AssetRef, HYKO_ENUM, and std::vector<T>");
         return -1;
     }
 }
 
-template <typename T, auto Member>
-void FieldGet(const void* instance, HykoValue* out) {
-    *out = {};
-    const auto& value = static_cast<const T*>(instance)->*Member;
-    using M = std::remove_cvref_t<decltype(value)>;
+template <typename T>
+void AppendElement(std::string& out, const T& value) {
+    if constexpr (std::is_same_v<T, bool>) {
+        AppendI32(out, value ? 1 : 0);
+    } else if constexpr (std::is_same_v<T, int>) {
+        AppendI32(out, value);
+    } else if constexpr (std::is_same_v<T, float>) {
+        AppendF32(out, value);
+    } else if constexpr (std::is_same_v<T, Vec2>) {
+        AppendF32(out, value.x);
+        AppendF32(out, value.y);
+    } else if constexpr (std::is_same_v<T, Vec3>) {
+        AppendF32(out, value.x);
+        AppendF32(out, value.y);
+        AppendF32(out, value.z);
+    } else if constexpr (std::is_same_v<T, Color>) {
+        AppendF32(out, value.r);
+        AppendF32(out, value.g);
+        AppendF32(out, value.b);
+        AppendF32(out, value.a);
+    } else if constexpr (std::is_same_v<T, std::string>) {
+        AppendString(out, value);
+    } else if constexpr (std::is_same_v<T, EntityId>) {
+        AppendU64(out, value);
+    } else if constexpr (std::is_same_v<T, AssetRef>) {
+        AppendI32(out, static_cast<std::int32_t>(value.kind));
+        AppendString(out, value.path);
+    } else if constexpr (std::is_enum_v<T>) {
+        AppendI32(out, static_cast<std::int32_t>(value));
+    }
+}
+
+template <typename T>
+bool ReadElement(ByteReader& reader, T& value) {
+    if constexpr (std::is_same_v<T, bool>) {
+        value = reader.I32() != 0;
+    } else if constexpr (std::is_same_v<T, int>) {
+        value = reader.I32();
+    } else if constexpr (std::is_same_v<T, float>) {
+        value = reader.F32();
+    } else if constexpr (std::is_same_v<T, Vec2>) {
+        value.x = reader.F32();
+        value.y = reader.F32();
+    } else if constexpr (std::is_same_v<T, Vec3>) {
+        value.x = reader.F32();
+        value.y = reader.F32();
+        value.z = reader.F32();
+    } else if constexpr (std::is_same_v<T, Color>) {
+        value.r = reader.F32();
+        value.g = reader.F32();
+        value.b = reader.F32();
+        value.a = reader.F32();
+    } else if constexpr (std::is_same_v<T, std::string>) {
+        value = reader.String();
+    } else if constexpr (std::is_same_v<T, EntityId>) {
+        value = reader.U64();
+    } else if constexpr (std::is_same_v<T, AssetRef>) {
+        value.kind = static_cast<AssetKind>(reader.I32());
+        value.path = reader.String();
+    } else if constexpr (std::is_enum_v<T>) {
+        value = static_cast<T>(reader.I32());
+    }
+    return reader.ok;
+}
+
+template <typename M>
+void StoreMember(HykoValue* out, const M& value) {
     out->type = FieldTypeOf<M>();
     if constexpr (std::is_same_v<M, bool>) {
         out->boolean = value ? 1 : 0;
@@ -1396,13 +1911,45 @@ void FieldGet(const void* instance, HykoValue* out) {
     } else if constexpr (std::is_same_v<M, Vec2>) {
         out->x = value.x;
         out->y = value.y;
+    } else if constexpr (std::is_same_v<M, Vec3>) {
+        out->x = value.x;
+        out->y = value.y;
+        out->z = value.z;
+    } else if constexpr (std::is_same_v<M, Color>) {
+        out->x = value.r;
+        out->y = value.g;
+        out->z = value.b;
+        out->w = value.a;
+    } else if constexpr (std::is_same_v<M, AssetRef>) {
+        out->extra = static_cast<int>(value.kind);
+        out->string = value.path.c_str();
+    } else if constexpr (IsReflectedEnum<M>::value) {
+        out->integer = static_cast<int>(value);
+        out->extra = HykoEnumCount(M{});
+        out->list = HykoEnumJoined(M{});
+        out->listLength = HykoEnumJoinedLength(M{});
+    } else if constexpr (IsStdVector<M>::value) {
+        using Element = typename M::value_type;
+        out->extra = FieldTypeOf<Element>();
+        std::string& blob = VectorBlob();
+        blob.clear();
+        AppendI32(blob, static_cast<std::int32_t>(value.size()));
+        for (const Element& element : value) {
+            AppendElement(blob, element);
+        }
+        out->list = blob.data();
+        out->listLength = static_cast<int>(blob.size());
+        if constexpr (IsReflectedEnum<Element>::value) {
+            out->string = HykoEnumJoined(Element{});
+        }
     }
 }
 
-template <typename T, auto Member>
-void FieldSet(void* instance, const HykoValue* in) {
-    auto& value = static_cast<T*>(instance)->*Member;
-    using M = std::remove_cvref_t<decltype(value)>;
+template <typename M>
+bool LoadMember(const HykoValue* in, M& value) {
+    if (in == nullptr || in->type != FieldTypeOf<M>()) {
+        return false;
+    }
     if constexpr (std::is_same_v<M, bool>) {
         value = in->boolean != 0;
     } else if constexpr (std::is_same_v<M, EntityId>) {
@@ -1416,7 +1963,67 @@ void FieldSet(void* instance, const HykoValue* in) {
     } else if constexpr (std::is_same_v<M, Vec2>) {
         value.x = in->x;
         value.y = in->y;
+    } else if constexpr (std::is_same_v<M, Vec3>) {
+        value.x = in->x;
+        value.y = in->y;
+        value.z = in->z;
+    } else if constexpr (std::is_same_v<M, Color>) {
+        value.r = in->x;
+        value.g = in->y;
+        value.b = in->z;
+        value.a = in->w;
+    } else if constexpr (std::is_same_v<M, AssetRef>) {
+        value.kind = static_cast<AssetKind>(in->extra);
+        value.path = in->string != nullptr ? in->string : "";
+    } else if constexpr (IsReflectedEnum<M>::value) {
+        value = static_cast<M>(in->integer);
+    } else if constexpr (IsStdVector<M>::value) {
+        using Element = typename M::value_type;
+        if (in->extra != FieldTypeOf<Element>()) {
+            return false;
+        }
+        if (in->list == nullptr || in->listLength <= 0) {
+            value.clear();
+            return true;
+        }
+        ByteReader reader{in->list, in->listLength, 0, true};
+        const int count = reader.I32();
+        if (!reader.ok || count < 0 || count > 1000000) {
+            return false;
+        }
+        std::vector<Element> parsed;
+        parsed.reserve(static_cast<std::size_t>(count));
+        for (int index = 0; index < count; ++index) {
+            Element element{};
+            if (!ReadElement(reader, element)) {
+                return false;
+            }
+            parsed.push_back(std::move(element));
+        }
+        if (!reader.ok || reader.pos != reader.size) {
+            return false;
+        }
+        value = std::move(parsed);
     }
+    return true;
+}
+
+template <typename T, auto Member>
+void FieldGet(const void* instance, HykoValue* out) {
+    *out = {};
+    const auto& value = static_cast<const T*>(instance)->*Member;
+    using M = std::remove_cvref_t<decltype(value)>;
+    StoreMember<M>(out, value);
+}
+
+template <typename T, auto Member>
+void FieldSet(void* instance, const HykoValue* in) {
+    if (in == nullptr) {
+        return;
+    }
+    auto& value = static_cast<T*>(instance)->*Member;
+    using M = std::remove_cvref_t<decltype(value)>;
+    LoadMember<M>(in, value);
 }
 
 template <typename T, auto Member>
@@ -3092,9 +3699,106 @@ inline void Context::EmitEvent(std::string_view name, std::string_view payload) 
     m_Host->emitEvent(m_Host->user, nameText.c_str(), payloadText.c_str());
 }
 
+inline bool Context::ReadRawField(EntityId id, const std::string& behavior, const std::string& field, HykoValue& out) const {
+    out = {};
+    if (m_Host == nullptr || m_Host->getScriptField == nullptr || behavior.empty() || field.empty()) {
+        return false;
+    }
+    return m_Host->getScriptField(m_Host->user, id, behavior.c_str(), field.c_str(), &out) != 0;
+}
+
+inline bool Context::WriteRawField(
+    EntityId id,
+    const std::string& behavior,
+    const std::string& field,
+    const HykoValue& value) const {
+    if (m_Host == nullptr || m_Host->setScriptField == nullptr || behavior.empty() || field.empty()) {
+        return false;
+    }
+    return m_Host->setScriptField(m_Host->user, id, behavior.c_str(), field.c_str(), &value) != 0;
+}
+
+template <typename T>
+inline bool Context::ReadField(EntityId id, std::string_view behavior, std::string_view field, T& out) const {
+    HykoValue raw{};
+    if (!ReadRawField(id, Arg(behavior), Arg(field), raw) || raw.type != detail::FieldTypeOf<T>()) {
+        return false;
+    }
+    T parsed{};
+    if (!detail::LoadMember<T>(&raw, parsed)) {
+        return false;
+    }
+    out = std::move(parsed);
+    return true;
+}
+
+template <typename T>
+inline bool Context::WriteField(EntityId id, std::string_view behavior, std::string_view field, const T& value) const {
+    HykoValue raw{};
+    detail::StoreMember<T>(&raw, value);
+    return WriteRawField(id, Arg(behavior), Arg(field), raw);
+}
+
+inline TimerId Context::After(float seconds, std::function<void(Context&)> callback) const {
+    if (!callback) {
+        return 0;
+    }
+    detail::ScheduledTimer timer;
+    timer.kind = detail::TimerKind::After;
+    timer.remaining = seconds > 0.0f ? seconds : 0.0f;
+    timer.callback = std::move(callback);
+    return detail::PushTimer(m_Instance, std::move(timer));
+}
+
+inline TimerId Context::Every(float seconds, std::function<void(Context&)> callback) const {
+    if (!callback) {
+        return 0;
+    }
+    const float interval = seconds > 0.0f ? seconds : 0.0f;
+    detail::ScheduledTimer timer;
+    timer.kind = detail::TimerKind::Every;
+    timer.remaining = interval;
+    timer.interval = interval;
+    timer.callback = std::move(callback);
+    return detail::PushTimer(m_Instance, std::move(timer));
+}
+
+inline TimerId Context::Tween(float seconds, std::function<void(Context&, float)> apply, Ease ease) const {
+    if (!apply) {
+        return 0;
+    }
+    if (!(seconds > 0.0f)) {
+        Context ctx(m_Host, m_Entity, m_Instance);
+        apply(ctx, ApplyEase(ease, 1.0f));
+        return 0;
+    }
+    detail::ScheduledTimer timer;
+    timer.kind = detail::TimerKind::Tween;
+    timer.duration = seconds;
+    timer.ease = ease;
+    timer.tween = std::move(apply);
+    return detail::PushTimer(m_Instance, std::move(timer));
+}
+
+inline void Context::Cancel(TimerId id) const {
+    detail::CancelTimer(m_Instance, id);
+}
+
 }  // namespace hyko
 
 #define HYKO_FIELD(member) hyko::detail::MakeField<self_type, &self_type::member>(#member)
+
+// Defines an enum class whose values are 0..N-1 in declaration order, and registers dropdown names.
+#define HYKO_ENUM(Type, ...)                                                                                          \
+    enum class Type : int { __VA_ARGS__ };                                                                            \
+    inline const hyko::detail::EnumNameTable& HykoEnumTable(Type) {                                                   \
+        static const hyko::detail::EnumNameTable table(#__VA_ARGS__);                                                 \
+        return table;                                                                                                 \
+    }                                                                                                                 \
+    inline const char* const* HykoEnumNames(Type) { return HykoEnumTable(Type{}).views.data(); }                      \
+    inline int HykoEnumCount(Type) { return HykoEnumTable(Type{}).count; }                                            \
+    inline const char* HykoEnumJoined(Type) { return HykoEnumTable(Type{}).joined.c_str(); }                          \
+    inline int HykoEnumJoinedLength(Type) { return static_cast<int>(HykoEnumTable(Type{}).joined.size()); }
 
 #define HYKO_BEHAVIOR(Type, ...) \
     [[maybe_unused]] static const bool hyko_behavior_##Type##_registered = [] { \

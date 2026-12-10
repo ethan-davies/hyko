@@ -151,6 +151,8 @@ private:
     void PollScriptBuild();
     void LoadProjectScripts();
     void DrawScripts(hyko::Entity& entity);
+    bool EditAssetField(hyko::ScriptField& field, const char* label);
+    bool EditScriptField(hyko::ScriptField& field, const char* label, const std::vector<std::string>* enumNames);
     bool AddBehavior(hyko::EntityId id, const std::string& name);
     std::string BehaviorForSource(const std::filesystem::path& path) const;
     void ServicePrefabDialog();

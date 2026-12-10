@@ -607,12 +607,22 @@ bool LoadPrefabFile(const std::filesystem::path& path, const SceneAssetLookup& a
     return true;
 }
 
+void RemapScriptField(ScriptField& field, const std::unordered_map<EntityId, EntityId>& remap, bool zeroUnmapped) {
+    if (field.type == ScriptFieldType::Entity) {
+        RemapOne(field.entity, remap, zeroUnmapped);
+        return;
+    }
+    if (field.type == ScriptFieldType::Vector) {
+        for (ScriptField& element : field.elements) {
+            RemapScriptField(element, remap, zeroUnmapped);
+        }
+    }
+}
+
 void RemapEntityReferences(Entity& entity, const std::unordered_map<EntityId, EntityId>& remap, bool zeroUnmapped) {
     for (ScriptComponent& script : entity.scripts) {
         for (ScriptField& field : script.fields) {
-            if (field.type == ScriptFieldType::Entity) {
-                RemapOne(field.entity, remap, zeroUnmapped);
-            }
+            RemapScriptField(field, remap, zeroUnmapped);
         }
     }
     if (entity.joint2D) {

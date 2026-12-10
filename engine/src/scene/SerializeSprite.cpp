@@ -3,6 +3,7 @@
 #include "scene/SceneJson.h"
 #include "scene/SerializeDetail.h"
 
+#include "hyko/Behavior.h"
 #include "hyko/Log.h"
 #include "hyko/Mesh.h"
 
@@ -251,6 +252,16 @@ const char* ScriptTypeName(ScriptFieldType type) {
         return "string";
     case ScriptFieldType::Entity:
         return "entity";
+    case ScriptFieldType::Vec3:
+        return "vec3";
+    case ScriptFieldType::Color:
+        return "color";
+    case ScriptFieldType::Asset:
+        return "asset";
+    case ScriptFieldType::Enum:
+        return "enum";
+    case ScriptFieldType::Vector:
+        return "vector";
     }
     return "float";
 }
@@ -280,7 +291,159 @@ bool ScriptTypeFromName(const std::string& name, ScriptFieldType& out) {
         out = ScriptFieldType::Entity;
         return true;
     }
+    if (name == "vec3") {
+        out = ScriptFieldType::Vec3;
+        return true;
+    }
+    if (name == "color") {
+        out = ScriptFieldType::Color;
+        return true;
+    }
+    if (name == "asset") {
+        out = ScriptFieldType::Asset;
+        return true;
+    }
+    if (name == "enum") {
+        out = ScriptFieldType::Enum;
+        return true;
+    }
+    if (name == "vector") {
+        out = ScriptFieldType::Vector;
+        return true;
+    }
     return false;
+}
+
+const char* AssetKindName(int kind) {
+    switch (static_cast<AssetKind>(kind)) {
+    case AssetKind::Sprite:
+        return "sprite";
+    case AssetKind::Mesh:
+        return "mesh";
+    case AssetKind::Material:
+        return "material";
+    case AssetKind::Prefab:
+        return "prefab";
+    case AssetKind::Sound:
+        return "sound";
+    case AssetKind::Scene:
+        return "scene";
+    }
+    return "sprite";
+}
+
+bool AssetKindFromName(const std::string& name, int& out) {
+    if (name == "sprite") {
+        out = static_cast<int>(AssetKind::Sprite);
+        return true;
+    }
+    if (name == "mesh") {
+        out = static_cast<int>(AssetKind::Mesh);
+        return true;
+    }
+    if (name == "material") {
+        out = static_cast<int>(AssetKind::Material);
+        return true;
+    }
+    if (name == "prefab") {
+        out = static_cast<int>(AssetKind::Prefab);
+        return true;
+    }
+    if (name == "sound") {
+        out = static_cast<int>(AssetKind::Sound);
+        return true;
+    }
+    if (name == "scene") {
+        out = static_cast<int>(AssetKind::Scene);
+        return true;
+    }
+    return false;
+}
+
+json WriteFieldValue(const ScriptField& field) {
+    switch (field.type) {
+    case ScriptFieldType::Bool:
+        return field.boolean;
+    case ScriptFieldType::Int:
+    case ScriptFieldType::Enum:
+        return field.integer;
+    case ScriptFieldType::Float:
+        return field.number;
+    case ScriptFieldType::Vec2:
+        return WriteVec2(field.vec);
+    case ScriptFieldType::Vec3:
+        return WriteVec3(field.vec3);
+    case ScriptFieldType::Color:
+        return WriteVec4(field.color);
+    case ScriptFieldType::String:
+        return field.text;
+    case ScriptFieldType::Entity:
+        return field.entity;
+    case ScriptFieldType::Asset:
+        return json{{"kind", AssetKindName(field.assetKind)}, {"path", field.text}};
+    case ScriptFieldType::Vector: {
+        json values = json::array();
+        for (const ScriptField& element : field.elements) {
+            values.push_back(WriteFieldValue(element));
+        }
+        return values;
+    }
+    }
+    return json();
+}
+
+void ReadFieldValue(const json& value, ScriptField& field) {
+    switch (field.type) {
+    case ScriptFieldType::Bool:
+        if (value.is_boolean()) {
+            field.boolean = value.get<bool>();
+        }
+        break;
+    case ScriptFieldType::Int:
+    case ScriptFieldType::Enum:
+        ReadInt(value, field.integer);
+        break;
+    case ScriptFieldType::Float:
+        if (value.is_number()) {
+            field.number = value.get<float>();
+        }
+        break;
+    case ScriptFieldType::Vec2:
+        ReadVec2(value, field.vec);
+        break;
+    case ScriptFieldType::Vec3:
+        ReadVec3(value, field.vec3, 0.0f);
+        break;
+    case ScriptFieldType::Color:
+        ReadVec4(value, field.color);
+        break;
+    case ScriptFieldType::String:
+        if (value.is_string()) {
+            field.text = value.get<std::string>();
+        }
+        break;
+    case ScriptFieldType::Entity:
+        ReadId(value, field.entity);
+        break;
+    case ScriptFieldType::Asset:
+        if (value.is_object()) {
+            AssetKindFromName(ReadString(value, "kind"), field.assetKind);
+            field.text = ReadString(value, "path");
+        }
+        break;
+    case ScriptFieldType::Vector:
+        field.elements.clear();
+        if (!value.is_array()) {
+            break;
+        }
+        for (const json& elementValue : value) {
+            ScriptField element;
+            element.type = static_cast<ScriptFieldType>(field.elementType);
+            ReadFieldValue(elementValue, element);
+            field.elements.push_back(std::move(element));
+        }
+        break;
+    }
 }
 
 json WriteScripts(const Entity& entity) {
@@ -293,26 +456,13 @@ json WriteScripts(const Entity& entity) {
             json item;
             item["name"] = field.name;
             item["type"] = ScriptTypeName(field.type);
-            switch (field.type) {
-            case ScriptFieldType::Bool:
-                item["value"] = field.boolean;
-                break;
-            case ScriptFieldType::Int:
-                item["value"] = field.integer;
-                break;
-            case ScriptFieldType::Float:
-                item["value"] = field.number;
-                break;
-            case ScriptFieldType::Vec2:
-                item["value"] = WriteVec2(field.vec);
-                break;
-            case ScriptFieldType::String:
-                item["value"] = field.text;
-                break;
-            case ScriptFieldType::Entity:
-                item["value"] = field.entity;
-                break;
+            if (field.type == ScriptFieldType::Asset) {
+                item["kind"] = AssetKindName(field.assetKind);
             }
+            if (field.type == ScriptFieldType::Vector) {
+                item["element"] = ScriptTypeName(static_cast<ScriptFieldType>(field.elementType));
+            }
+            item["value"] = WriteFieldValue(field);
             fields.push_back(std::move(item));
         }
         node["fields"] = std::move(fields);
@@ -349,33 +499,19 @@ void ReadScripts(const json& node, Entity& entity) {
                     Warn("Script '{}' on '{}' has unknown field type '{}'", script.behavior, entity.name, typeName);
                     continue;
                 }
-                const json value = fieldNode.contains("value") ? fieldNode.at("value") : json();
-                switch (field.type) {
-                case ScriptFieldType::Bool:
-                    if (value.is_boolean()) {
-                        field.boolean = value.get<bool>();
-                    }
-                    break;
-                case ScriptFieldType::Int:
-                    ReadInt(value, field.integer);
-                    break;
-                case ScriptFieldType::Float:
-                    if (value.is_number()) {
-                        field.number = value.get<float>();
-                    }
-                    break;
-                case ScriptFieldType::Vec2:
-                    ReadVec2(value, field.vec);
-                    break;
-                case ScriptFieldType::String:
-                    if (value.is_string()) {
-                        field.text = value.get<std::string>();
-                    }
-                    break;
-                case ScriptFieldType::Entity:
-                    ReadId(value, field.entity);
-                    break;
+                if (field.type == ScriptFieldType::Asset) {
+                    AssetKindFromName(ReadString(fieldNode, "kind"), field.assetKind);
                 }
+                if (field.type == ScriptFieldType::Vector) {
+                    ScriptFieldType elementType = ScriptFieldType::Float;
+                    if (!ScriptTypeFromName(ReadString(fieldNode, "element"), elementType)) {
+                        Warn("Script '{}' on '{}' has unknown vector element '{}'", script.behavior, entity.name, ReadString(fieldNode, "element"));
+                        continue;
+                    }
+                    field.elementType = static_cast<int>(elementType);
+                }
+                const json value = fieldNode.contains("value") ? fieldNode.at("value") : json();
+                ReadFieldValue(value, field);
                 script.fields.push_back(std::move(field));
             }
         }

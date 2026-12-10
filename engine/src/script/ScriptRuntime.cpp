@@ -27,6 +27,11 @@ static_assert(static_cast<int>(ScriptFieldType::Float) == HykoFieldFloat);
 static_assert(static_cast<int>(ScriptFieldType::Vec2) == HykoFieldVec2);
 static_assert(static_cast<int>(ScriptFieldType::String) == HykoFieldString);
 static_assert(static_cast<int>(ScriptFieldType::Entity) == HykoFieldEntity);
+static_assert(static_cast<int>(ScriptFieldType::Vec3) == HykoFieldVec3);
+static_assert(static_cast<int>(ScriptFieldType::Color) == HykoFieldColor);
+static_assert(static_cast<int>(ScriptFieldType::Asset) == HykoFieldAsset);
+static_assert(static_cast<int>(ScriptFieldType::Enum) == HykoFieldEnum);
+static_assert(static_cast<int>(ScriptFieldType::Vector) == HykoFieldVector);
 
 static_assert(static_cast<int>(ComponentType::Transform) == HykoComponentTransform);
 static_assert(static_cast<int>(ComponentType::Sprite) == HykoComponentSprite);
@@ -399,6 +404,12 @@ void ScriptRuntime::Impl::BuildHost() {
     host.debugSphere = [](void* user, const HykoVec3* center, float radius, const HykoColor* color, float duration) {
         static_cast<Impl*>(user)->DebugSphere(center, radius, color, duration);
     };
+    host.getScriptField = [](void* user, EntityId id, const char* behavior, const char* field, HykoValue* out) {
+        return static_cast<Impl*>(user)->GetScriptField(id, behavior, field, out);
+    };
+    host.setScriptField = [](void* user, EntityId id, const char* behavior, const char* field, const HykoValue* value) {
+        return static_cast<Impl*>(user)->SetScriptField(id, behavior, field, value);
+    };
 }
 
 
@@ -643,8 +654,16 @@ void ScriptRuntime::MergeFields(ScriptComponent& component) const {
                 break;
             }
         }
-        if (existing != nullptr && existing->type == field.type) {
-            merged.push_back(*existing);
+        const bool sameShape = existing != nullptr && existing->type == field.type &&
+            (field.type != ScriptFieldType::Vector || existing->elementType == field.elementType) &&
+            (field.type != ScriptFieldType::Asset || existing->assetKind == field.assetKind);
+        if (sameShape) {
+            ScriptField kept = *existing;
+            if (kept.type == ScriptFieldType::Enum ||
+                (kept.type == ScriptFieldType::Vector && kept.elementType == static_cast<int>(ScriptFieldType::Enum))) {
+                kept.enumNames = field.enumNames;
+            }
+            merged.push_back(std::move(kept));
         } else {
             merged.push_back(field);
         }

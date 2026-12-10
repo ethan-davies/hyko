@@ -1117,6 +1117,11 @@ enum class ScriptFieldType {
     Vec2,
     String,
     Entity,
+    Vec3,
+    Color,
+    Asset,
+    Enum,
+    Vector,
 };
 
 struct ScriptField {
@@ -1126,8 +1131,14 @@ struct ScriptField {
     int integer = 0;
     float number = 0.0f;
     glm::vec2 vec{0.0f, 0.0f};
+    glm::vec3 vec3{0.0f};
+    glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
     std::string text;
     EntityId entity = kNullEntity;
+    int assetKind = 0;
+    std::vector<std::string> enumNames;
+    int elementType = 0;
+    std::vector<ScriptField> elements;
 
     bool operator==(const ScriptField& other) const {
         if (name != other.name || type != other.type) {
@@ -1146,6 +1157,16 @@ struct ScriptField {
             return text == other.text;
         case ScriptFieldType::Entity:
             return entity == other.entity;
+        case ScriptFieldType::Vec3:
+            return vec3 == other.vec3;
+        case ScriptFieldType::Color:
+            return color == other.color;
+        case ScriptFieldType::Asset:
+            return assetKind == other.assetKind && text == other.text;
+        case ScriptFieldType::Enum:
+            return integer == other.integer && enumNames == other.enumNames;
+        case ScriptFieldType::Vector:
+            return elementType == other.elementType && enumNames == other.enumNames && elements == other.elements;
         }
         return false;
     }

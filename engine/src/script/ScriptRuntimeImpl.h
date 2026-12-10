@@ -144,16 +144,205 @@ inline std::unique_ptr<BehaviorRecord> MakeRecord(const HykoBehaviorDesc& desc, 
     return record;
 }
 
+inline std::string& FieldBlob() {
+    thread_local std::string buffer;
+    return buffer;
+}
+
+inline std::string& FieldNames() {
+    thread_local std::string buffer;
+    return buffer;
+}
+
+inline std::string JoinNames(const std::vector<std::string>& names) {
+    std::string joined;
+    for (std::size_t index = 0; index < names.size(); ++index) {
+        if (index != 0) {
+            joined.push_back('\n');
+        }
+        joined += names[index];
+    }
+    return joined;
+}
+
+inline void AppendFieldElement(std::string& out, const ScriptField& field) {
+    switch (field.type) {
+    case ScriptFieldType::Bool:
+        detail::AppendI32(out, field.boolean ? 1 : 0);
+        break;
+    case ScriptFieldType::Int:
+    case ScriptFieldType::Enum:
+        detail::AppendI32(out, field.integer);
+        break;
+    case ScriptFieldType::Float:
+        detail::AppendF32(out, field.number);
+        break;
+    case ScriptFieldType::Vec2:
+        detail::AppendF32(out, field.vec.x);
+        detail::AppendF32(out, field.vec.y);
+        break;
+    case ScriptFieldType::Vec3:
+        detail::AppendF32(out, field.vec3.x);
+        detail::AppendF32(out, field.vec3.y);
+        detail::AppendF32(out, field.vec3.z);
+        break;
+    case ScriptFieldType::Color:
+        detail::AppendF32(out, field.color.x);
+        detail::AppendF32(out, field.color.y);
+        detail::AppendF32(out, field.color.z);
+        detail::AppendF32(out, field.color.w);
+        break;
+    case ScriptFieldType::String:
+        detail::AppendString(out, field.text);
+        break;
+    case ScriptFieldType::Entity:
+        detail::AppendU64(out, field.entity);
+        break;
+    case ScriptFieldType::Asset:
+        detail::AppendI32(out, field.assetKind);
+        detail::AppendString(out, field.text);
+        break;
+    case ScriptFieldType::Vector:
+        break;
+    }
+}
+
+inline bool ReadFieldElement(detail::ByteReader& reader, ScriptField& field) {
+    switch (field.type) {
+    case ScriptFieldType::Bool:
+        field.boolean = reader.I32() != 0;
+        break;
+    case ScriptFieldType::Int:
+    case ScriptFieldType::Enum:
+        field.integer = reader.I32();
+        break;
+    case ScriptFieldType::Float:
+        field.number = reader.F32();
+        break;
+    case ScriptFieldType::Vec2:
+        field.vec.x = reader.F32();
+        field.vec.y = reader.F32();
+        break;
+    case ScriptFieldType::Vec3:
+        field.vec3.x = reader.F32();
+        field.vec3.y = reader.F32();
+        field.vec3.z = reader.F32();
+        break;
+    case ScriptFieldType::Color:
+        field.color.x = reader.F32();
+        field.color.y = reader.F32();
+        field.color.z = reader.F32();
+        field.color.w = reader.F32();
+        break;
+    case ScriptFieldType::String:
+        field.text = reader.String();
+        break;
+    case ScriptFieldType::Entity:
+        field.entity = reader.U64();
+        break;
+    case ScriptFieldType::Asset:
+        field.assetKind = reader.I32();
+        field.text = reader.String();
+        break;
+    case ScriptFieldType::Vector:
+        reader.ok = false;
+        break;
+    }
+    return reader.ok;
+}
+
+inline bool UnpackElements(const char* data, int size, int elementType, std::vector<ScriptField>& out) {
+    out.clear();
+    if (data == nullptr || size <= 0) {
+        return true;
+    }
+    detail::ByteReader reader{data, size, 0, true};
+    const int count = reader.I32();
+    if (!reader.ok || count < 0 || count > 1000000) {
+        return false;
+    }
+    out.reserve(static_cast<std::size_t>(count));
+    for (int index = 0; index < count; ++index) {
+        ScriptField element;
+        element.type = static_cast<ScriptFieldType>(elementType);
+        if (!ReadFieldElement(reader, element)) {
+            out.clear();
+            return false;
+        }
+        out.push_back(std::move(element));
+    }
+    if (!reader.ok || reader.pos != reader.size) {
+        out.clear();
+        return false;
+    }
+    return true;
+}
+
 inline HykoValue ToValue(const ScriptField& field) {
     HykoValue value{};
     value.type = static_cast<int>(field.type);
-    value.boolean = field.boolean ? 1 : 0;
-    value.integer = field.integer;
-    value.number = field.number;
-    value.x = field.vec.x;
-    value.y = field.vec.y;
-    value.entity = field.entity;
-    value.string = field.text.c_str();
+    switch (field.type) {
+    case ScriptFieldType::Bool:
+        value.boolean = field.boolean ? 1 : 0;
+        break;
+    case ScriptFieldType::Int:
+        value.integer = field.integer;
+        break;
+    case ScriptFieldType::Float:
+        value.number = field.number;
+        break;
+    case ScriptFieldType::Vec2:
+        value.x = field.vec.x;
+        value.y = field.vec.y;
+        break;
+    case ScriptFieldType::Vec3:
+        value.x = field.vec3.x;
+        value.y = field.vec3.y;
+        value.z = field.vec3.z;
+        break;
+    case ScriptFieldType::Color:
+        value.x = field.color.x;
+        value.y = field.color.y;
+        value.z = field.color.z;
+        value.w = field.color.w;
+        break;
+    case ScriptFieldType::String:
+        value.string = field.text.c_str();
+        break;
+    case ScriptFieldType::Entity:
+        value.entity = field.entity;
+        break;
+    case ScriptFieldType::Asset:
+        value.extra = field.assetKind;
+        value.string = field.text.c_str();
+        break;
+    case ScriptFieldType::Enum: {
+        value.integer = field.integer;
+        value.extra = static_cast<int>(field.enumNames.size());
+        std::string& joined = FieldNames();
+        joined = JoinNames(field.enumNames);
+        value.list = joined.data();
+        value.listLength = static_cast<int>(joined.size());
+        break;
+    }
+    case ScriptFieldType::Vector: {
+        value.extra = field.elementType;
+        std::string& blob = FieldBlob();
+        blob.clear();
+        detail::AppendI32(blob, static_cast<std::int32_t>(field.elements.size()));
+        for (const ScriptField& element : field.elements) {
+            AppendFieldElement(blob, element);
+        }
+        value.list = blob.data();
+        value.listLength = static_cast<int>(blob.size());
+        if (field.elementType == static_cast<int>(ScriptFieldType::Enum)) {
+            std::string& joined = FieldNames();
+            joined = JoinNames(field.enumNames);
+            value.string = joined.c_str();
+        }
+        break;
+    }
+    }
     return value;
 }
 
@@ -161,12 +350,47 @@ inline ScriptField FromValue(const std::string& name, const HykoValue& value) {
     ScriptField field;
     field.name = name;
     field.type = static_cast<ScriptFieldType>(value.type);
-    field.boolean = value.boolean != 0;
-    field.integer = value.integer;
-    field.number = value.number;
-    field.vec = glm::vec2(value.x, value.y);
-    field.text = value.string != nullptr ? value.string : "";
-    field.entity = value.entity;
+    switch (field.type) {
+    case ScriptFieldType::Bool:
+        field.boolean = value.boolean != 0;
+        break;
+    case ScriptFieldType::Int:
+        field.integer = value.integer;
+        break;
+    case ScriptFieldType::Float:
+        field.number = value.number;
+        break;
+    case ScriptFieldType::Vec2:
+        field.vec = glm::vec2(value.x, value.y);
+        break;
+    case ScriptFieldType::Vec3:
+        field.vec3 = glm::vec3(value.x, value.y, value.z);
+        break;
+    case ScriptFieldType::Color:
+        field.color = glm::vec4(value.x, value.y, value.z, value.w);
+        break;
+    case ScriptFieldType::String:
+        field.text = value.string != nullptr ? value.string : "";
+        break;
+    case ScriptFieldType::Entity:
+        field.entity = value.entity;
+        break;
+    case ScriptFieldType::Asset:
+        field.assetKind = value.extra;
+        field.text = value.string != nullptr ? value.string : "";
+        break;
+    case ScriptFieldType::Enum:
+        field.integer = value.integer;
+        field.enumNames = detail::SplitLines(value.list, value.listLength);
+        break;
+    case ScriptFieldType::Vector:
+        field.elementType = value.extra;
+        if (field.elementType == static_cast<int>(ScriptFieldType::Enum) && value.string != nullptr) {
+            field.enumNames = detail::SplitLines(value.string, static_cast<int>(std::char_traits<char>::length(value.string)));
+        }
+        UnpackElements(value.list, value.listLength, value.extra, field.elements);
+        break;
+    }
     return field;
 }
 
@@ -540,6 +764,8 @@ struct ScriptRuntime::Impl {
     void BurstParticles(EntityId id, int count);
 
     void EmitEvent(const char* name, const char* payload);
+    int GetScriptField(EntityId id, const char* behavior, const char* field, HykoValue* out);
+    int SetScriptField(EntityId id, const char* behavior, const char* field, const HykoValue* value);
     void DispatchEvent(const QueuedEvent& event);
     void DispatchAnimationEvents();
 };

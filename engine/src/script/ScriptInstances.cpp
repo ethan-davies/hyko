@@ -268,4 +268,116 @@ void ScriptRuntime::Impl::Flush() {
         pendingEvents.clear();
     }
 }
+
+int ScriptRuntime::Impl::GetScriptField(EntityId id, const char* behavior, const char* field, HykoValue* out) {
+    if (out == nullptr || behavior == nullptr || behavior[0] == '\0' || field == nullptr || field[0] == '\0') {
+        return 0;
+    }
+    *out = {};
+    for (const LiveInstance& instance : instances) {
+        if (instance.entity != id || instance.behavior != behavior || instance.object == nullptr || instance.record == nullptr) {
+            continue;
+        }
+        for (const FieldRecord& record : instance.record->fields) {
+            if (record.name != field || record.get == nullptr) {
+                continue;
+            }
+            record.get(instance.object, out);
+            out->type = record.type;
+            return 1;
+        }
+        return 0;
+    }
+    if (services.scene == nullptr) {
+        return 0;
+    }
+    const Entity* entity = services.scene->Find(id);
+    if (entity == nullptr) {
+        return 0;
+    }
+    const ScriptComponent* component = FindScript(*entity, behavior);
+    if (component == nullptr) {
+        return 0;
+    }
+    for (const ScriptField& scriptField : component->fields) {
+        if (scriptField.name != field) {
+            continue;
+        }
+        *out = ToValue(scriptField);
+        return 1;
+    }
+    return 0;
+}
+
+int ScriptRuntime::Impl::SetScriptField(EntityId id, const char* behavior, const char* field, const HykoValue* value) {
+    if (value == nullptr || behavior == nullptr || behavior[0] == '\0' || field == nullptr || field[0] == '\0') {
+        return 0;
+    }
+    HykoValue local = *value;
+    std::string listCopy;
+    std::string stringCopy;
+    if (value->list != nullptr && value->listLength > 0) {
+        listCopy.assign(value->list, static_cast<std::size_t>(value->listLength));
+        local.list = listCopy.data();
+        local.listLength = static_cast<int>(listCopy.size());
+    }
+    if (value->string != nullptr) {
+        stringCopy = value->string;
+        local.string = stringCopy.c_str();
+    }
+
+    LiveInstance* live = nullptr;
+    const FieldRecord* record = nullptr;
+    for (LiveInstance& instance : instances) {
+        if (instance.entity != id || instance.behavior != behavior || instance.object == nullptr || instance.record == nullptr) {
+            continue;
+        }
+        live = &instance;
+        for (const FieldRecord& candidate : instance.record->fields) {
+            if (candidate.name == field) {
+                record = &candidate;
+                break;
+            }
+        }
+        break;
+    }
+    if (live == nullptr || record == nullptr || record->set == nullptr || record->type != local.type) {
+        return 0;
+    }
+    if (record->type == HykoFieldVector && record->get != nullptr) {
+        HykoValue current{};
+        record->get(live->object, &current);
+        if (current.extra != local.extra) {
+            return 0;
+        }
+    }
+    record->set(live->object, &local);
+    if (services.scene == nullptr) {
+        return 1;
+    }
+    Entity* entity = services.scene->Find(id);
+    if (entity == nullptr) {
+        return 1;
+    }
+    ScriptComponent* component = FindScript(*entity, behavior);
+    if (component == nullptr || record->get == nullptr) {
+        return 1;
+    }
+    HykoValue pulled{};
+    record->get(live->object, &pulled);
+    pulled.type = record->type;
+    ScriptField stored = FromValue(record->name, pulled);
+    bool replaced = false;
+    for (ScriptField& existing : component->fields) {
+        if (existing.name == record->name) {
+            existing = std::move(stored);
+            replaced = true;
+            break;
+        }
+    }
+    if (!replaced) {
+        component->fields.push_back(std::move(stored));
+    }
+    return 1;
+}
 }  // namespace hyko

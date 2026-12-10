@@ -4,8 +4,10 @@
 #include "hyko/EventBus.h"
 #include "hyko/Input.h"
 #include "hyko/PhysicsWorld.h"
+#include "hyko/Prefab.h"
 #include "hyko/ResourceManager.h"
 #include "hyko/Scene.h"
+#include "hyko/SceneSerializer.h"
 #include "hyko/ScriptRuntime.h"
 
 #include <cmath>
@@ -261,6 +263,88 @@ HYKO_BEHAVIOR(
     HYKO_FIELD(unscaled),
     HYKO_FIELD(scale),
     HYKO_FIELD(fixedDeltaMatches));
+
+HYKO_ENUM(Facing, Left, Right, Up);
+
+struct Rich : hyko::Behavior {
+    hyko::Vec3 offset{1.0f, 2.0f, 3.0f};
+    hyko::Color tint{0.25f, 0.5f, 0.75f, 1.0f};
+    hyko::AssetRef sprite{hyko::AssetKind::Sprite, "hero.png"};
+    Facing facing = Facing::Up;
+    std::vector<float> samples{1.0f, 2.0f};
+    std::vector<std::string> labels{"a,b", "line\nbreak"};
+    std::vector<hyko::EntityId> targets{};
+    int ticks = 0;
+
+    void OnUpdate(hyko::Context&, float) override {
+        offset.x += 1.0f;
+        ticks += 1;
+    }
+};
+
+HYKO_BEHAVIOR(
+    Rich,
+    HYKO_FIELD(offset),
+    HYKO_FIELD(tint),
+    HYKO_FIELD(sprite),
+    HYKO_FIELD(facing),
+    HYKO_FIELD(samples),
+    HYKO_FIELD(labels),
+    HYKO_FIELD(targets),
+    HYKO_FIELD(ticks));
+
+struct Holder : hyko::Behavior {
+    float speed = 2.0f;
+    std::vector<float> samples{1.0f, 2.0f, 3.0f};
+};
+
+HYKO_BEHAVIOR(Holder, HYKO_FIELD(speed), HYKO_FIELD(samples));
+
+struct FieldWriter : hyko::Behavior {
+    float seen = 0.0f;
+    int wrote = 0;
+    int rejected = 0;
+
+    void OnStart(hyko::Context& ctx) override {
+        const hyko::EntityId id = ctx.Find("Holder");
+        const std::vector<float> values{4.0f, 5.0f};
+        if (ctx.WriteField(id, "Holder", "speed", 9.0f) && ctx.WriteField(id, "Holder", "samples", values)) {
+            wrote = 1;
+        }
+        float speed = 0.0f;
+        if (ctx.ReadField(id, "Holder", "speed", speed)) {
+            seen = speed;
+        }
+        int wrong = 0;
+        if (!ctx.ReadField(id, "Holder", "speed", wrong)) {
+            rejected = 1;
+        }
+    }
+};
+
+HYKO_BEHAVIOR(FieldWriter, HYKO_FIELD(seen), HYKO_FIELD(wrote), HYKO_FIELD(rejected));
+
+struct Scheduler : hyko::Behavior {
+    int afters = 0;
+    int everies = 0;
+    float tween = -1.0f;
+    int cancelled = 0;
+    bool cancelEvery = false;
+
+    void OnStart(hyko::Context& ctx) override {
+        ctx.After(0.0f, [this](hyko::Context&) { afters += 10; });
+        ctx.After(0.5f, [this](hyko::Context&) { afters += 1; });
+        const hyko::TimerId repeat = ctx.Every(0.25f, [this](hyko::Context&) { everies += 1; });
+        if (cancelEvery) {
+            ctx.Cancel(repeat);
+            cancelled = 1;
+        }
+        ctx.Tween(1.0f, [this](hyko::Context&, float t) { tween = t; }, hyko::Ease::Linear);
+        ctx.Tween(0.0f, [this](hyko::Context&, float t) { tween = t; });
+    }
+};
+
+HYKO_BEHAVIOR(Scheduler, HYKO_FIELD(afters), HYKO_FIELD(everies), HYKO_FIELD(tween), HYKO_FIELD(cancelled));
 
 HYKO_EXPORT_BEHAVIORS()
 
@@ -730,6 +814,136 @@ void CheckAnimationDispatch(const std::filesystem::path& library) {
     runtime.Stop();
 }
 
+void CheckRichFields() {
+    hyko::Scene scene;
+    hyko::ScriptRuntime runtime;
+    hyko::ScriptRuntime::Services services;
+    services.scene = &scene;
+    runtime.Bind(std::move(services));
+    RegisterAll(runtime);
+
+    const hyko::EntityId id = scene.CreateEntity("Rich");
+    AddBehavior(scene, runtime, id, "Rich");
+    const hyko::ScriptField* offset = FindField(*scene.Find(id), "Rich", "offset");
+    CHECK(offset != nullptr && offset->type == hyko::ScriptFieldType::Vec3);
+    CHECK(offset->vec3.x == 1.0f && offset->vec3.y == 2.0f && offset->vec3.z == 3.0f);
+    const hyko::ScriptField* tint = FindField(*scene.Find(id), "Rich", "tint");
+    CHECK(tint != nullptr && tint->type == hyko::ScriptFieldType::Color);
+    CHECK(tint->color.r == 0.25f && tint->color.a == 1.0f);
+    const hyko::ScriptField* sprite = FindField(*scene.Find(id), "Rich", "sprite");
+    CHECK(sprite != nullptr && sprite->type == hyko::ScriptFieldType::Asset);
+    CHECK(sprite->assetKind == static_cast<int>(hyko::AssetKind::Sprite));
+    CHECK(sprite->text == "hero.png");
+    const hyko::ScriptField* facing = FindField(*scene.Find(id), "Rich", "facing");
+    CHECK(facing != nullptr && facing->type == hyko::ScriptFieldType::Enum);
+    CHECK(facing->integer == 2);
+    CHECK(facing->enumNames.size() == 3 && facing->enumNames[2] == "Up");
+    const hyko::ScriptField* labels = FindField(*scene.Find(id), "Rich", "labels");
+    CHECK(labels != nullptr && labels->type == hyko::ScriptFieldType::Vector);
+    CHECK(labels->elementType == static_cast<int>(hyko::ScriptFieldType::String));
+    CHECK(labels->elements.size() == 2);
+    CHECK(labels->elements[1].text == "line\nbreak");
+
+    hyko::Entity* entity = scene.Find(id);
+    for (hyko::ScriptField& field : entity->scripts[0].fields) {
+        if (field.name == "targets") {
+            hyko::ScriptField element;
+            element.type = hyko::ScriptFieldType::Entity;
+            element.entity = 42;
+            field.elements.push_back(element);
+        }
+        if (field.name == "tint") {
+            field.color = glm::vec4(0.1f, 0.2f, 0.3f, 0.4f);
+        }
+    }
+
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "hyko_rich_fields.hyko";
+    glm::vec4 clear(0.0f);
+    CHECK(hyko::SaveScene(scene, path, {}, clear));
+    hyko::Scene loaded;
+    CHECK(hyko::LoadScene(loaded, path, {}, clear));
+    const hyko::ScriptField* loadedTint = FindField(*loaded.Find(id), "Rich", "tint");
+    CHECK(loadedTint != nullptr && loadedTint->color.r == 0.1f && loadedTint->color.a == 0.4f);
+    const hyko::ScriptField* loadedLabels = FindField(*loaded.Find(id), "Rich", "labels");
+    CHECK(loadedLabels != nullptr && loadedLabels->elements.size() == 2);
+    CHECK(loadedLabels->elements[1].text == "line\nbreak");
+    const hyko::ScriptField* loadedTargets = FindField(*loaded.Find(id), "Rich", "targets");
+    CHECK(loadedTargets != nullptr && loadedTargets->elements.size() == 1);
+    CHECK(loadedTargets->elements[0].entity == 42);
+    std::error_code error;
+    std::filesystem::remove(path, error);
+
+    runtime.Start();
+    runtime.Tick(0.016f);
+    runtime.PullFields(id);
+    const hyko::ScriptField* played = FindField(*scene.Find(id), "Rich", "offset");
+    CHECK(played != nullptr && played->vec3.x == 2.0f);
+    CHECK(FindField(*scene.Find(id), "Rich", "ticks")->integer == 1);
+    CHECK(FindField(*scene.Find(id), "Rich", "labels")->elements[1].text == "line\nbreak");
+    runtime.Stop();
+
+    hyko::Entity sample;
+    hyko::ScriptComponent script;
+    script.behavior = "Rich";
+    hyko::ScriptField targets;
+    targets.name = "targets";
+    targets.type = hyko::ScriptFieldType::Vector;
+    targets.elementType = static_cast<int>(hyko::ScriptFieldType::Entity);
+    hyko::ScriptField element;
+    element.type = hyko::ScriptFieldType::Entity;
+    element.entity = 5;
+    targets.elements.push_back(element);
+    script.fields.push_back(targets);
+    sample.scripts.push_back(script);
+    hyko::RemapEntityReferences(sample, {{5, 9}}, false);
+    CHECK(sample.scripts[0].fields[0].elements[0].entity == 9);
+}
+
+void CheckTimersAndFields() {
+    CHECK(std::abs(hyko::ApplyEase(hyko::Ease::Linear, 0.5f) - 0.5f) < 1e-5f);
+    CHECK(std::abs(hyko::ApplyEase(hyko::Ease::InOutQuad, 0.0f)) < 1e-5f);
+    CHECK(std::abs(hyko::ApplyEase(hyko::Ease::InOutQuad, 1.0f) - 1.0f) < 1e-5f);
+    CHECK(hyko::ApplyEase(hyko::Ease::InQuad, 0.5f) < 0.5f);
+
+    hyko::Scene scene;
+    hyko::ScriptRuntime runtime;
+    hyko::ScriptRuntime::Services services;
+    services.scene = &scene;
+    runtime.Bind(std::move(services));
+    RegisterAll(runtime);
+
+    const hyko::EntityId holder = scene.CreateEntity("Holder");
+    const hyko::EntityId writer = scene.CreateEntity("Writer");
+    const hyko::EntityId scheduler = scene.CreateEntity("Scheduler");
+    AddBehavior(scene, runtime, holder, "Holder");
+    AddBehavior(scene, runtime, writer, "FieldWriter");
+    AddBehavior(scene, runtime, scheduler, "Scheduler");
+    runtime.Start();
+    runtime.PullFields(writer);
+    CHECK(FindField(*scene.Find(writer), "FieldWriter", "wrote")->integer == 1);
+    CHECK(FindField(*scene.Find(writer), "FieldWriter", "seen")->number == 9.0f);
+    CHECK(FindField(*scene.Find(writer), "FieldWriter", "rejected")->integer == 1);
+    runtime.PullFields(holder);
+    CHECK(FindField(*scene.Find(holder), "Holder", "speed")->number == 9.0f);
+    const hyko::ScriptField* samples = FindField(*scene.Find(holder), "Holder", "samples");
+    CHECK(samples != nullptr && samples->elements.size() == 2);
+    CHECK(samples->elements[0].number == 4.0f && samples->elements[1].number == 5.0f);
+
+    runtime.PullFields(scheduler);
+    CHECK(FindField(*scene.Find(scheduler), "Scheduler", "tween")->number == 1.0f);
+    runtime.Tick(0.2f);
+    runtime.PullFields(scheduler);
+    CHECK(FindField(*scene.Find(scheduler), "Scheduler", "afters")->integer == 10);
+    CHECK(FindField(*scene.Find(scheduler), "Scheduler", "everies")->integer == 0);
+    const float earlyTween = FindField(*scene.Find(scheduler), "Scheduler", "tween")->number;
+    CHECK(std::abs(earlyTween - 0.2f) < 1e-4f);
+    runtime.Tick(0.4f);
+    runtime.PullFields(scheduler);
+    CHECK(FindField(*scene.Find(scheduler), "Scheduler", "afters")->integer == 11);
+    CHECK(FindField(*scene.Find(scheduler), "Scheduler", "everies")->integer == 1);
+    runtime.Stop();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -742,6 +956,8 @@ int main(int argc, char** argv) {
     Check3DMath();
     CheckExpandedApi();
     CheckFixedStep();
+    CheckRichFields();
+    CheckTimersAndFields();
     const std::filesystem::path library = LibraryPath(argc > 0 ? argv[0] : "scripts");
     CheckLibrary(library);
     CheckAnimationDispatch(library);
