@@ -282,6 +282,9 @@ For convenience in 2D scripts, `Velocity`, `SetVelocity`, `ApplyForce`, `ApplyIm
 - `void SetUiColor(EntityId id, Color color)` — panel/button/bar background color.
 - `void SetUiFill(EntityId id, Color color)` — bar fill color.
 
+### World text
+- `std::string Text(EntityId id)` / `void SetText(EntityId id, std::string_view text)` — the string on a world-space text component. Does nothing when that component is missing. Spawn a prefab that already has the component for floating numbers and speech.
+
 ### Audio
 - `void PlaySound(std::string_view path, float volume = 1.0f)` — plays a sound effect (e.g., `"sounds/jump.wav"`) on the SFX bus.
 - `VoiceHandle PlayMusic(std::string_view path, float volume = 1.0f, bool loop = true)` — streams music from disk (e.g., `"music/theme.ogg"`). A null handle means playback did not start.

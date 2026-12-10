@@ -19,6 +19,7 @@ struct SceneAssetLookup {
     std::function<std::filesystem::path(std::string_view)> pathFromId;
     std::function<ShaderHandle(std::string_view vertex, std::string_view fragment)> shaderFromPaths;
     std::function<SoundHandle(std::string_view)> soundFromId;
+    std::function<FontHandle(std::string_view)> fontFromId;
 };
 
 // Writes a versioned .hyko file. False when the file cannot be written.

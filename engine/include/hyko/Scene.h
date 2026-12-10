@@ -82,6 +82,7 @@ enum class ComponentType {
     Light3D,
     Skybox,
     Camera3DController,
+    Text,
 };
 
 // Pointer state for the frame, filled by the editor while playing.
@@ -119,6 +120,7 @@ struct Entity {
     std::optional<RigidbodyComponent> rigidbody;
     std::optional<AnimatorComponent> animator;
     std::optional<UiComponent> ui;
+    std::optional<TextComponent> text;
     std::optional<CameraComponent> camera;
     std::optional<Camera2DControllerComponent> camera2D;
     std::optional<Camera3DControllerComponent> camera3D;
@@ -146,6 +148,7 @@ struct Drawable {
     bool tilemap = false;
     bool particles = false;
     bool shape = false;
+    bool text = false;
 };
 
 struct Contact {
@@ -329,7 +332,8 @@ public:
     void Render(
         Renderer2D& renderer,
         const ResourceManager& resources,
-        std::span<const std::string> hidden = {}) const;
+        std::span<const std::string> hidden = {},
+        const Font* font = nullptr) const;
     // Depth-tested meshes. A mesh path that failed to load draws nothing.
     // An empty path uses the built-in primitive. Missing materials use defaults.
     void RenderMeshes(Renderer3D& renderer, ResourceManager& resources) const;
@@ -360,6 +364,11 @@ private:
     void DrawSprite(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const;
     void DrawShape(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const;
     void DrawParticles(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const;
+    void DrawWorldText(
+        const Entity& entity,
+        Renderer2D& renderer,
+        const ResourceManager& resources,
+        const Font* fallback) const;
     void AdvanceAnimators(float dt, const ResourceManager& resources);
     struct ParticlePool;
     ParticlePool* PrepareParticlePool(EntityId id);

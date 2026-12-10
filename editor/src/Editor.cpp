@@ -368,15 +368,16 @@ void Editor::RenderScene() {
         if (m_ViewportMode == ViewportMode::View2D) {
             DrawGrid();
         }
-        m_Scene.Render(m_Renderer, m_Resources, m_HiddenLayers);
+        const hyko::Font* font = DefaultFont();
+        m_Scene.Render(m_Renderer, m_Resources, m_HiddenLayers, font);
         DrawColliderOverlay(m_Camera);
         m_Renderer.End();
         m_Lighting2D.RenderAndComposite(m_Scene, m_Camera, m_Renderer, m_Resources, 0, 0, width, height);
 
-        if (m_ShowUiInViewport && m_Font) {
+        if (m_ShowUiInViewport && font != nullptr) {
             const hyko::Camera gameView = GameCamera(width, height);
             m_Renderer.Begin(gameView, false, shaderTime);
-            m_Scene.RenderUi(m_Renderer, *m_Font, gameView, &m_Resources);
+            m_Scene.RenderUi(m_Renderer, *font, gameView, &m_Resources);
             m_Renderer.End();
         }
     } else {
@@ -400,7 +401,8 @@ void Editor::RenderScene() {
             m_Renderer3D.End();
             m_Renderer.Begin(pass.camera, resetStats, shaderTime);
             resetStats = false;
-            m_Scene.Render(m_Renderer, m_Resources, m_HiddenLayers);
+            const hyko::Font* font = DefaultFont();
+            m_Scene.Render(m_Renderer, m_Resources, m_HiddenLayers, font);
             DrawColliderOverlay(pass.camera);
             DrawAnimatorLabels(pass.camera);
             m_Renderer.End();
@@ -413,9 +415,9 @@ void Editor::RenderScene() {
                 pass.y,
                 pass.width,
                 pass.height);
-            if (pass.drawUi && m_Font) {
+            if (pass.drawUi && font != nullptr) {
                 m_Renderer.Begin(pass.camera, false, shaderTime);
-                m_Scene.RenderUi(m_Renderer, *m_Font, pass.camera, &m_Resources);
+                m_Scene.RenderUi(m_Renderer, *font, pass.camera, &m_Resources);
                 m_Renderer.End();
             }
         }
@@ -447,7 +449,7 @@ void Editor::RenderUi() {
             m_Resources,
             m_Renderer,
             m_Renderer3D,
-            m_Font.get(),
+            DefaultFont(),
             m_Selected,
             GameCamera(fbW, fbH),
             m_HiddenLayers,
@@ -854,15 +856,19 @@ void Editor::HandleShortcuts() {
 }
 
 bool Editor::LoadUiFont(const std::filesystem::path& path) {
-    std::unique_ptr<hyko::Font> loaded = hyko::Font::TryLoad(path);
-    if (!loaded) {
+    const hyko::FontHandle loaded = m_Resources.LoadFont(path);
+    if (loaded.IsNull()) {
         hyko::Error("Could not load font '{}'", path.generic_string());
         return false;
     }
-    m_Font = std::move(loaded);
+    m_Font = loaded;
     m_FontPath = path;
     hyko::Info("Loaded UI font '{}'", path.filename().string());
     return true;
+}
+
+const hyko::Font* Editor::DefaultFont() const {
+    return m_Resources.Get(m_Font);
 }
 
 void Editor::BrowseUiFont() {

@@ -175,7 +175,7 @@ public:
 
         const std::filesystem::path fontPath = hyko::AssetPath("fonts/Roboto-Regular.ttf");
         if (std::filesystem::is_regular_file(fontPath, error) && !error) {
-            m_Font = hyko::Font::TryLoad(fontPath, 48.0f);
+            m_Font = m_Resources.LoadFont(fontPath);
         }
 
         m_Physics = std::make_unique<hyko::PhysicsWorld>();
@@ -288,7 +288,8 @@ protected:
             m_Renderer3D.End();
             m_Renderer.Begin(pass.camera, resetStats, shaderTime);
             resetStats = false;
-            m_Scene.Render(m_Renderer, m_Resources);
+            const hyko::Font* font = m_Resources.Get(m_Font);
+            m_Scene.Render(m_Renderer, m_Resources, {}, font);
             m_Renderer.End();
             m_Lighting2D.RenderAndComposite(
                 m_Scene,
@@ -299,9 +300,10 @@ protected:
                 pass.y,
                 pass.width,
                 pass.height);
-            if (pass.drawUi && m_Font) {
+            const hyko::Font* uiFont = m_Resources.Get(m_Font);
+            if (pass.drawUi && uiFont != nullptr) {
                 m_Renderer.Begin(pass.camera, false, shaderTime);
-                m_Scene.RenderUi(m_Renderer, *m_Font, pass.camera, &m_Resources);
+                m_Scene.RenderUi(m_Renderer, *uiFont, pass.camera, &m_Resources);
                 m_Renderer.End();
             }
         }
@@ -373,6 +375,12 @@ private:
                 return hyko::SoundHandle{};
             }
             return m_Resources.LoadSound(ResolveAsset(id));
+        };
+        lookup.fontFromId = [this](std::string_view id) {
+            if (id.empty()) {
+                return hyko::FontHandle{};
+            }
+            return m_Resources.LoadFont(ResolveAsset(id));
         };
         return lookup;
     }
@@ -489,7 +497,7 @@ private:
     hyko::Lighting2D m_Lighting2D;
     hyko::PostProcessStack m_Post;
     hyko::AudioEngine m_Audio;
-    std::unique_ptr<hyko::Font> m_Font;
+    hyko::FontHandle m_Font;
     std::unique_ptr<hyko::PhysicsWorld> m_Physics;
     std::unique_ptr<hyko::PhysicsWorld3D> m_Physics3D;
     hyko::Scene m_Scene;

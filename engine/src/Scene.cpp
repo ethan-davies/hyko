@@ -623,6 +623,12 @@ bool Scene::AddComponent(EntityId id, ComponentType type) {
         }
         entity->camera3D = Camera3DControllerComponent{};
         return true;
+    case ComponentType::Text:
+        if (entity->text) {
+            return false;
+        }
+        entity->text = TextComponent{};
+        return true;
     }
     return false;
 }
@@ -820,6 +826,12 @@ bool Scene::RemoveComponent(EntityId id, ComponentType type) {
             return false;
         }
         entity->camera3D.reset();
+        return true;
+    case ComponentType::Text:
+        if (!entity->text) {
+            return false;
+        }
+        entity->text.reset();
         return true;
     }
     return false;
@@ -1024,6 +1036,9 @@ bool Scene::RenameLayer(const std::string& from, const std::string& to) {
         if (entity.particles && entity.particles->sortingLayer == from) {
             entity.particles->sortingLayer = to;
         }
+        if (entity.text && entity.text->sortingLayer == from) {
+            entity.text->sortingLayer = to;
+        }
     }
     return true;
 }
@@ -1085,6 +1100,9 @@ bool Scene::LayerInUse(const std::string& name) const {
             return true;
         }
         if (entity.particles && entity.particles->sortingLayer == name) {
+            return true;
+        }
+        if (entity.text && entity.text->sortingLayer == name) {
             return true;
         }
     }
@@ -1217,7 +1235,7 @@ bool SameEntity(const Entity& a, const Entity& b) {
     if (a.particles.has_value() != b.particles.has_value() || (a.particles && !(*a.particles == *b.particles))) {
         return false;
     }
-    if (a.mesh != b.mesh || a.material != b.material || a.audioSource != b.audioSource) {
+    if (a.mesh != b.mesh || a.material != b.material || a.audioSource != b.audioSource || a.text != b.text) {
         return false;
     }
     if (a.boxCollider3D != b.boxCollider3D || a.sphereCollider3D != b.sphereCollider3D ||
@@ -2028,7 +2046,7 @@ std::vector<Drawable> Scene::Drawables(std::span<const std::string> hidden) cons
     };
     std::vector<Item> items;
     int sequence = 0;
-    const auto push = [&](EntityId id, const std::string& layerName, int orderInLayer, bool tilemap, bool particles, bool shape) {
+    const auto push = [&](EntityId id, const std::string& layerName, int orderInLayer, bool tilemap, bool particles, bool shape, bool text) {
         const int layer = LayerIndex(layerName);
         const SortingLayer& resolved = m_Layers[static_cast<std::size_t>(layer)];
         if (LayerHidden(hidden, resolved.name)) {
@@ -2040,7 +2058,7 @@ std::vector<Drawable> Scene::Drawables(std::span<const std::string> hidden) cons
         item.ySort = resolved.ySort;
         item.worldY = resolved.ySort ? GetWorldTransform(id).position.y : 0.0f;
         item.sequence = sequence++;
-        item.drawable = Drawable{id, tilemap, particles, shape};
+        item.drawable = Drawable{id, tilemap, particles, shape, text};
         items.push_back(item);
     };
     for (EntityId id : order) {
@@ -2049,16 +2067,19 @@ std::vector<Drawable> Scene::Drawables(std::span<const std::string> hidden) cons
             continue;
         }
         if (entity->tilemap) {
-            push(id, entity->tilemap->sortingLayer, entity->tilemap->orderInLayer, true, false, false);
+            push(id, entity->tilemap->sortingLayer, entity->tilemap->orderInLayer, true, false, false, false);
         }
         if (entity->sprite) {
-            push(id, entity->sprite->sortingLayer, entity->sprite->orderInLayer, false, false, false);
+            push(id, entity->sprite->sortingLayer, entity->sprite->orderInLayer, false, false, false, false);
         }
         if (entity->shape) {
-            push(id, entity->shape->sortingLayer, entity->shape->orderInLayer, false, false, true);
+            push(id, entity->shape->sortingLayer, entity->shape->orderInLayer, false, false, true, false);
         }
         if (entity->particles) {
-            push(id, entity->particles->sortingLayer, entity->particles->orderInLayer, false, true, false);
+            push(id, entity->particles->sortingLayer, entity->particles->orderInLayer, false, true, false, false);
+        }
+        if (entity->text) {
+            push(id, entity->text->sortingLayer, entity->text->orderInLayer, false, false, false, true);
         }
     }
 
@@ -2086,7 +2107,8 @@ std::vector<Drawable> Scene::Drawables(std::span<const std::string> hidden) cons
 void Scene::Render(
     Renderer2D& renderer,
     const ResourceManager& resources,
-    std::span<const std::string> hidden) const {
+    std::span<const std::string> hidden,
+    const Font* font) const {
     for (const Drawable& drawable : Drawables(hidden)) {
         const Entity* entity = Find(drawable.id);
         if (entity == nullptr) {
@@ -2102,6 +2124,8 @@ void Scene::Render(
             if (entity->shape) {
                 DrawShape(*entity, renderer, resources);
             }
+        } else if (drawable.text) {
+            DrawWorldText(*entity, renderer, resources, font);
         } else if (entity->sprite) {
             DrawSprite(*entity, renderer, resources);
         }
@@ -2774,6 +2798,100 @@ void Scene::DrawParticles(const Entity& entity, Renderer2D& renderer, const Reso
     }
 }
 
+void Scene::DrawWorldText(
+    const Entity& entity,
+    Renderer2D& renderer,
+    const ResourceManager& resources,
+    const Font* fallback) const {
+    if (!entity.text || entity.text->text.empty() || entity.text->size <= 0.0f) {
+        return;
+    }
+    const TextComponent& text = *entity.text;
+    const Font* font = resources.Get(text.font);
+    if (font == nullptr) {
+        font = fallback;
+    }
+    if (font == nullptr) {
+        return;
+    }
+
+    const WorldTransform world = GetWorldTransform(entity.id);
+    const Camera* camera = renderer.ActiveCamera();
+    const bool perspective = camera != nullptr && camera->Projection() == ProjectionMode::Perspective;
+    glm::vec3 axisX(1.0f, 0.0f, 0.0f);
+    glm::vec3 axisY(0.0f, 1.0f, 0.0f);
+    if (text.billboard && camera != nullptr) {
+        const float spin = glm::roll(world.rotation);
+        const float c = std::cos(spin);
+        const float s = std::sin(spin);
+        const glm::vec3 right = camera->Right();
+        const glm::vec3 up = camera->Up();
+        axisX = (right * c + up * s) * world.scale.x;
+        axisY = (up * c - right * s) * world.scale.y;
+    } else {
+        axisX = glm::vec3(world.matrix[0]);
+        axisY = glm::vec3(world.matrix[1]);
+    }
+
+    const glm::vec2 measured = font->Measure(text.text, text.size, text.align);
+    if (measured.x <= 0.0f && measured.y <= 0.0f) {
+        return;
+    }
+    const float ascent = font->Ascent(text.size);
+    const glm::vec3 origin = world.position + axisY * (measured.y * 0.5f - ascent);
+
+    if (const std::optional<Aabb>& cull = renderer.CullBounds()) {
+        float along = 0.0f;
+        if (text.align == TextAlign::Left) {
+            along = measured.x * 0.5f;
+        } else if (text.align == TextAlign::Right) {
+            along = -measured.x * 0.5f;
+        }
+        const float pad = std::max(text.outline, 0.0f) +
+            std::max(std::abs(text.shadowOffset.x), std::abs(text.shadowOffset.y));
+        const glm::vec3 center = world.position + axisX * along;
+        const glm::vec3 halfX = axisX * (measured.x * 0.5f + pad);
+        const glm::vec3 halfY = axisY * (measured.y * 0.5f + pad);
+        Aabb bounds;
+        bool first = true;
+        const glm::vec3 corners[4] = {
+            center - halfX - halfY,
+            center + halfX - halfY,
+            center + halfX + halfY,
+            center - halfX + halfY,
+        };
+        for (const glm::vec3& corner : corners) {
+            const glm::vec2 point(corner.x, corner.y);
+            if (first) {
+                bounds.min = point;
+                bounds.max = point;
+                first = false;
+            } else {
+                bounds.min = glm::min(bounds.min, point);
+                bounds.max = glm::max(bounds.max, point);
+            }
+        }
+        if (!bounds.Overlaps(*cull)) {
+            return;
+        }
+    }
+
+    if (perspective) {
+        renderer.SetDepthTest(true);
+    }
+    UseSurface(renderer, &resources, text.blend, nullptr);
+    TextStyle style;
+    style.color = text.color;
+    style.outline = text.outline;
+    style.outlineColor = text.outlineColor;
+    style.shadowOffset = text.shadowOffset;
+    style.shadowColor = text.shadowColor;
+    font->Draw(renderer, text.text, origin, axisX, axisY, text.size, style, text.align);
+    if (perspective) {
+        renderer.SetDepthTest(false);
+    }
+}
+
 Scene::ParticlePool* Scene::PrepareParticlePool(EntityId id) {
     Entity* entity = Find(id);
     if (entity == nullptr || !entity->particles) {
@@ -3166,13 +3284,32 @@ glm::vec2 RectCenter(const Aabb& bounds) {
     return (bounds.min + bounds.max) * 0.5f;
 }
 
+const Font* ResolveFont(const ResourceManager* resources, FontHandle handle, const Font& fallback) {
+    if (resources != nullptr && !handle.IsNull()) {
+        if (const Font* font = resources->Get(handle)) {
+            return font;
+        }
+    }
+    return &fallback;
+}
+
+TextStyle StyleForUi(const UiComponent& widget, const glm::vec4& color) {
+    TextStyle style;
+    style.color = color;
+    style.outline = widget.outline;
+    style.outlineColor = widget.outlineColor;
+    style.shadowOffset = widget.shadowOffset;
+    style.shadowColor = widget.shadowColor;
+    return style;
+}
+
 void DrawTextInBounds(
     Renderer2D& renderer,
     const Font& font,
     std::string_view text,
     const Aabb& bounds,
     float size,
-    const glm::vec4& color,
+    const TextStyle& style,
     TextAlign align) {
     if (text.empty()) {
         return;
@@ -3186,7 +3323,7 @@ void DrawTextInBounds(
     } else if (align == TextAlign::Right) {
         x = bounds.max.x - pad;
     }
-    font.Draw(renderer, text, glm::vec2(x, center.y - measured.y * 0.35f), size, color, align);
+    font.Draw(renderer, text, glm::vec2(x, center.y - measured.y * 0.35f), size, style, align);
 }
 
 void DrawBorder(Renderer2D& renderer, const Aabb& bounds, float width, const glm::vec4& color) {
@@ -3724,7 +3861,15 @@ void Scene::RenderUi(
 
         if (widget.kind == UiWidget::Label) {
             UseSurface(renderer, nullptr, BlendMode::Alpha, nullptr);
-            DrawTextInBounds(renderer, font, widget.text, bounds, widget.textSize, widget.color, widget.textAlign);
+            const Font* labelFont = ResolveFont(resources, widget.font, font);
+            DrawTextInBounds(
+                renderer,
+                *labelFont,
+                widget.text,
+                bounds,
+                widget.textSize,
+                StyleForUi(widget, widget.color),
+                widget.textAlign);
             continue;
         }
 
@@ -3781,7 +3926,15 @@ void Scene::RenderUi(
 
         if (widget.kind == UiWidget::Button || widget.kind == UiWidget::Bar) {
             UseSurface(renderer, nullptr, BlendMode::Alpha, nullptr);
-            DrawTextInBounds(renderer, font, widget.text, bounds, widget.textSize, widget.textColor, widget.textAlign);
+            const Font* labelFont = ResolveFont(resources, widget.font, font);
+            DrawTextInBounds(
+                renderer,
+                *labelFont,
+                widget.text,
+                bounds,
+                widget.textSize,
+                StyleForUi(widget, widget.textColor),
+                widget.textAlign);
         }
     }
     UseSurface(renderer, nullptr, BlendMode::Alpha, nullptr);

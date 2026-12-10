@@ -436,6 +436,8 @@ struct ScriptRuntime::Impl {
     void TouchBodies(EntityId id);
     int UiClicked(EntityId id) const;
     void SetUiText(EntityId id, const char* text);
+    void SetText(EntityId id, const char* text);
+    const char* GetText(EntityId id);
     void SetUiValue(EntityId id, float value);
     const char* GetUiText(EntityId id);
     float GetUiValue(EntityId id) const;
@@ -867,6 +869,8 @@ void ScriptRuntime::Impl::BuildHost() {
     host.playParticles = [](void* user, EntityId id) { static_cast<Impl*>(user)->PlayParticles(id); };
     host.stopParticles = [](void* user, EntityId id) { static_cast<Impl*>(user)->StopParticles(id); };
     host.burstParticles = [](void* user, EntityId id, int count) { static_cast<Impl*>(user)->BurstParticles(id, count); };
+    host.setText = [](void* user, EntityId id, const char* text) { static_cast<Impl*>(user)->SetText(id, text); };
+    host.getText = [](void* user, EntityId id) { return static_cast<Impl*>(user)->GetText(id); };
 }
 
 void ScriptRuntime::Impl::RebuildNames() {
@@ -2899,6 +2903,27 @@ void ScriptRuntime::Impl::SetUiText(EntityId id, const char* text) {
     }
 }
 
+void ScriptRuntime::Impl::SetText(EntityId id, const char* text) {
+    if (services.scene == nullptr) {
+        return;
+    }
+    Entity* entity = services.scene->Find(id);
+    if (entity != nullptr && entity->text) {
+        entity->text->text = text != nullptr ? text : "";
+    }
+}
+
+const char* ScriptRuntime::Impl::GetText(EntityId id) {
+    scratch.clear();
+    if (services.scene != nullptr) {
+        const Entity* entity = services.scene->Find(id);
+        if (entity != nullptr && entity->text) {
+            scratch = entity->text->text;
+        }
+    }
+    return scratch.c_str();
+}
+
 void ScriptRuntime::Impl::SetUiValue(EntityId id, float value) {
     if (services.scene == nullptr) {
         return;
@@ -3233,6 +3258,8 @@ int ScriptRuntime::Impl::HasComponent(EntityId id, int type) const {
         return entity->skybox.has_value() ? 1 : 0;
     case ComponentType::Camera3DController:
         return entity->camera3D.has_value() ? 1 : 0;
+    case ComponentType::Text:
+        return entity->text.has_value() ? 1 : 0;
     }
     return 0;
 }

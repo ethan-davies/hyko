@@ -1,5 +1,6 @@
 #include "hyko/ResourceManager.h"
 
+#include "hyko/Font.h"
 #include "hyko/Log.h"
 #include "hyko/Mesh.h"
 #include "hyko/Shader.h"
@@ -179,6 +180,7 @@ struct ResourceManager::Caches {
     ResourceCache<SoundTag, Sound> sounds;
     ResourceCache<SpriteTag, SpriteAsset> sprites;
     ResourceCache<MeshTag, Mesh> meshes;
+    ResourceCache<FontTag, Font> fonts;
     std::chrono::steady_clock::time_point lastPoll{};
 };
 
@@ -337,6 +339,30 @@ Sound* ResourceManager::Get(SoundHandle handle) {
     return m_Caches->sounds.Get(handle);
 }
 
+FontHandle ResourceManager::LoadFont(const std::filesystem::path& path) {
+    const std::string key = Key(path);
+    if (const FontHandle existing = m_Caches->fonts.Find(key); !existing.IsNull()) {
+        return existing;
+    }
+    std::unique_ptr<Font> font = Font::TryLoad(path);
+    if (font == nullptr) {
+        return {};
+    }
+    return m_Caches->fonts.Insert(std::move(font), key, path);
+}
+
+Font* ResourceManager::Get(FontHandle handle) {
+    return m_Caches->fonts.Get(handle);
+}
+
+const Font* ResourceManager::Get(FontHandle handle) const {
+    return m_Caches->fonts.Get(handle);
+}
+
+void ResourceManager::Unload(FontHandle handle) {
+    m_Caches->fonts.Unload(handle);
+}
+
 const Sound* ResourceManager::Get(SoundHandle handle) const {
     return m_Caches->sounds.Get(handle);
 }
@@ -438,6 +464,7 @@ ResourceManager::ResourceCounts ResourceManager::Counts() const {
     counts.shaders = m_Caches->shaders.Count();
     counts.sounds = m_Caches->sounds.Count();
     counts.meshes = m_Caches->meshes.Count();
+    counts.fonts = m_Caches->fonts.Count();
     return counts;
 }
 

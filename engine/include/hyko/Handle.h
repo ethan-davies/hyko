@@ -21,11 +21,13 @@ struct ShaderTag;
 struct SoundTag;
 struct SpriteTag;
 struct MeshTag;
+struct FontTag;
 
 using TextureHandle = Handle<TextureTag>;
 using ShaderHandle = Handle<ShaderTag>;
 using SoundHandle = Handle<SoundTag>;
 using SpriteHandle = Handle<SpriteTag>;
 using MeshHandle = Handle<MeshTag>;
+using FontHandle = Handle<FontTag>;
 
 }  // namespace hyko

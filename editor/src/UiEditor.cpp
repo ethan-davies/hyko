@@ -1,5 +1,7 @@
 #include "UiEditor.h"
 
+#include "NativeFileDialog.h"
+
 #include "hyko/Font.h"
 #include "hyko/Renderer2D.h"
 #include "hyko/Renderer3D.h"
@@ -15,6 +17,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -485,7 +489,7 @@ void UiEditor::RenderCanvas(Context& ctx, const hyko::Camera& view) {
     }
     ctx.renderer.Begin(view, false, shaderTime);
     if (m_ShowSceneBackdrop) {
-        ctx.scene.Render(ctx.renderer, ctx.resources, ctx.hiddenLayers);
+        ctx.scene.Render(ctx.renderer, ctx.resources, ctx.hiddenLayers, ctx.font);
     }
     if (ctx.font != nullptr) {
         ctx.scene.RenderUi(ctx.renderer, *ctx.font, view, &ctx.resources);
@@ -1347,6 +1351,39 @@ void UiEditor::DrawInspectorPane(Context& ctx, const hyko::Camera& view) {
         ImGui::SetNextItemWidth(110.0f);
         if (ImGui::Combo("Align", &alignIdx, aligns, 3)) {
             widget.textAlign = static_cast<hyko::TextAlign>(alignIdx);
+        }
+        ImGui::TextDisabled("Font: %s", widget.fontPath.empty() ? "(default)" : widget.fontPath.c_str());
+        if (ImGui::SmallButton("Widget Font...")) {
+            std::filesystem::path start = ctx.fontName.empty() ? std::filesystem::path() : std::filesystem::path(ctx.fontName);
+            const std::optional<std::filesystem::path> picked = hyko::OpenNativeFile(
+                {{"Font files (*.ttf;*.otf)", "*.ttf;*.otf"}},
+                start.parent_path());
+            if (picked) {
+                widget.fontPath = picked->generic_string();
+                widget.font = ctx.resources.LoadFont(*picked);
+            }
+        }
+        if (!widget.fontPath.empty()) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Default")) {
+                widget.fontPath.clear();
+                widget.font = {};
+            }
+        }
+        ImGui::SetNextItemWidth(100.0f);
+        if (ImGui::DragFloat("Outline", &widget.outline, 0.005f, 0.0f, 2.0f, "%.3f")) {
+            widget.outline = std::max(widget.outline, 0.0f);
+        }
+        if (widget.outline > 0.0f) {
+            float outline[4] = {widget.outlineColor.r, widget.outlineColor.g, widget.outlineColor.b, widget.outlineColor.a};
+            if (ImGui::ColorEdit4("Outline", outline, ImGuiColorEditFlags_AlphaBar)) {
+                widget.outlineColor = glm::vec4(outline[0], outline[1], outline[2], outline[3]);
+            }
+        }
+        ImGui::DragFloat2("Shadow", &widget.shadowOffset.x, 0.005f, -4.0f, 4.0f, "%.3f");
+        float shadow[4] = {widget.shadowColor.r, widget.shadowColor.g, widget.shadowColor.b, widget.shadowColor.a};
+        if (ImGui::ColorEdit4("Shadow", shadow, ImGuiColorEditFlags_AlphaBar)) {
+            widget.shadowColor = glm::vec4(shadow[0], shadow[1], shadow[2], shadow[3]);
         }
     }
 

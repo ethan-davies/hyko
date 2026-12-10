@@ -116,6 +116,7 @@ private:
     void OpenSpritePickerForUi(hyko::EntityId entityId);
     bool LoadUiFont(const std::filesystem::path& path);
     void BrowseUiFont();
+    const hyko::Font* DefaultFont() const;
     std::filesystem::path ProjectAssets() const;
     std::filesystem::path ScenesDirectory() const;
     std::string MakeAssetId(const std::filesystem::path& path) const;
@@ -237,7 +238,7 @@ private:
     hyko::ScriptRuntime m_Scripts;
     std::unique_ptr<hyko::PhysicsWorld> m_Physics;
     std::unique_ptr<hyko::PhysicsWorld3D> m_Physics3D;
-    std::unique_ptr<hyko::Font> m_Font;
+    hyko::FontHandle m_Font;
     std::filesystem::path m_FontPath;
     History m_History;
     Checkpoint m_Checkpoint;

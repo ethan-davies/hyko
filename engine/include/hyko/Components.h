@@ -375,6 +375,13 @@ struct UiComponent {
     float textSize = 0.45f;
     glm::vec4 textColor{1.0f, 1.0f, 1.0f, 1.0f};
     TextAlign textAlign = TextAlign::Center;
+    // Empty uses the project default font.
+    std::string fontPath;
+    FontHandle font;
+    float outline = 0.0f;
+    glm::vec4 outlineColor{0.0f, 0.0f, 0.0f, 1.0f};
+    glm::vec2 shadowOffset{0.0f, 0.0f};
+    glm::vec4 shadowColor{0.0f, 0.0f, 0.0f, 0.0f};
     // Bar fill, clamped to 0..1 when drawn.
     float value = 1.0f;
     // Optional sprite for Image widgets or textured Panel/Button backgrounds.
@@ -394,9 +401,32 @@ struct UiComponent {
             offset == other.offset && size == other.size && color == other.color && fill == other.fill &&
             hoverColor == other.hoverColor && borderWidth == other.borderWidth && borderColor == other.borderColor &&
             text == other.text && textSize == other.textSize && textColor == other.textColor &&
-            textAlign == other.textAlign && value == other.value && spritePath == other.spritePath &&
+            textAlign == other.textAlign && fontPath == other.fontPath && font == other.font &&
+            outline == other.outline && outlineColor == other.outlineColor && shadowOffset == other.shadowOffset &&
+            shadowColor == other.shadowColor && value == other.value && spritePath == other.spritePath &&
             asset == other.asset && frame == other.frame && blend == other.blend && shader == other.shader;
     }
+};
+
+// World-space text. `billboard` faces the camera. Otherwise the glyphs lie on the entity XY plane
+// and sort with sprites. An empty `fontPath` uses the font passed into Scene::Render.
+struct TextComponent {
+    std::string text;
+    std::string fontPath;
+    FontHandle font;
+    float size = 0.5f;
+    glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    TextAlign align = TextAlign::Center;
+    std::string sortingLayer = "Default";
+    int orderInLayer = 0;
+    bool billboard = false;
+    float outline = 0.0f;
+    glm::vec4 outlineColor{0.0f, 0.0f, 0.0f, 1.0f};
+    glm::vec2 shadowOffset{0.0f, 0.0f};
+    glm::vec4 shadowColor{0.0f, 0.0f, 0.0f, 0.0f};
+    BlendMode blend = BlendMode::Alpha;
+
+    friend bool operator==(const TextComponent&, const TextComponent&) = default;
 };
 
 enum class ProjectionMode {

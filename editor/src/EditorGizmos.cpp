@@ -789,7 +789,8 @@ void Editor::DrawGizmos() {
 
 void Editor::DrawAnimatorLabels(const hyko::Camera& camera) {
     (void)camera;
-    if (!m_Playing || !m_ShowAnimatorStates || !m_Font) {
+    const hyko::Font* font = DefaultFont();
+    if (!m_Playing || !m_ShowAnimatorStates || font == nullptr) {
         return;
     }
     const glm::vec4 color(1.0f, 0.95f, 0.75f, 1.0f);
@@ -799,8 +800,8 @@ void Editor::DrawAnimatorLabels(const hyko::Camera& camera) {
         }
         const hyko::Scene::WorldTransform world = m_Scene.GetWorldTransform(entity.id);
         const float lift = std::abs(world.scale.y) * 0.65f + 0.2f;
-        const glm::vec2 measured = m_Font->Measure(entity.animator->current, 0.35f, hyko::TextAlign::Center);
-        m_Font->Draw(
+        const glm::vec2 measured = font->Measure(entity.animator->current, 0.35f, hyko::TextAlign::Center);
+        font->Draw(
             m_Renderer,
             entity.animator->current,
             glm::vec2(world.position.x, world.position.y + lift - measured.y * 0.35f),

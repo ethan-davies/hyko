@@ -2,6 +2,8 @@
 
 #include "EditorUtil.h"
 
+#include "NativeFileDialog.h"
+
 #include "hyko/AssetPath.h"
 #include "hyko/Mesh.h"
 #include "hyko/Shader.h"
@@ -445,12 +447,30 @@ void DrawAnimatorEditor(hyko::AnimatorComponent& animator, const hyko::SpriteAss
     }
 }
 
+void EditTextDecoration(float& outline, glm::vec4& outlineColor, glm::vec2& shadowOffset, glm::vec4& shadowColor) {
+    DragInputFloat("outline", "Outline", &outline, 0.005f, 0.0f, 2.0f, "%.3f");
+    outline = std::max(outline, 0.0f);
+    if (outline > 0.0f) {
+        float color[4] = {outlineColor.r, outlineColor.g, outlineColor.b, outlineColor.a};
+        if (ImGui::ColorEdit4("Outline Color", color, ImGuiColorEditFlags_AlphaBar)) {
+            outlineColor = glm::vec4(color[0], color[1], color[2], color[3]);
+        }
+    }
+    ImGui::TextUnformatted("Shadow");
+    DragAxes("shadow", &shadowOffset.x, 0.005f, -4.0f, 4.0f);
+    float shadow[4] = {shadowColor.r, shadowColor.g, shadowColor.b, shadowColor.a};
+    if (ImGui::ColorEdit4("Shadow Color", shadow, ImGuiColorEditFlags_AlphaBar)) {
+        shadowColor = glm::vec4(shadow[0], shadow[1], shadow[2], shadow[3]);
+    }
+}
+
 void DrawUiEditor(
     hyko::UiComponent& widget,
     const hyko::Aabb& parentBounds,
     const hyko::ResourceManager& resources,
     const std::function<void()>& openUiEditor,
-    const std::function<void()>& pickSprite) {
+    const std::function<void()>& pickSprite,
+    const std::function<void()>& browseFont) {
     if (openUiEditor && ImGui::Button("Open in UI Editor", ImVec2(-FLT_MIN, 0.0f))) {
         openUiEditor();
     }
@@ -540,6 +560,18 @@ void DrawUiEditor(
         if (ImGui::Combo("Text Align", &alignIdx, aligns, 3)) {
             widget.textAlign = static_cast<hyko::TextAlign>(alignIdx);
         }
+        ImGui::TextDisabled("Font: %s", widget.fontPath.empty() ? "(default)" : widget.fontPath.c_str());
+        if (browseFont && ImGui::SmallButton("Font...")) {
+            browseFont();
+        }
+        if (!widget.fontPath.empty()) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Default Font")) {
+                widget.fontPath.clear();
+                widget.font = {};
+            }
+        }
+        EditTextDecoration(widget.outline, widget.outlineColor, widget.shadowOffset, widget.shadowColor);
     }
 }
 
@@ -2315,13 +2347,82 @@ void Editor::DrawProperties() {
                     parentBounds,
                     m_Resources,
                     [this]() { m_UiEditor.Show(); },
-                    [this, id = entity->id]() { OpenSpritePickerForUi(id); });
+                    [this, id = entity->id]() { OpenSpritePickerForUi(id); },
+                    [this, id = entity->id]() {
+                        hyko::Entity* target = m_Scene.Find(id);
+                        if (target == nullptr || !target->ui) {
+                            return;
+                        }
+                        std::filesystem::path start = ProjectAssets();
+                        if (!target->ui->fontPath.empty()) {
+                            start = ResolveAsset(target->ui->fontPath).parent_path();
+                        }
+                        const std::optional<std::filesystem::path> picked = hyko::OpenNativeFile(
+                            {{"Font files (*.ttf;*.otf)", "*.ttf;*.otf"}},
+                            start);
+                        if (!picked) {
+                            return;
+                        }
+                        target->ui->fontPath = MakeAssetId(*picked);
+                        target->ui->font = m_Resources.LoadFont(ResolveAsset(target->ui->fontPath));
+                    });
                 EditBlendMode(entity->ui->blend);
                 EditShaderSurface(
                     entity->ui->shader.vertexPath,
                     entity->ui->shader.fragmentPath,
                     entity->ui->shader.shader,
                     entity->ui->shader.uniforms);
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->text) {
+            ImGui::PushID("Text");
+            const SectionMenu menu = DrawSectionHeader("Text", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::Text);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->text = hyko::TextComponent{};
+                }
+                hyko::TextComponent& label = *entity->text;
+                ImGui::TextUnformatted("Text");
+                EditText("##world-text", label.text, 256);
+                DragInputFloat("text-size", "Size", &label.size, 0.01f, 0.05f, 8.0f, "%.2f");
+                float color[4] = {label.color.r, label.color.g, label.color.b, label.color.a};
+                if (ImGui::ColorEdit4("Color", color, ImGuiColorEditFlags_AlphaBar)) {
+                    label.color = glm::vec4(color[0], color[1], color[2], color[3]);
+                }
+                const char* aligns[] = {"Left", "Center", "Right"};
+                int alignIdx = static_cast<int>(label.align);
+                if (ImGui::Combo("Align", &alignIdx, aligns, 3)) {
+                    label.align = static_cast<hyko::TextAlign>(alignIdx);
+                }
+                DrawSorting(label.sortingLayer, label.orderInLayer);
+                ImGui::Checkbox("Billboard", &label.billboard);
+                ImGui::TextDisabled("Font: %s", label.fontPath.empty() ? "(default)" : label.fontPath.c_str());
+                if (ImGui::SmallButton("Font...")) {
+                    std::filesystem::path start = ProjectAssets();
+                    if (!label.fontPath.empty()) {
+                        start = ResolveAsset(label.fontPath).parent_path();
+                    }
+                    const std::optional<std::filesystem::path> picked = hyko::OpenNativeFile(
+                        {{"Font files (*.ttf;*.otf)", "*.ttf;*.otf"}},
+                        start);
+                    if (picked) {
+                        label.fontPath = MakeAssetId(*picked);
+                        label.font = m_Resources.LoadFont(ResolveAsset(label.fontPath));
+                    }
+                }
+                if (!label.fontPath.empty()) {
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Default Font")) {
+                        label.fontPath.clear();
+                        label.font = {};
+                    }
+                }
+                EditTextDecoration(label.outline, label.outlineColor, label.shadowOffset, label.shadowColor);
+                EditBlendMode(label.blend);
             }
             ImGui::PopID();
         }
@@ -2517,6 +2618,12 @@ void Editor::DrawProperties() {
                 builtinListed = true;
                 if (ImGui::MenuItem("UI")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::Ui);
+                }
+            }
+            if (!entity->text && matches("Text")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Text")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::Text);
                 }
             }
             if (!entity->particles && matches("Particles")) {
@@ -2942,6 +3049,9 @@ void Editor::DrawLayers() {
                 ++usageCount;
             }
             if (ent.tilemap && ent.tilemap->sortingLayer == layer.name) {
+                ++usageCount;
+            }
+            if (ent.text && ent.text->sortingLayer == layer.name) {
                 ++usageCount;
             }
         }

@@ -66,6 +66,12 @@ hyko::SceneAssetLookup Editor::AssetLookup() {
         }
         return m_Resources.LoadSound(ResolveAsset(id));
     };
+    lookup.fontFromId = [this](std::string_view id) -> hyko::FontHandle {
+        if (id.empty()) {
+            return {};
+        }
+        return m_Resources.LoadFont(ResolveAsset(id));
+    };
     return lookup;
 }
 

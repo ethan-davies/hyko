@@ -644,6 +644,9 @@ struct HykoHost {
     void (*playParticles)(void* user, EntityId id) = nullptr;
     void (*stopParticles)(void* user, EntityId id) = nullptr;
     void (*burstParticles)(void* user, EntityId id, int count) = nullptr;
+    // World-space text. Appended so older hosts leave these null.
+    void (*setText)(void* user, EntityId id, const char* text) = nullptr;
+    const char* (*getText)(void* user, EntityId id) = nullptr;
 };
 
 struct HykoContact2D {
@@ -991,6 +994,9 @@ public:
 
     bool UiClicked(EntityId id) const;
     void SetUiText(EntityId id, std::string_view text) const;
+    // World-space text on an entity that already has a text component.
+    void SetText(EntityId id, std::string_view text) const;
+    std::string Text(EntityId id) const;
     void SetUiValue(EntityId id, float value) const;
     std::string UiText(EntityId id) const;
     float UiValue(EntityId id) const;
@@ -2016,6 +2022,18 @@ inline void Context::SetUiText(EntityId id, std::string_view text) const {
     }
     const std::string copy = Arg(text);
     m_Host->setUiText(m_Host->user, id, copy.c_str());
+}
+
+inline void Context::SetText(EntityId id, std::string_view text) const {
+    if (m_Host == nullptr || m_Host->setText == nullptr) {
+        return;
+    }
+    const std::string copy = Arg(text);
+    m_Host->setText(m_Host->user, id, copy.c_str());
+}
+
+inline std::string Context::Text(EntityId id) const {
+    return Text(m_Host != nullptr ? m_Host->getText : nullptr, id);
 }
 
 inline void Context::SetUiValue(EntityId id, float value) const {

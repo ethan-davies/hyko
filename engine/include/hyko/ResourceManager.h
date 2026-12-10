@@ -11,12 +11,13 @@
 
 namespace hyko {
 
+class Font;
 class Shader;
 class Sound;
 class SpriteAsset;
 class Texture;
 
-// Owns textures, shaders, sounds, sprites, and meshes. Callers keep handles.
+// Owns textures, shaders, sounds, sprites, meshes, and fonts. Callers keep handles.
 // Get returns null when the handle is null or the asset has been unloaded.
 // That pointer is valid only until Unload of the same slot.
 class ResourceManager {
@@ -49,6 +50,10 @@ public:
     Sound* Get(SoundHandle handle);
     const Sound* Get(SoundHandle handle) const;
 
+    FontHandle LoadFont(const std::filesystem::path& path);
+    Font* Get(FontHandle handle);
+    const Font* Get(FontHandle handle) const;
+
     MeshHandle LoadMesh(const std::filesystem::path& path);
     // Cached built-in. The same primitive always returns the same handle.
     MeshHandle Primitive(MeshPrimitive kind);
@@ -60,6 +65,7 @@ public:
     void Unload(SoundHandle handle);
     void Unload(SpriteHandle handle);
     void Unload(MeshHandle handle);
+    void Unload(FontHandle handle);
 
     struct ResourceCounts {
         std::size_t textures = 0;
@@ -67,6 +73,7 @@ public:
         std::size_t shaders = 0;
         std::size_t sounds = 0;
         std::size_t meshes = 0;
+        std::size_t fonts = 0;
     };
 
     ResourceCounts Counts() const;
