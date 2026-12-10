@@ -8,6 +8,7 @@
 #include "hyko/Camera.h"
 #include "hyko/Frustum.h"
 #include "hyko/Mesh.h"
+#include "hyko/PhysicsWorld3D.h"
 #include "hyko/Renderer2D.h"
 #include "hyko/Renderer3D.h"
 #include "hyko/ResourceManager.h"
@@ -602,6 +603,12 @@ bool Scene::AddComponent(EntityId id, ComponentType type) {
         }
         entity->skybox = SkyboxComponent{};
         return true;
+    case ComponentType::Camera3DController:
+        if (entity->camera3D) {
+            return false;
+        }
+        entity->camera3D = Camera3DControllerComponent{};
+        return true;
     }
     return false;
 }
@@ -793,6 +800,12 @@ bool Scene::RemoveComponent(EntityId id, ComponentType type) {
             return false;
         }
         entity->skybox.reset();
+        return true;
+    case ComponentType::Camera3DController:
+        if (!entity->camera3D) {
+            return false;
+        }
+        entity->camera3D.reset();
         return true;
     }
     return false;
@@ -1183,7 +1196,7 @@ bool SameEntity(const Entity& a, const Entity& b) {
     if (!SameOptional(a.camera, b.camera)) {
         return false;
     }
-    if (a.camera2D != b.camera2D || a.light2D != b.light2D || a.shadowCaster2D != b.shadowCaster2D) {
+    if (a.camera2D != b.camera2D || a.camera3D != b.camera3D || a.light2D != b.light2D || a.shadowCaster2D != b.shadowCaster2D) {
         return false;
     }
     if (a.particles.has_value() != b.particles.has_value() || (a.particles && !(*a.particles == *b.particles))) {
@@ -1293,6 +1306,16 @@ std::vector<CameraPass> Scene::CameraPasses(int framebufferWidth, int framebuffe
                 const float ppu = entity.camera2D->pixelsPerUnit;
                 camPos.x = std::round(camPos.x * ppu) / ppu;
                 camPos.y = std::round(camPos.y * ppu) / ppu;
+            }
+        }
+        if (entity.camera3D) {
+            camPos += camRot * entity.camera3D->shakeOffset;
+            const glm::vec3& euler = entity.camera3D->shakeEuler;
+            if (euler.x != 0.0f || euler.y != 0.0f || euler.z != 0.0f) {
+                const glm::quat shake = glm::angleAxis(euler.y, glm::vec3(0.0f, 1.0f, 0.0f)) *
+                    glm::angleAxis(euler.x, glm::vec3(1.0f, 0.0f, 0.0f)) *
+                    glm::angleAxis(euler.z, glm::vec3(0.0f, 0.0f, 1.0f));
+                camRot = camRot * shake;
             }
         }
         Ranked item;
@@ -1494,47 +1517,101 @@ void Scene::Update(
     const ViewportPointer& pointer,
     const ActionMap* actions,
     const Camera* view,
-    EventBus* events) {
+    EventBus* events,
+    const PhysicsWorld3D* physics) {
     m_Pointer = pointer;
     if (dt < 0.0f) {
         dt = 0.0f;
     }
 
-    AdvanceAnimators();
+    AdvanceAnimators(dt, resources);
 
     for (Entity& entity : m_Entities) {
-        if (!entity.sprite || entity.sprite->asset.IsNull() || entity.sprite->animation.empty() ||
-            !IsActiveInHierarchy(entity.id)) {
+        if (!entity.sprite || entity.sprite->asset.IsNull() || !IsActiveInHierarchy(entity.id)) {
             continue;
         }
         SpriteComponent& sprite = *entity.sprite;
+        if (sprite.animation.empty() && sprite.blendAnimation.empty()) {
+            continue;
+        }
         const SpriteAsset* asset = resources.Get(sprite.asset);
-        if (asset == nullptr) {
+        if (asset == nullptr || dt <= 0.0f) {
             continue;
         }
-        const SpriteClip* clip = asset->FindClip(sprite.animation);
-        if (clip == nullptr || clip->frames.empty()) {
-            continue;
+        float speed = 1.0f;
+        bool loop = true;
+        float blendSpeed = entity.animator ? entity.animator->previousSpeed : 1.0f;
+        bool blendLoop = entity.animator ? entity.animator->previousLoop : true;
+        if (entity.animator) {
+            for (const AnimatorState& state : entity.animator->states) {
+                if (state.name == entity.animator->current) {
+                    speed = state.speed;
+                    loop = state.loop;
+                    break;
+                }
+            }
         }
-        const float fps = sprite.framesPerSecond > 0.0f ? sprite.framesPerSecond : clip->framesPerSecond;
-        if (fps <= 0.0f || dt <= 0.0f) {
-            continue;
+        const auto advance = [](int& frame, float& accumulator, const SpriteClip* clip, float step, bool looping) {
+            if (clip == nullptr || clip->frames.empty() || step <= 0.0f) {
+                return;
+            }
+            const float fps = clip->framesPerSecond;
+            if (fps <= 0.0f) {
+                return;
+            }
+            const int count = static_cast<int>(clip->frames.size());
+            if (frame < 0) {
+                frame = 0;
+            }
+            if (!looping && frame >= count - 1) {
+                frame = count - 1;
+                accumulator = 0.0f;
+                return;
+            }
+            accumulator += step;
+            const float frameDuration = 1.0f / fps;
+            while (accumulator >= frameDuration) {
+                accumulator -= frameDuration;
+                if (frame + 1 >= count) {
+                    if (looping) {
+                        frame = 0;
+                    } else {
+                        frame = count - 1;
+                        accumulator = 0.0f;
+                        break;
+                    }
+                } else {
+                    ++frame;
+                }
+            }
+        };
+        if (!sprite.animation.empty()) {
+            const SpriteClip* clip = asset->FindClip(sprite.animation);
+            const float fps = sprite.framesPerSecond > 0.0f
+                ? sprite.framesPerSecond
+                : (clip != nullptr ? clip->framesPerSecond : 0.0f);
+            if (clip != nullptr && fps > 0.0f) {
+                SpriteClip paced = *clip;
+                paced.framesPerSecond = fps;
+                advance(sprite.frame, sprite.accumulator, &paced, dt * std::max(speed, 0.0f), loop);
+            }
         }
-
-        sprite.accumulator += dt;
-        const float frameDuration = 1.0f / fps;
-        const int count = static_cast<int>(clip->frames.size());
-        while (sprite.accumulator >= frameDuration) {
-            sprite.accumulator -= frameDuration;
-            sprite.frame = (sprite.frame + 1) % count;
-        }
-        if (sprite.frame < 0) {
-            sprite.frame = 0;
+        if (!sprite.blendAnimation.empty() && sprite.blendWeight < 1.0f) {
+            const SpriteClip* clip = asset->FindClip(sprite.blendAnimation);
+            const float fps = sprite.framesPerSecond > 0.0f
+                ? sprite.framesPerSecond
+                : (clip != nullptr ? clip->framesPerSecond : 0.0f);
+            if (clip != nullptr && fps > 0.0f) {
+                SpriteClip paced = *clip;
+                paced.framesPerSecond = fps;
+                advance(sprite.blendFrame, sprite.blendAccumulator, &paced, dt * std::max(blendSpeed, 0.0f), blendLoop);
+            }
         }
     }
 
     SimulateParticles(dt);
     UpdateCamera2D(dt, view);
+    UpdateCamera3D(dt, physics);
     UpdateUi(actions, view, events);
 }
 
@@ -1561,11 +1638,19 @@ bool Scene::AddCameraShake(EntityId cameraEntity, float trauma) {
             }
         }
     }
-    if (target == nullptr || !target->camera2D) {
+    if (target == nullptr || (!target->camera2D && !target->camera3D)) {
         return false;
     }
-    target->camera2D->trauma = std::clamp(target->camera2D->trauma + trauma, 0.0f, 1.0f);
-    return true;
+    bool applied = false;
+    if (target->camera2D) {
+        target->camera2D->trauma = std::clamp(target->camera2D->trauma + trauma, 0.0f, 1.0f);
+        applied = true;
+    }
+    if (target->camera3D) {
+        target->camera3D->trauma = std::clamp(target->camera3D->trauma + trauma, 0.0f, 1.0f);
+        applied = true;
+    }
+    return applied;
 }
 
 void Scene::UpdateCamera2D(float dt, const Camera* view) {
@@ -1660,6 +1745,124 @@ void Scene::UpdateCamera2D(float dt, const Camera* view) {
         } else {
             ctrl.shakeOffset = glm::vec2(0.0f);
             ctrl.shakeAngleRadians = 0.0f;
+        }
+    }
+}
+
+void Scene::UpdateCamera3D(float dt, const PhysicsWorld3D* physics) {
+    if (dt <= 0.0f) {
+        return;
+    }
+    const auto dampAngle = [dt](float current, float desired, float smooth) {
+        float delta = std::fmod(desired - current, 360.0f);
+        if (delta > 180.0f) {
+            delta -= 360.0f;
+        }
+        if (delta < -180.0f) {
+            delta += 360.0f;
+        }
+        if (smooth <= 0.0f) {
+            return current + delta;
+        }
+        const float alpha = 1.0f - std::exp(-dt / smooth);
+        return current + delta * alpha;
+    };
+
+    for (Entity& entity : m_Entities) {
+        if (!entity.camera3D || !entity.transform || !IsActiveInHierarchy(entity.id)) {
+            continue;
+        }
+        Camera3DControllerComponent& ctrl = *entity.camera3D;
+        const float pitchMin = std::min(ctrl.minPitchDegrees, ctrl.maxPitchDegrees);
+        const float pitchMax = std::max(ctrl.minPitchDegrees, ctrl.maxPitchDegrees);
+        const float distanceMin = std::min(ctrl.minDistance, ctrl.maxDistance);
+        const float distanceMax = std::max(ctrl.minDistance, ctrl.maxDistance);
+        ctrl.pitchDegrees = std::clamp(ctrl.pitchDegrees, pitchMin, pitchMax);
+        ctrl.distance = std::clamp(ctrl.distance, distanceMin, distanceMax);
+
+        const bool look = ctrl.mouseLook && m_Pointer.over &&
+            (ctrl.mode == Camera3DMode::FirstPerson || !ctrl.requireRightMouse || m_Pointer.right);
+        if (look) {
+            ctrl.yawDegrees += m_Pointer.mouseDelta.x * ctrl.mouseSensitivity;
+            ctrl.pitchDegrees = std::clamp(ctrl.pitchDegrees + m_Pointer.mouseDelta.y * ctrl.mouseSensitivity, pitchMin, pitchMax);
+        }
+        if (ctrl.mode == Camera3DMode::ThirdPerson && m_Pointer.over && m_Pointer.scrollY != 0.0f) {
+            ctrl.distance = std::clamp(ctrl.distance - m_Pointer.scrollY * ctrl.zoomStep, distanceMin, distanceMax);
+        }
+
+        glm::vec3 pivot = ctrl.smoothedPivot;
+        if (ctrl.target != kNullEntity) {
+            const Entity* target = Find(ctrl.target);
+            if (target != nullptr && IsActiveInHierarchy(target->id)) {
+                const WorldTransform targetWorld = GetWorldTransform(target->id);
+                const glm::vec3 offset = ctrl.mode == Camera3DMode::FirstPerson ? ctrl.eyeOffset : ctrl.pivotOffset;
+                pivot = targetWorld.position + targetWorld.rotation * offset;
+            }
+        } else if (!ctrl.hasPose) {
+            pivot = GetWorldTransform(entity.id).position;
+        }
+
+        if (!ctrl.hasPose) {
+            ctrl.smoothedPivot = pivot;
+            ctrl.smoothedYaw = ctrl.yawDegrees;
+            ctrl.smoothedPitch = ctrl.pitchDegrees;
+            ctrl.currentDistance = ctrl.distance;
+            ctrl.hasPose = true;
+        } else {
+            const float positionAlpha = ctrl.positionSmoothTime <= 0.0f ? 1.0f : 1.0f - std::exp(-dt / ctrl.positionSmoothTime);
+            ctrl.smoothedPivot = glm::mix(ctrl.smoothedPivot, pivot, positionAlpha);
+            ctrl.smoothedYaw = dampAngle(ctrl.smoothedYaw, ctrl.yawDegrees, ctrl.rotationSmoothTime);
+            ctrl.smoothedPitch = dampAngle(ctrl.smoothedPitch, ctrl.pitchDegrees, ctrl.rotationSmoothTime);
+        }
+
+        const glm::quat lookRotation = glm::angleAxis(glm::radians(ctrl.smoothedYaw), glm::vec3(0.0f, 1.0f, 0.0f)) *
+            glm::angleAxis(glm::radians(-ctrl.smoothedPitch), glm::vec3(1.0f, 0.0f, 0.0f));
+        const glm::vec3 forward = lookRotation * glm::vec3(0.0f, 0.0f, -1.0f);
+
+        float desiredDistance = ctrl.distance;
+        if (ctrl.mode == Camera3DMode::ThirdPerson && ctrl.collisionPullback && physics != nullptr) {
+            const glm::vec3 translation = -forward * ctrl.distance;
+            const float length = glm::length(translation);
+            if (length > 1.0e-4f) {
+                const PhysicsWorld3D::RayHit hit = physics->SphereCast(
+                    ctrl.smoothedPivot,
+                    std::max(ctrl.collisionRadius, 0.0f),
+                    translation,
+                    ctrl.collisionMask);
+                if (hit.hit) {
+                    const float allowed = std::max(0.05f, hit.fraction * length - std::max(ctrl.collisionRadius, 0.0f));
+                    desiredDistance = std::min(ctrl.distance, allowed);
+                }
+            }
+        }
+        const float distanceAlpha = ctrl.positionSmoothTime <= 0.0f ? 1.0f : 1.0f - std::exp(-dt / ctrl.positionSmoothTime);
+        ctrl.currentDistance = glm::mix(ctrl.currentDistance, desiredDistance, distanceAlpha);
+
+        glm::vec3 position = ctrl.smoothedPivot;
+        if (ctrl.mode == Camera3DMode::ThirdPerson) {
+            position = ctrl.smoothedPivot - forward * ctrl.currentDistance;
+        }
+        const glm::mat4 world = glm::translate(glm::mat4(1.0f), position) * glm::mat4_cast(lookRotation);
+        SetWorldTransform(entity.id, world);
+
+        if (ctrl.trauma > 0.0f) {
+            ctrl.shakeTime += dt;
+            const float shake = ctrl.trauma * ctrl.trauma;
+            const float t = ctrl.shakeTime * std::max(0.0f, ctrl.shakeFrequency);
+            const float nx = std::sin(t * 1.0f) * 0.6f + std::sin(t * 2.37f + 1.3f) * 0.4f;
+            const float ny = std::cos(t * 1.13f + 0.7f) * 0.6f + std::sin(t * 2.71f + 2.1f) * 0.4f;
+            const float nz = std::sin(t * 1.67f + 0.4f) * 0.6f + std::cos(t * 2.11f + 1.7f) * 0.4f;
+            const float na = std::sin(t * 1.41f + 3.1f) * 0.6f + std::cos(t * 2.19f + 0.5f) * 0.4f;
+            ctrl.shakeOffset = glm::vec3(nx, ny, nz) * (ctrl.maxShakeOffset * shake);
+            ctrl.shakeEuler = glm::vec3(na, nz, nx) * (glm::radians(ctrl.maxShakeAngleDegrees) * shake);
+            ctrl.trauma = std::max(0.0f, ctrl.trauma - std::max(0.0f, ctrl.traumaDecay) * dt);
+            if (ctrl.trauma <= 0.0f) {
+                ctrl.shakeOffset = glm::vec3(0.0f);
+                ctrl.shakeEuler = glm::vec3(0.0f);
+            }
+        } else {
+            ctrl.shakeOffset = glm::vec3(0.0f);
+            ctrl.shakeEuler = glm::vec3(0.0f);
         }
     }
 }
@@ -1771,6 +1974,7 @@ void Scene::RenderMeshes(Renderer3D& renderer, ResourceManager& resources) const
         const Shader* shader = nullptr;
         DrawOrder order;
         Aabb3 bounds;
+        std::vector<glm::mat4> bones;
     };
 
     const Camera& camera = renderer.ViewCamera();
@@ -1829,6 +2033,50 @@ void Scene::RenderMeshes(Renderer3D& renderer, ResourceManager& resources) const
         item.order.id = entity.id;
         const glm::vec4 view = camera.View() * glm::vec4(sphere.center, 1.0f);
         item.order.viewDepth = -view.z;
+
+        const Skeleton& skeleton = mesh->GetSkeleton();
+        if (!skeleton.empty()) {
+            const auto wrap = [](float time, float duration, bool loop) {
+                if (!(duration > 0.0f)) {
+                    return std::max(0.0f, time);
+                }
+                if (!loop) {
+                    return std::clamp(time, 0.0f, duration);
+                }
+                time = std::fmod(time, duration);
+                if (time < 0.0f) {
+                    time += duration;
+                }
+                return time;
+            };
+            const AnimatorState* state = nullptr;
+            if (entity.animator) {
+                for (const AnimatorState& candidate : entity.animator->states) {
+                    if (candidate.name == entity.animator->current) {
+                        state = &candidate;
+                        break;
+                    }
+                }
+            }
+            const SkeletalClip* clip = state != nullptr ? skeleton.FindClip(state->clip) : nullptr;
+            std::vector<JointPose> pose;
+            if (clip == nullptr) {
+                SampleClip(skeleton, SkeletalClip{}, 0.0f, pose);
+            } else {
+                const bool loop = state->loop;
+                const float time = wrap(entity.animator->time, clip->duration, loop);
+                SampleClip(skeleton, *clip, time, pose);
+                if (entity.animator->blend < 1.0f && !entity.animator->previous.empty()) {
+                    if (const SkeletalClip* previous = skeleton.FindClip(entity.animator->previous)) {
+                        std::vector<JointPose> from;
+                        const float previousTime = wrap(entity.animator->previousTime, previous->duration, entity.animator->previousLoop);
+                        SampleClip(skeleton, *previous, previousTime, from);
+                        BlendJointPoses(from, pose, entity.animator->blend, pose);
+                    }
+                }
+            }
+            BuildBonePalette(skeleton, pose, item.bones);
+        }
         draws.push_back(std::move(item));
     }
 
@@ -1923,6 +2171,7 @@ void Scene::RenderMeshes(Renderer3D& renderer, ResourceManager& resources) const
         caster.mesh = item.mesh;
         caster.model = item.model;
         caster.bounds = item.bounds;
+        caster.bones = item.bones;
         casters.push_back(caster);
     }
     renderer.RenderShadows(casters);
@@ -1938,7 +2187,8 @@ void Scene::RenderMeshes(Renderer3D& renderer, ResourceManager& resources) const
             item.ao,
             item.emissive,
             item.shader,
-            item.order.transparent);
+            item.order.transparent,
+            item.bones);
     }
 }
 
@@ -2066,38 +2316,15 @@ void Scene::DrawTilemap(const Entity& entity, Renderer2D& renderer, const Resour
 
 void Scene::DrawSprite(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const {
     const SpriteComponent& sprite = *entity.sprite;
-    const Texture* texture = nullptr;
-    glm::vec2 uvMin = sprite.subTexture.uvMin;
-    glm::vec2 uvMax = sprite.subTexture.uvMax;
+    const SpriteAsset* asset = resources.Get(sprite.asset);
     glm::vec2 pivot(0.5f, 0.5f);
-    if (const SpriteAsset* asset = resources.Get(sprite.asset)) {
+    if (asset != nullptr) {
         pivot = asset->Metadata().pivot;
-        int index = sprite.frame;
-        if (!sprite.animation.empty()) {
-            const SpriteClip* clip = asset->FindClip(sprite.animation);
-            if (clip != nullptr && !clip->frames.empty()) {
-                const int count = static_cast<int>(clip->frames.size());
-                int cursor = sprite.frame % count;
-                if (cursor < 0) {
-                    cursor += count;
-                }
-                index = clip->frames[static_cast<std::size_t>(cursor)];
-            }
-        }
-        const TextureRegion region = asset->Frame(index);
-        texture = region.texture;
-        uvMin = region.uvMin;
-        uvMax = region.uvMax;
-    } else if (sprite.asset.IsNull()) {
-        texture = resources.Get(sprite.subTexture.texture);
     }
-
     if (sprite.flipX) {
-        std::swap(uvMin.x, uvMax.x);
         pivot.x = 1.0f - pivot.x;
     }
     if (sprite.flipY) {
-        std::swap(uvMin.y, uvMax.y);
         pivot.y = 1.0f - pivot.y;
     }
 
@@ -2114,7 +2341,62 @@ void Scene::DrawSprite(const Entity& entity, Renderer2D& renderer, const Resourc
         }
     }
 
-    renderer.DrawQuad(drawTransform, sprite.tint, texture, uvMin, uvMax);
+    const auto sample = [&](const std::string& animation, int frame, glm::vec2& uvMin, glm::vec2& uvMax, const Texture*& texture) {
+        uvMin = sprite.subTexture.uvMin;
+        uvMax = sprite.subTexture.uvMax;
+        texture = nullptr;
+        if (asset != nullptr) {
+            int index = frame;
+            if (!animation.empty()) {
+                const SpriteClip* clip = asset->FindClip(animation);
+                if (clip != nullptr && !clip->frames.empty()) {
+                    const int count = static_cast<int>(clip->frames.size());
+                    int cursor = frame % count;
+                    if (cursor < 0) {
+                        cursor += count;
+                    }
+                    index = clip->frames[static_cast<std::size_t>(cursor)];
+                }
+            }
+            const TextureRegion region = asset->Frame(index);
+            texture = region.texture;
+            uvMin = region.uvMin;
+            uvMax = region.uvMax;
+        } else if (sprite.asset.IsNull()) {
+            texture = resources.Get(sprite.subTexture.texture);
+        }
+        if (sprite.flipX) {
+            std::swap(uvMin.x, uvMax.x);
+        }
+        if (sprite.flipY) {
+            std::swap(uvMin.y, uvMax.y);
+        }
+    };
+
+    const float weight = std::clamp(sprite.blendWeight, 0.0f, 1.0f);
+    const bool fading = !sprite.blendAnimation.empty() && weight > 0.0f && weight < 1.0f;
+    if (!sprite.blendAnimation.empty() && weight < 1.0f) {
+        glm::vec2 uvMin(0.0f);
+        glm::vec2 uvMax(1.0f);
+        const Texture* texture = nullptr;
+        sample(sprite.blendAnimation, sprite.blendFrame, uvMin, uvMax, texture);
+        glm::vec4 tint = sprite.tint;
+        if (fading) {
+            tint.a *= 1.0f - weight;
+        }
+        renderer.DrawQuad(drawTransform, tint, texture, uvMin, uvMax);
+    }
+    if (sprite.blendAnimation.empty() || weight > 0.0f) {
+        glm::vec2 uvMin(0.0f);
+        glm::vec2 uvMax(1.0f);
+        const Texture* texture = nullptr;
+        sample(sprite.animation, sprite.frame, uvMin, uvMax, texture);
+        glm::vec4 tint = sprite.tint;
+        if (fading) {
+            tint.a *= weight;
+        }
+        renderer.DrawQuad(drawTransform, tint, texture, uvMin, uvMax);
+    }
 }
 
 void Scene::DrawShape(const Entity& entity, Renderer2D& renderer) const {
@@ -2579,9 +2861,23 @@ void Scene::BeginPlay() {
     for (Entity& entity : m_Entities) {
         if (entity.animator) {
             entity.animator->current.clear();
+            entity.animator->time = 0.0f;
+            entity.animator->previousTime = 0.0f;
+            entity.animator->previous.clear();
+            entity.animator->blend = 1.0f;
+            entity.animator->blendDuration = 0.0f;
+            entity.animator->blendElapsed = 0.0f;
+            entity.animator->previousLoop = true;
+            entity.animator->previousSpeed = 1.0f;
             for (AnimatorParameter& parameter : entity.animator->parameters) {
                 parameter.trigger = false;
             }
+        }
+        if (entity.sprite) {
+            entity.sprite->blendAnimation.clear();
+            entity.sprite->blendFrame = 0;
+            entity.sprite->blendAccumulator = 0.0f;
+            entity.sprite->blendWeight = 1.0f;
         }
         if (entity.ui) {
             entity.ui->hovered = false;
@@ -2597,6 +2893,14 @@ void Scene::BeginPlay() {
             entity.camera2D->shakeTime = 0.0f;
             entity.camera2D->shakeOffset = glm::vec2(0.0f);
             entity.camera2D->shakeAngleRadians = 0.0f;
+        }
+        if (entity.camera3D) {
+            entity.camera3D->trauma = 0.0f;
+            entity.camera3D->shakeTime = 0.0f;
+            entity.camera3D->shakeOffset = glm::vec3(0.0f);
+            entity.camera3D->shakeEuler = glm::vec3(0.0f);
+            entity.camera3D->hasPose = false;
+            entity.camera3D->currentDistance = entity.camera3D->distance;
         }
     }
 }
@@ -2673,7 +2977,21 @@ void Scene::UpdateAudio(AudioEngine& audio, const ResourceManager& resources, co
     }
 }
 
-void Scene::AdvanceAnimators() {
+void Scene::AdvanceAnimators(float dt, const ResourceManager& resources) {
+    const auto wrap = [](float time, float duration, bool loop) {
+        if (!(duration > 0.0f)) {
+            return std::max(0.0f, time);
+        }
+        if (!loop) {
+            return std::clamp(time, 0.0f, duration);
+        }
+        time = std::fmod(time, duration);
+        if (time < 0.0f) {
+            time += duration;
+        }
+        return time;
+    };
+
     for (Entity& entity : m_Entities) {
         if (!entity.animator || !IsActiveInHierarchy(entity.id)) {
             continue;
@@ -2712,6 +3030,22 @@ void Scene::AdvanceAnimators() {
         bool changed = false;
         if (taken != nullptr) {
             changed = taken->to != animator.current;
+            if (changed) {
+                animator.previous = state->clip;
+                animator.previousTime = animator.time;
+                animator.previousLoop = state->loop;
+                animator.previousSpeed = state->speed;
+                animator.time = 0.0f;
+                animator.blendElapsed = 0.0f;
+                animator.blendDuration = std::max(0.0f, taken->blendDuration);
+                animator.blend = animator.blendDuration > 0.0f ? 0.0f : 1.0f;
+                if (entity.sprite && animator.blend < 1.0f) {
+                    entity.sprite->blendAnimation = entity.sprite->animation;
+                    entity.sprite->blendFrame = entity.sprite->frame;
+                    entity.sprite->blendAccumulator = entity.sprite->accumulator;
+                    entity.sprite->blendWeight = 0.0f;
+                }
+            }
             animator.current = taken->to;
             for (const AnimatorCondition& condition : taken->conditions) {
                 if (condition.op != AnimatorCompare::True) {
@@ -2727,6 +3061,43 @@ void Scene::AdvanceAnimators() {
         const AnimatorState* landed = FindState(animator, animator.current);
         if (landed != nullptr) {
             ApplyClip(entity, landed->clip, changed || starting);
+        }
+
+        const float speed = landed != nullptr ? landed->speed : 1.0f;
+        animator.time += dt * std::max(speed, 0.0f);
+        if (animator.blendDuration > 0.0f && animator.blend < 1.0f) {
+            animator.blendElapsed += dt;
+            animator.blend = std::min(1.0f, animator.blendElapsed / animator.blendDuration);
+            animator.previousTime += dt * std::max(animator.previousSpeed, 0.0f);
+        } else {
+            animator.blend = 1.0f;
+        }
+
+        const Skeleton* skeleton = nullptr;
+        if (entity.mesh) {
+            if (const Mesh* mesh = resources.Get(entity.mesh->mesh)) {
+                if (!mesh->GetSkeleton().empty()) {
+                    skeleton = &mesh->GetSkeleton();
+                }
+            }
+        }
+        if (skeleton != nullptr && landed != nullptr) {
+            if (const SkeletalClip* clip = skeleton->FindClip(landed->clip)) {
+                animator.time = wrap(animator.time, clip->duration, landed->loop);
+            }
+        }
+        if (skeleton != nullptr && !animator.previous.empty()) {
+            if (const SkeletalClip* clip = skeleton->FindClip(animator.previous)) {
+                animator.previousTime = wrap(animator.previousTime, clip->duration, animator.previousLoop);
+            }
+        }
+        if (entity.sprite) {
+            entity.sprite->blendWeight = animator.blend;
+            if (animator.blend >= 1.0f) {
+                entity.sprite->blendAnimation.clear();
+                entity.sprite->blendFrame = 0;
+                entity.sprite->blendAccumulator = 0.0f;
+            }
         }
     }
 }

@@ -13,6 +13,7 @@
 #include <glm/mat3x3.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 
@@ -107,6 +108,17 @@ Renderer3D::Renderer3D(ResourceManager& resources, ShaderHandle shader)
     m_Directional.direction = glm::normalize(glm::vec3(-0.35f, -1.0f, -0.4f));
     m_PointShadowIndex.fill(-1);
     m_SpotShadowIndex.fill(-1);
+    glGenBuffers(1, &m_BoneUbo);
+    glBindBuffer(GL_UNIFORM_BUFFER, m_BoneUbo);
+    glBufferData(GL_UNIFORM_BUFFER, static_cast<GLsizeiptr>(sizeof(glm::mat4) * static_cast<std::size_t>(kMaxBones)), nullptr, GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_UNIFORM_BUFFER, 0);
+}
+
+Renderer3D::~Renderer3D() {
+    if (m_BoneUbo != 0) {
+        glDeleteBuffers(1, &m_BoneUbo);
+        m_BoneUbo = 0;
+    }
 }
 
 void Renderer3D::SetDirectionalLight(const DirectionalLight& light) {
@@ -181,8 +193,28 @@ void Renderer3D::DrawDepth(const Shader& shader, const glm::mat4& viewProjection
             continue;
         }
         shader.SetMat4("u_Model", caster.model);
+        ApplyBones(shader, caster.bones);
         caster.mesh->Draw();
     }
+}
+
+void Renderer3D::ApplyBones(const Shader& shader, std::span<const glm::mat4> bones) const {
+    shader.BindUniformBlock("BonePalette", 0);
+    const bool skinned = !bones.empty();
+    shader.SetInt("u_Skinned", skinned ? 1 : 0);
+    if (m_BoneUbo == 0) {
+        return;
+    }
+    std::array<glm::mat4, kMaxBones> palette;
+    palette.fill(glm::mat4(1.0f));
+    const std::size_t count = std::min(bones.size(), palette.size());
+    for (std::size_t index = 0; index < count; ++index) {
+        palette[index] = bones[index];
+    }
+    glBindBuffer(GL_UNIFORM_BUFFER, m_BoneUbo);
+    glBufferSubData(GL_UNIFORM_BUFFER, 0, static_cast<GLsizeiptr>(sizeof(palette)), palette.data());
+    glBindBuffer(GL_UNIFORM_BUFFER, 0);
+    glBindBufferBase(GL_UNIFORM_BUFFER, 0, m_BoneUbo);
 }
 
 void Renderer3D::RenderShadows(std::span<const ShadowCaster> casters) {
@@ -397,7 +429,8 @@ void Renderer3D::Draw(
     const Texture* ao,
     const Texture* emissive,
     const Shader* shader,
-    bool transparent) {
+    bool transparent,
+    std::span<const glm::mat4> bones) {
     if (!m_Active || mesh.IndexCount() == 0) {
         return;
     }
@@ -421,6 +454,7 @@ void Renderer3D::Draw(
     ApplyMaterial(*program, material, albedo, normal, metallicRoughness, ao, emissive);
     program->SetMat4("u_Model", model);
     program->SetMat3("u_NormalMatrix", normalMatrix);
+    ApplyBones(*program, bones);
     mesh.Draw();
 }
 

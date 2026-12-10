@@ -9,15 +9,18 @@
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_inverse.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
 
 #include "stb_image.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <utility>
 
 namespace hyko {
@@ -332,7 +335,12 @@ void TakeMaterialMaps(const cgltf_primitive& primitive, const std::filesystem::p
     TakeTexture(material->emissive_texture.texture, directory, mesh.emissivePath, mesh.embeddedEmissive);
 }
 
-bool AppendPrimitive(const cgltf_primitive& primitive, const glm::mat4& world, const std::filesystem::path& directory, MeshData& mesh) {
+bool AppendPrimitive(
+    const cgltf_primitive& primitive,
+    const glm::mat4& world,
+    const std::filesystem::path& directory,
+    MeshData& mesh,
+    const cgltf_skin* skin) {
     if (primitive.type != cgltf_primitive_type_triangles) {
         return false;
     }
@@ -343,6 +351,9 @@ bool AppendPrimitive(const cgltf_primitive& primitive, const glm::mat4& world, c
     const cgltf_accessor* normals = FindAttribute(primitive, cgltf_attribute_type_normal, 0);
     const cgltf_accessor* uvs = FindAttribute(primitive, cgltf_attribute_type_texcoord, 0);
     const cgltf_accessor* tangents = FindAttribute(primitive, cgltf_attribute_type_tangent, 0);
+    const cgltf_accessor* joints = skin != nullptr ? FindAttribute(primitive, cgltf_attribute_type_joints, 0) : nullptr;
+    const cgltf_accessor* weights = skin != nullptr ? FindAttribute(primitive, cgltf_attribute_type_weights, 0) : nullptr;
+    const cgltf_size jointCount = skin != nullptr ? skin->joints_count : 0;
 
     glm::mat3 normalMatrix(1.0f);
     const glm::mat3 linear(world);
@@ -397,6 +408,26 @@ bool AppendPrimitive(const cgltf_primitive& primitive, const glm::mat4& world, c
                 mesh.vertices.back().tangent = glm::vec4(tangent, handedness);
             }
         }
+        if (skin != nullptr) {
+            cgltf_uint ids[4] = {0, 0, 0, 0};
+            cgltf_float weight[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            if (joints != nullptr && index < joints->count) {
+                cgltf_accessor_read_uint(joints, index, ids, 4);
+            }
+            if (weights != nullptr && index < weights->count) {
+                cgltf_accessor_read_float(weights, index, weight, 4);
+            }
+            glm::uvec4 jointIds(0);
+            glm::vec4 jointWeights(0.0f);
+            for (int channel = 0; channel < 4; ++channel) {
+                if (ids[channel] < jointCount) {
+                    jointIds[channel] = ids[channel];
+                    jointWeights[channel] = weight[channel];
+                }
+            }
+            mesh.vertices.back().joints = jointIds;
+            mesh.vertices.back().weights = jointWeights;
+        }
     }
 
     const std::size_t indexBegin = mesh.indices.size();
@@ -428,7 +459,7 @@ void VisitNode(const cgltf_node* node, const std::filesystem::path& directory, M
         cgltf_node_transform_world(node, raw);
         const glm::mat4 world = FromCgltf(raw);
         for (cgltf_size primitive = 0; primitive < node->mesh->primitives_count; ++primitive) {
-            AppendPrimitive(node->mesh->primitives[primitive], world, directory, mesh);
+            AppendPrimitive(node->mesh->primitives[primitive], world, directory, mesh, nullptr);
         }
     }
     for (cgltf_size child = 0; child < node->children_count; ++child) {
@@ -436,7 +467,556 @@ void VisitNode(const cgltf_node* node, const std::filesystem::path& directory, M
     }
 }
 
+int JointIndex(const cgltf_skin& skin, const cgltf_node* node) {
+    if (node == nullptr) {
+        return -1;
+    }
+    for (cgltf_size index = 0; index < skin.joints_count; ++index) {
+        if (skin.joints[index] == node) {
+            return static_cast<int>(index);
+        }
+    }
+    return -1;
+}
+
+void DecomposeMatrix(const glm::mat4& matrix, glm::vec3& translation, glm::quat& rotation, glm::vec3& scale) {
+    translation = glm::vec3(matrix[3]);
+    glm::vec3 columns[3] = {glm::vec3(matrix[0]), glm::vec3(matrix[1]), glm::vec3(matrix[2])};
+    scale = glm::vec3(glm::length(columns[0]), glm::length(columns[1]), glm::length(columns[2]));
+    for (int axis = 0; axis < 3; ++axis) {
+        if (scale[axis] > 1.0e-8f) {
+            columns[axis] /= scale[axis];
+        } else {
+            columns[axis] = glm::vec3(0.0f);
+            columns[axis][axis] = 1.0f;
+            scale[axis] = 1.0f;
+        }
+    }
+    rotation = glm::normalize(glm::quat_cast(glm::mat3(columns[0], columns[1], columns[2])));
+}
+
+void ReadNodeLocal(const cgltf_node* node, glm::vec3& translation, glm::quat& rotation, glm::vec3& scale) {
+    translation = glm::vec3(0.0f);
+    rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    scale = glm::vec3(1.0f);
+    if (node == nullptr) {
+        return;
+    }
+    if (node->has_matrix) {
+        DecomposeMatrix(FromCgltf(node->matrix), translation, rotation, scale);
+        return;
+    }
+    if (node->has_translation) {
+        translation = glm::vec3(node->translation[0], node->translation[1], node->translation[2]);
+    }
+    if (node->has_rotation) {
+        rotation = glm::quat(node->rotation[3], node->rotation[0], node->rotation[1], node->rotation[2]);
+        if (glm::dot(rotation, rotation) > 1.0e-8f) {
+            rotation = glm::normalize(rotation);
+        } else {
+            rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        }
+    }
+    if (node->has_scale) {
+        scale = glm::vec3(node->scale[0], node->scale[1], node->scale[2]);
+    }
+}
+
+glm::mat4 NodeWorld(const cgltf_node* node) {
+    if (node == nullptr) {
+        return glm::mat4(1.0f);
+    }
+    cgltf_float raw[16];
+    cgltf_node_transform_world(node, raw);
+    return FromCgltf(raw);
+}
+
+const cgltf_skin* ChooseSkin(const cgltf_data* data) {
+    if (data == nullptr || data->skins_count == 0) {
+        return nullptr;
+    }
+    if (data->skins_count > 1) {
+        Warn("Mesh has {} skins; loading the first skin with at most {} joints", data->skins_count, kMaxBones);
+    }
+    for (cgltf_size index = 0; index < data->skins_count; ++index) {
+        const cgltf_skin& skin = data->skins[index];
+        if (skin.joints_count == 0 || skin.joints == nullptr) {
+            continue;
+        }
+        if (skin.joints_count > static_cast<cgltf_size>(kMaxBones)) {
+            Warn(
+                "Skin has {} joints, above the limit of {}. Baking the bind pose instead",
+                skin.joints_count,
+                kMaxBones);
+            continue;
+        }
+        return &skin;
+    }
+    return nullptr;
+}
+
+const cgltf_node* FindSkinnedNode(const cgltf_data* data, const cgltf_skin* skin) {
+    if (data == nullptr || skin == nullptr) {
+        return nullptr;
+    }
+    for (cgltf_size index = 0; index < data->nodes_count; ++index) {
+        const cgltf_node& node = data->nodes[index];
+        if (node.skin == skin && node.mesh != nullptr) {
+            return &node;
+        }
+    }
+    return nullptr;
+}
+
+bool BuildSkeleton(const cgltf_skin* skin, const glm::mat4& meshBindWorld, Skeleton& skeleton) {
+    if (skin == nullptr || skin->joints == nullptr || skin->joints_count == 0) {
+        return false;
+    }
+    skeleton.joints.resize(skin->joints_count);
+    skeleton.meshBindWorld = meshBindWorld;
+    for (cgltf_size index = 0; index < skin->joints_count; ++index) {
+        const cgltf_node* node = skin->joints[index];
+        SkeletonJoint& joint = skeleton.joints[index];
+        if (node != nullptr && node->name != nullptr && node->name[0] != '\0') {
+            joint.name = node->name;
+        } else {
+            joint.name = "Joint" + std::to_string(index);
+        }
+        ReadNodeLocal(node, joint.translation, joint.rotation, joint.scale);
+        joint.parent = node != nullptr ? JointIndex(*skin, node->parent) : -1;
+        if (joint.parent < 0 && node != nullptr && node->parent != nullptr) {
+            joint.ancestorWorld = NodeWorld(node->parent);
+        }
+        bool haveBind = false;
+        if (skin->inverse_bind_matrices != nullptr && index < skin->inverse_bind_matrices->count) {
+            cgltf_float raw[16] = {};
+            if (cgltf_accessor_read_float(skin->inverse_bind_matrices, index, raw, 16)) {
+                joint.inverseBind = FromCgltf(raw);
+                haveBind = true;
+            }
+        }
+        if (!haveBind) {
+            const glm::mat4 jointWorld = NodeWorld(node);
+            const float det = glm::determinant(jointWorld);
+            joint.inverseBind = (std::abs(det) > 1.0e-8f ? glm::inverse(jointWorld) : glm::mat4(1.0f)) * meshBindWorld;
+        }
+    }
+    return true;
+}
+
+std::string UniqueClipName(const Skeleton& skeleton, std::string name) {
+    if (name.empty()) {
+        name = "Clip";
+    }
+    if (skeleton.FindClip(name) == nullptr) {
+        return name;
+    }
+    for (int suffix = 1; suffix < 1000; ++suffix) {
+        const std::string candidate = name + "." + std::to_string(suffix);
+        if (skeleton.FindClip(candidate) == nullptr) {
+            return candidate;
+        }
+    }
+    return name;
+}
+
+bool ReadChannel(const cgltf_animation_channel& channel, const cgltf_skin& skin, SkeletalChannel& out) {
+    if (channel.sampler == nullptr || channel.target_node == nullptr) {
+        return false;
+    }
+    const int joint = JointIndex(skin, channel.target_node);
+    if (joint < 0) {
+        return false;
+    }
+    SkeletalPath path = SkeletalPath::Translation;
+    int width = 3;
+    if (channel.target_path == cgltf_animation_path_type_translation) {
+        path = SkeletalPath::Translation;
+    } else if (channel.target_path == cgltf_animation_path_type_rotation) {
+        path = SkeletalPath::Rotation;
+        width = 4;
+    } else if (channel.target_path == cgltf_animation_path_type_scale) {
+        path = SkeletalPath::Scale;
+    } else {
+        return false;
+    }
+    const cgltf_animation_sampler* sampler = channel.sampler;
+    if (sampler->input == nullptr || sampler->output == nullptr || sampler->input->count == 0) {
+        return false;
+    }
+    SkeletalInterp interpolation = SkeletalInterp::Linear;
+    cgltf_size stride = 1;
+    if (sampler->interpolation == cgltf_interpolation_type_step) {
+        interpolation = SkeletalInterp::Step;
+    } else if (sampler->interpolation == cgltf_interpolation_type_cubic_spline) {
+        interpolation = SkeletalInterp::CubicSpline;
+        stride = 3;
+    }
+    if (sampler->output->count < sampler->input->count * stride) {
+        return false;
+    }
+
+    out.joint = joint;
+    out.path = path;
+    out.interpolation = interpolation;
+    out.keys.clear();
+    out.keys.reserve(sampler->input->count);
+    for (cgltf_size key = 0; key < sampler->input->count; ++key) {
+        SkeletalKeyframe frame;
+        cgltf_float time = 0.0f;
+        if (!cgltf_accessor_read_float(sampler->input, key, &time, 1)) {
+            return false;
+        }
+        frame.time = time;
+        const cgltf_size base = key * stride;
+        auto readValue = [&](cgltf_size element, glm::vec4& value) {
+            cgltf_float raw[4] = {0.0f, 0.0f, 0.0f, width == 4 ? 1.0f : 0.0f};
+            if (!cgltf_accessor_read_float(sampler->output, element, raw, static_cast<cgltf_size>(width))) {
+                return false;
+            }
+            value = glm::vec4(raw[0], raw[1], raw[2], width == 4 ? raw[3] : 0.0f);
+            return true;
+        };
+        if (stride == 3) {
+            if (!readValue(base, frame.inTangent) || !readValue(base + 1, frame.value) || !readValue(base + 2, frame.outTangent)) {
+                return false;
+            }
+        } else if (!readValue(base, frame.value)) {
+            return false;
+        }
+        out.keys.push_back(frame);
+    }
+    std::sort(out.keys.begin(), out.keys.end(), [](const SkeletalKeyframe& a, const SkeletalKeyframe& b) {
+        return a.time < b.time;
+    });
+    return !out.keys.empty();
+}
+
+void LoadClips(const cgltf_data* data, const cgltf_skin& skin, Skeleton& skeleton) {
+    if (data == nullptr) {
+        return;
+    }
+    for (cgltf_size index = 0; index < data->animations_count; ++index) {
+        const cgltf_animation& animation = data->animations[index];
+        SkeletalClip clip;
+        clip.name = UniqueClipName(skeleton, animation.name != nullptr ? animation.name : "");
+        for (cgltf_size channel = 0; channel < animation.channels_count; ++channel) {
+            SkeletalChannel parsed;
+            if (!ReadChannel(animation.channels[channel], skin, parsed)) {
+                continue;
+            }
+            clip.duration = std::max(clip.duration, parsed.keys.back().time);
+            clip.channels.push_back(std::move(parsed));
+        }
+        if (!clip.channels.empty()) {
+            skeleton.clips.push_back(std::move(clip));
+        }
+    }
+}
+
+void VisitSkinned(
+    const cgltf_node* node,
+    const cgltf_skin* skin,
+    const glm::mat4& toReference,
+    const std::filesystem::path& directory,
+    MeshData& mesh) {
+    if (node == nullptr || skin == nullptr) {
+        return;
+    }
+    if (node->mesh != nullptr) {
+        const bool otherSkin = node->skin != nullptr && node->skin != skin;
+        if (otherSkin) {
+            Warn("Skipping a mesh node bound to a different skin");
+        } else {
+            const glm::mat4 placed = toReference * NodeWorld(node);
+            const cgltf_skin* weights = node->skin == skin ? skin : nullptr;
+            for (cgltf_size primitive = 0; primitive < node->mesh->primitives_count; ++primitive) {
+                AppendPrimitive(node->mesh->primitives[primitive], placed, directory, mesh, weights);
+            }
+        }
+    }
+    for (cgltf_size child = 0; child < node->children_count; ++child) {
+        VisitSkinned(node->children[child], skin, toReference, directory, mesh);
+    }
+}
+
+void PadSkinnedBounds(MeshData& mesh) {
+    if (mesh.skeleton.empty() || mesh.vertices.empty()) {
+        return;
+    }
+    std::vector<JointPose> bind(mesh.skeleton.joints.size());
+    for (std::size_t index = 0; index < bind.size(); ++index) {
+        const SkeletonJoint& joint = mesh.skeleton.joints[index];
+        bind[index].translation = joint.translation;
+        bind[index].rotation = joint.rotation;
+        bind[index].scale = joint.scale;
+    }
+    std::vector<glm::mat4> worlds;
+    std::vector<char> ready(bind.size(), 0);
+    worlds.assign(bind.size(), glm::mat4(1.0f));
+    for (int pass = 0; pass < static_cast<int>(bind.size()); ++pass) {
+        bool progress = false;
+        for (std::size_t index = 0; index < bind.size(); ++index) {
+            if (ready[index] != 0) {
+                continue;
+            }
+            const int parent = mesh.skeleton.joints[index].parent;
+            if (parent >= 0 && (static_cast<std::size_t>(parent) >= bind.size() || ready[static_cast<std::size_t>(parent)] == 0)) {
+                continue;
+            }
+            const JointPose& pose = bind[index];
+            const glm::mat4 local = glm::translate(glm::mat4(1.0f), pose.translation) * glm::mat4_cast(pose.rotation) *
+                glm::scale(glm::mat4(1.0f), pose.scale);
+            if (parent >= 0) {
+                worlds[index] = worlds[static_cast<std::size_t>(parent)] * local;
+            } else {
+                worlds[index] = mesh.skeleton.joints[index].ancestorWorld * local;
+            }
+            ready[index] = 1;
+            progress = true;
+        }
+        if (!progress) {
+            break;
+        }
+    }
+
+    const float det = glm::determinant(mesh.skeleton.meshBindWorld);
+    const glm::mat4 toMesh = std::abs(det) > 1.0e-8f ? glm::inverse(mesh.skeleton.meshBindWorld) : glm::mat4(1.0f);
+    std::vector<glm::vec3> origins(bind.size());
+    for (std::size_t index = 0; index < bind.size(); ++index) {
+        origins[index] = glm::vec3(toMesh * worlds[index] * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+        mesh.bounds.min = glm::min(mesh.bounds.min, origins[index]);
+        mesh.bounds.max = glm::max(mesh.bounds.max, origins[index]);
+    }
+    float longest = 0.0f;
+    for (std::size_t index = 0; index < bind.size(); ++index) {
+        const int parent = mesh.skeleton.joints[index].parent;
+        if (parent < 0 || static_cast<std::size_t>(parent) >= origins.size()) {
+            continue;
+        }
+        longest = std::max(longest, glm::length(origins[index] - origins[static_cast<std::size_t>(parent)]));
+    }
+    if (longest > 0.0f) {
+        mesh.bounds.min -= glm::vec3(longest);
+        mesh.bounds.max += glm::vec3(longest);
+    }
+}
+
+bool LoadSkinned(const cgltf_data* data, const cgltf_skin* skin, const std::filesystem::path& directory, MeshData& mesh) {
+    const cgltf_node* reference = FindSkinnedNode(data, skin);
+    if (reference == nullptr) {
+        Warn("Skin has no mesh node; baking the bind pose");
+        return false;
+    }
+    const glm::mat4 meshBindWorld = NodeWorld(reference);
+    if (!BuildSkeleton(skin, meshBindWorld, mesh.skeleton)) {
+        return false;
+    }
+    const float det = glm::determinant(meshBindWorld);
+    const glm::mat4 toReference = std::abs(det) > 1.0e-8f ? glm::inverse(meshBindWorld) : glm::mat4(1.0f);
+    const cgltf_scene* scene = data->scene != nullptr ? data->scene : (data->scenes_count > 0 ? &data->scenes[0] : nullptr);
+    if (scene != nullptr) {
+        for (cgltf_size node = 0; node < scene->nodes_count; ++node) {
+            VisitSkinned(scene->nodes[node], skin, toReference, directory, mesh);
+        }
+    } else {
+        for (cgltf_size node = 0; node < data->nodes_count; ++node) {
+            if (data->nodes[node].parent == nullptr) {
+                VisitSkinned(&data->nodes[node], skin, toReference, directory, mesh);
+            }
+        }
+    }
+    LoadClips(data, *skin, mesh.skeleton);
+    return true;
+}
+
 }  // namespace
+
+const SkeletalClip* Skeleton::FindClip(std::string_view name) const {
+    for (const SkeletalClip& clip : clips) {
+        if (clip.name == name) {
+            return &clip;
+        }
+    }
+    return nullptr;
+}
+
+namespace {
+
+void WritePoseValue(JointPose& pose, SkeletalPath path, const glm::vec4& value) {
+    if (path == SkeletalPath::Translation) {
+        pose.translation = glm::vec3(value);
+        return;
+    }
+    if (path == SkeletalPath::Scale) {
+        pose.scale = glm::vec3(value);
+        return;
+    }
+    glm::quat rotation(value.w, value.x, value.y, value.z);
+    if (glm::dot(rotation, rotation) > 1.0e-8f) {
+        pose.rotation = glm::normalize(rotation);
+    } else {
+        pose.rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    }
+}
+
+glm::vec4 MixVec4(const glm::vec4& a, const glm::vec4& b, float t) {
+    return glm::mix(a, b, t);
+}
+
+glm::vec4 CubicValue(const SkeletalKeyframe& a, const SkeletalKeyframe& b, float time) {
+    const float span = b.time - a.time;
+    if (span <= 1.0e-8f) {
+        return a.value;
+    }
+    const float t = std::clamp((time - a.time) / span, 0.0f, 1.0f);
+    const float t2 = t * t;
+    const float t3 = t2 * t;
+    const glm::vec4 m0 = a.outTangent * span;
+    const glm::vec4 m1 = b.inTangent * span;
+    return (2.0f * t3 - 3.0f * t2 + 1.0f) * a.value + (t3 - 2.0f * t2 + t) * m0 + (-2.0f * t3 + 3.0f * t2) * b.value +
+        (t3 - t2) * m1;
+}
+
+void ApplyChannel(const SkeletalChannel& channel, float time, JointPose& pose) {
+    if (channel.keys.empty()) {
+        return;
+    }
+    if (channel.keys.size() == 1 || time <= channel.keys.front().time) {
+        WritePoseValue(pose, channel.path, channel.keys.front().value);
+        return;
+    }
+    if (time >= channel.keys.back().time) {
+        WritePoseValue(pose, channel.path, channel.keys.back().value);
+        return;
+    }
+    std::size_t upper = 1;
+    while (upper + 1 < channel.keys.size() && channel.keys[upper].time < time) {
+        ++upper;
+    }
+    const SkeletalKeyframe& a = channel.keys[upper - 1];
+    const SkeletalKeyframe& b = channel.keys[upper];
+    if (channel.interpolation == SkeletalInterp::Step || b.time <= a.time) {
+        WritePoseValue(pose, channel.path, a.value);
+        return;
+    }
+    if (channel.interpolation == SkeletalInterp::CubicSpline) {
+        glm::vec4 value = CubicValue(a, b, time);
+        if (channel.path == SkeletalPath::Rotation) {
+            const glm::quat rotation(value.w, value.x, value.y, value.z);
+            if (glm::dot(rotation, rotation) > 1.0e-8f) {
+                const glm::quat normalized = glm::normalize(rotation);
+                value = glm::vec4(normalized.x, normalized.y, normalized.z, normalized.w);
+            }
+        }
+        WritePoseValue(pose, channel.path, value);
+        return;
+    }
+    const float t = std::clamp((time - a.time) / (b.time - a.time), 0.0f, 1.0f);
+    if (channel.path == SkeletalPath::Rotation) {
+        const glm::quat from(a.value.w, a.value.x, a.value.y, a.value.z);
+        const glm::quat to(b.value.w, b.value.x, b.value.y, b.value.z);
+        const glm::quat mixed = glm::normalize(glm::slerp(glm::normalize(from), glm::normalize(to), t));
+        WritePoseValue(pose, channel.path, glm::vec4(mixed.x, mixed.y, mixed.z, mixed.w));
+        return;
+    }
+    WritePoseValue(pose, channel.path, MixVec4(a.value, b.value, t));
+}
+
+}  // namespace
+
+void SampleClip(const Skeleton& skeleton, const SkeletalClip& clip, float time, std::vector<JointPose>& local) {
+    local.resize(skeleton.joints.size());
+    for (std::size_t index = 0; index < skeleton.joints.size(); ++index) {
+        const SkeletonJoint& joint = skeleton.joints[index];
+        local[index].translation = joint.translation;
+        local[index].rotation = joint.rotation;
+        local[index].scale = joint.scale;
+    }
+    for (const SkeletalChannel& channel : clip.channels) {
+        if (channel.joint < 0 || static_cast<std::size_t>(channel.joint) >= local.size()) {
+            continue;
+        }
+        ApplyChannel(channel, time, local[static_cast<std::size_t>(channel.joint)]);
+    }
+}
+
+void BlendJointPoses(
+    std::span<const JointPose> from,
+    std::span<const JointPose> to,
+    float toWeight,
+    std::vector<JointPose>& out) {
+    const float weight = std::clamp(toWeight, 0.0f, 1.0f);
+    const std::size_t count = std::max(from.size(), to.size());
+    out.resize(count);
+    for (std::size_t index = 0; index < count; ++index) {
+        const JointPose& a = index < from.size() ? from[index] : JointPose{};
+        const JointPose& b = index < to.size() ? to[index] : JointPose{};
+        out[index].translation = glm::mix(a.translation, b.translation, weight);
+        out[index].scale = glm::mix(a.scale, b.scale, weight);
+        out[index].rotation = glm::normalize(glm::slerp(a.rotation, b.rotation, weight));
+    }
+}
+
+void BuildBonePalette(const Skeleton& skeleton, std::span<const JointPose> local, std::vector<glm::mat4>& palette) {
+    const std::size_t count = skeleton.joints.size();
+    palette.assign(count, glm::mat4(1.0f));
+    if (count == 0) {
+        return;
+    }
+    std::vector<glm::mat4> worlds(count, glm::mat4(1.0f));
+    std::vector<char> ready(count, 0);
+    for (int pass = 0; pass < static_cast<int>(count); ++pass) {
+        bool progress = false;
+        for (std::size_t index = 0; index < count; ++index) {
+            if (ready[index] != 0) {
+                continue;
+            }
+            const int parent = skeleton.joints[index].parent;
+            if (parent >= 0 && (static_cast<std::size_t>(parent) >= count || ready[static_cast<std::size_t>(parent)] == 0)) {
+                continue;
+            }
+            const JointPose pose = index < local.size() ? local[index] : JointPose{};
+            const glm::mat4 jointLocal = glm::translate(glm::mat4(1.0f), pose.translation) * glm::mat4_cast(pose.rotation) *
+                glm::scale(glm::mat4(1.0f), pose.scale);
+            if (parent >= 0) {
+                worlds[index] = worlds[static_cast<std::size_t>(parent)] * jointLocal;
+            } else {
+                worlds[index] = skeleton.joints[index].ancestorWorld * jointLocal;
+            }
+            ready[index] = 1;
+            progress = true;
+        }
+        if (!progress) {
+            break;
+        }
+    }
+    const float det = glm::determinant(skeleton.meshBindWorld);
+    const glm::mat4 toMesh = std::abs(det) > 1.0e-8f ? glm::inverse(skeleton.meshBindWorld) : glm::mat4(1.0f);
+    for (std::size_t index = 0; index < count; ++index) {
+        palette[index] = toMesh * worlds[index] * skeleton.joints[index].inverseBind;
+    }
+}
+
+glm::vec3 SkinPosition(
+    const glm::vec3& position,
+    const glm::uvec4& joints,
+    const glm::vec4& weights,
+    std::span<const glm::mat4> palette) {
+    const float sum = weights.x + weights.y + weights.z + weights.w;
+    if (sum <= 1.0e-8f || palette.empty()) {
+        return position;
+    }
+    const auto weighted = [&](std::uint32_t joint, float weight) {
+        if (weight == 0.0f || joint >= palette.size()) {
+            return glm::mat4(0.0f);
+        }
+        return palette[joint] * weight;
+    };
+    const glm::mat4 skin = weighted(joints.x, weights.x) + weighted(joints.y, weights.y) + weighted(joints.z, weights.z) +
+        weighted(joints.w, weights.w);
+    return glm::vec3(skin * glm::vec4(position, 1.0f));
+}
 
 const char* MeshPrimitiveName(MeshPrimitive kind) {
     switch (kind) {
@@ -552,15 +1132,25 @@ std::optional<MeshData> MeshData::TryLoad(const std::filesystem::path& path) {
 
     MeshData mesh;
     const std::filesystem::path directory = path.parent_path();
-    const cgltf_scene* scene = data->scene != nullptr ? data->scene : (data->scenes_count > 0 ? &data->scenes[0] : nullptr);
-    if (scene != nullptr) {
-        for (cgltf_size node = 0; node < scene->nodes_count; ++node) {
-            VisitNode(scene->nodes[node], directory, mesh);
+    const cgltf_skin* skin = ChooseSkin(data);
+    bool skinned = false;
+    if (skin != nullptr) {
+        skinned = LoadSkinned(data, skin, directory, mesh);
+        if (!skinned) {
+            mesh = MeshData{};
         }
-    } else {
-        for (cgltf_size node = 0; node < data->nodes_count; ++node) {
-            if (data->nodes[node].parent == nullptr) {
-                VisitNode(&data->nodes[node], directory, mesh);
+    }
+    if (!skinned) {
+        const cgltf_scene* scene = data->scene != nullptr ? data->scene : (data->scenes_count > 0 ? &data->scenes[0] : nullptr);
+        if (scene != nullptr) {
+            for (cgltf_size node = 0; node < scene->nodes_count; ++node) {
+                VisitNode(scene->nodes[node], directory, mesh);
+            }
+        } else {
+            for (cgltf_size node = 0; node < data->nodes_count; ++node) {
+                if (data->nodes[node].parent == nullptr) {
+                    VisitNode(&data->nodes[node], directory, mesh);
+                }
             }
         }
     }
@@ -569,6 +1159,9 @@ std::optional<MeshData> MeshData::TryLoad(const std::filesystem::path& path) {
         return std::nullopt;
     }
     mesh.RecalculateBounds();
+    if (skinned) {
+        PadSkinnedBounds(mesh);
+    }
     mesh.GenerateTangents();
     return mesh;
 }
@@ -660,6 +1253,7 @@ Mesh::Mesh(Mesh&& other) noexcept
     , m_Ebo(other.m_Ebo)
     , m_IndexCount(other.m_IndexCount)
     , m_Bounds(other.m_Bounds)
+    , m_Skeleton(std::move(other.m_Skeleton))
     , m_AlbedoPath(std::move(other.m_AlbedoPath))
     , m_Maps(other.m_Maps) {
     other.m_Vao = 0;
@@ -679,6 +1273,7 @@ Mesh& Mesh::operator=(Mesh&& other) noexcept {
     m_Ebo = other.m_Ebo;
     m_IndexCount = other.m_IndexCount;
     m_Bounds = other.m_Bounds;
+    m_Skeleton = std::move(other.m_Skeleton);
     m_AlbedoPath = std::move(other.m_AlbedoPath);
     m_Maps = other.m_Maps;
     other.m_Vao = 0;
@@ -737,11 +1332,16 @@ bool Mesh::Upload(const MeshData& data) {
     glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(offsetof(MeshVertex, uv)));
     glEnableVertexAttribArray(3);
     glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(offsetof(MeshVertex, tangent)));
+    glEnableVertexAttribArray(4);
+    glVertexAttribIPointer(4, 4, GL_UNSIGNED_INT, stride, reinterpret_cast<void*>(offsetof(MeshVertex, joints)));
+    glEnableVertexAttribArray(5);
+    glVertexAttribPointer(5, 4, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(offsetof(MeshVertex, weights)));
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 
     m_IndexCount = static_cast<std::uint32_t>(data.indices.size());
     m_Bounds = data.bounds;
+    m_Skeleton = data.skeleton;
     m_AlbedoPath = data.albedoPath;
     return true;
 }

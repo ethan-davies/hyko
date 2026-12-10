@@ -1,7 +1,10 @@
 #include "hyko/ResourceManager.h"
 #include "hyko/Scene.h"
 #include "hyko/SceneSerializer.h"
+#include "hyko/SpriteAsset.h"
+#include "hyko/Window.h"
 
+#include <cmath>
 #include <filesystem>
 #include <iostream>
 
@@ -122,7 +125,88 @@ void CheckRoundTrip() {
     CHECK(entity->animator->parameters.size() == 3);
     CHECK(entity->animator->parameters[0].number == 2.0f);
     CHECK(!entity->animator->parameters[2].trigger);
+    CHECK(entity->animator->states[0].loop);
+    CHECK(std::abs(entity->animator->states[0].speed - 1.0f) < 1.0e-4f);
+    CHECK(std::abs(entity->animator->states[0].transitions[0].blendDuration) < 1.0e-4f);
     std::filesystem::remove(path);
+
+    scene.Find(id)->animator->states[0].loop = false;
+    scene.Find(id)->animator->states[0].speed = 2.5f;
+    scene.Find(id)->animator->states[0].transitions[0].blendDuration = 0.35f;
+    CHECK(hyko::SaveScene(scene, path, lookup, color));
+    hyko::Scene authored;
+    CHECK(hyko::LoadScene(authored, path, lookup, loadedColor));
+    const hyko::AnimatorState& saved = authored.Find(id)->animator->states[0];
+    CHECK(!saved.loop);
+    CHECK(std::abs(saved.speed - 2.5f) < 1.0e-4f);
+    CHECK(std::abs(saved.transitions[0].blendDuration - 0.35f) < 1.0e-4f);
+    std::filesystem::remove(path);
+}
+
+void CheckCrossfade() {
+    hyko::ResourceManager resources;
+    hyko::Scene scene;
+    const hyko::EntityId id = MakeActor(scene);
+    scene.Find(id)->animator->states[0].transitions[0].blendDuration = 0.2f;
+    scene.Update(0.016f, resources);
+    CHECK(scene.Find(id)->animator->current == "Idle");
+    CHECK(scene.Find(id)->sprite->blendAnimation.empty());
+
+    Param(scene, id, "speed")->number = 1.0f;
+    scene.Update(0.016f, resources);
+    const hyko::Entity* blending = scene.Find(id);
+    CHECK(blending->animator->current == "Run");
+    CHECK(blending->animator->previous == "idle");
+    CHECK(blending->animator->blend > 0.0f && blending->animator->blend < 1.0f);
+    CHECK(blending->sprite->animation == "run");
+    CHECK(blending->sprite->blendAnimation == "idle");
+    CHECK(blending->sprite->blendWeight == blending->animator->blend);
+
+    scene.Update(1.0f, resources);
+    const hyko::Entity* settled = scene.Find(id);
+    CHECK(settled->animator->current == "Run");
+    CHECK(settled->animator->blend >= 1.0f);
+    CHECK(settled->sprite->animation == "run");
+    CHECK(settled->sprite->blendAnimation.empty());
+}
+
+void CheckHoldLastFrame() {
+    hyko::Window window(hyko::WindowProps{64, 64, "animator"});
+    hyko::ResourceManager resources;
+    const hyko::SpriteHandle handle = resources.CreateSprite(4, 4);
+    hyko::SpriteAsset* asset = resources.Get(handle);
+    CHECK(asset != nullptr);
+    if (asset == nullptr) {
+        return;
+    }
+    CHECK(asset->AddFrame());
+    CHECK(asset->AddFrame());
+    hyko::SpriteClip clip;
+    clip.name = "run";
+    clip.framesPerSecond = 10.0f;
+    clip.frames = {0, 1, 2};
+    asset->Clips().push_back(clip);
+
+    hyko::Scene scene;
+    const hyko::EntityId id = scene.CreateEntity("Actor");
+    CHECK(scene.AddComponent(id, hyko::ComponentType::Sprite));
+    CHECK(scene.AddComponent(id, hyko::ComponentType::Animator));
+    scene.Find(id)->sprite->asset = handle;
+    hyko::AnimatorComponent& animator = *scene.Find(id)->animator;
+    animator.entry = "Run";
+    animator.states.clear();
+    hyko::AnimatorState run;
+    run.name = "Run";
+    run.clip = "run";
+    run.loop = false;
+    run.speed = 1.0f;
+    animator.states.push_back(std::move(run));
+
+    scene.Update(1.0f, resources);
+    CHECK(scene.Find(id)->sprite->animation == "run");
+    CHECK(scene.Find(id)->sprite->frame == 2);
+    scene.Update(1.0f, resources);
+    CHECK(scene.Find(id)->sprite->frame == 2);
 }
 
 }  // namespace
@@ -130,6 +214,8 @@ void CheckRoundTrip() {
 int main() {
     CheckTransitions();
     CheckRoundTrip();
+    CheckCrossfade();
+    CheckHoldLastFrame();
     if (g_Failures != 0) {
         std::cerr << g_Failures << " animator checks failed\n";
         return 1;

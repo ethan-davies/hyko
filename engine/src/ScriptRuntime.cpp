@@ -3163,6 +3163,8 @@ int ScriptRuntime::Impl::HasComponent(EntityId id, int type) const {
         return entity->light3D.has_value() ? 1 : 0;
     case ComponentType::Skybox:
         return entity->skybox.has_value() ? 1 : 0;
+    case ComponentType::Camera3DController:
+        return entity->camera3D.has_value() ? 1 : 0;
     }
     return 0;
 }

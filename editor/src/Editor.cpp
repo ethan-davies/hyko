@@ -283,7 +283,7 @@ void Editor::Run() {
             m_Scripts.StepFixed(scaledDt, &m_Events);
             profile.physicsMs = elapsedMs(tPhysStart, Clock::now());
             const auto tSceneStart = Clock::now();
-            m_Scene.Update(scaledDt, m_Resources, pointer, &m_Actions, &gameView, &m_Events);
+            m_Scene.Update(scaledDt, m_Resources, pointer, &m_Actions, &gameView, &m_Events, m_Physics3D.get());
             m_Scene.UpdateAudio(m_Audio, m_Resources, gameView);
             profile.sceneUpdateMs = elapsedMs(tSceneStart, Clock::now());
         }
@@ -911,6 +911,12 @@ hyko::ViewportPointer Editor::PlayPointer() const {
     pointer.right = input.IsMouseButtonPressed(hyko::MouseButton::Right);
     pointer.middle = input.IsMouseButtonPressed(hyko::MouseButton::Middle);
     pointer.scrollY = m_PlayScrollY;
+    if (pointer.over) {
+        const ImGuiIO& io = ImGui::GetIO();
+        const float scaleX = static_cast<float>(width) / viewW;
+        const float scaleY = static_cast<float>(height) / viewH;
+        pointer.mouseDelta = glm::vec2(io.MouseDelta.x * scaleX, io.MouseDelta.y * scaleY);
+    }
     return pointer;
 }
 

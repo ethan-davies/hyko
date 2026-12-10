@@ -63,6 +63,12 @@ struct SpriteComponent {
     TextureHandle normalMap;
     // Direct texture for callers that are not using a sprite file. Ignored while `asset` resolves.
     SubTexture subTexture;
+    // Outgoing clip while an animator crossfade is in progress. Not saved.
+    std::string blendAnimation;
+    int blendFrame = 0;
+    float blendAccumulator = 0.0f;
+    // Weight of the current clip. 0 shows only the outgoing clip, 1 shows only the current clip.
+    float blendWeight = 1.0f;
 };
 
 enum class ShapeKind {
@@ -272,6 +278,8 @@ struct AnimatorCondition {
 
 struct AnimatorTransition {
     std::string to;
+    // Seconds to crossfade into `to`. 0 switches immediately.
+    float blendDuration = 0.0f;
     std::vector<AnimatorCondition> conditions;
 
     friend bool operator==(const AnimatorTransition&, const AnimatorTransition&) = default;
@@ -279,20 +287,34 @@ struct AnimatorTransition {
 
 struct AnimatorState {
     std::string name;
+    // Sprite clip name, or a skeletal clip name on the entity's mesh.
     std::string clip;
+    bool loop = true;
+    float speed = 1.0f;
     std::vector<AnimatorTransition> transitions;
 
     friend bool operator==(const AnimatorState&, const AnimatorState&) = default;
 };
 
-// Picks a sprite clip from parameters. `current` is runtime and is not saved.
+// Drives a sprite clip or a skeletal clip from the same parameters.
+// `current` and the playback fields are runtime and are not saved.
 struct AnimatorComponent {
     std::string entry = "Idle";
     std::string current;
     std::vector<AnimatorParameter> parameters;
     std::vector<AnimatorState> states;
+    float time = 0.0f;
+    float previousTime = 0.0f;
+    std::string previous;
+    float blend = 1.0f;
+    float blendDuration = 0.0f;
+    float blendElapsed = 0.0f;
+    bool previousLoop = true;
+    float previousSpeed = 1.0f;
 
-    friend bool operator==(const AnimatorComponent&, const AnimatorComponent&) = default;
+    bool operator==(const AnimatorComponent& other) const {
+        return entry == other.entry && current == other.current && parameters == other.parameters && states == other.states;
+    }
 };
 
 inline AnimatorComponent DefaultAnimator() {
@@ -702,6 +724,74 @@ struct Camera2DControllerComponent {
             maxShakeOffset == other.maxShakeOffset && maxShakeAngleDegrees == other.maxShakeAngleDegrees &&
             shakeFrequency == other.shakeFrequency && pixelPerfect == other.pixelPerfect &&
             pixelsPerUnit == other.pixelsPerUnit;
+    }
+};
+
+enum class Camera3DMode {
+    ThirdPerson,
+    FirstPerson,
+};
+
+// Orbit boom or first-person look. Runtime shake and smoothing are not saved.
+struct Camera3DControllerComponent {
+    Camera3DMode mode = Camera3DMode::ThirdPerson;
+    EntityId target = kNullEntity;
+    // Added in the target's local space. Third person orbits this point.
+    glm::vec3 pivotOffset{0.0f, 1.6f, 0.0f};
+    // First person sits here, in the target's local space.
+    glm::vec3 eyeOffset{0.0f, 1.6f, 0.0f};
+
+    // Yaw 0 looks down -Z. Positive pitch raises the camera and looks down.
+    float yawDegrees = 0.0f;
+    float pitchDegrees = 15.0f;
+    float minPitchDegrees = -80.0f;
+    float maxPitchDegrees = 80.0f;
+    float distance = 4.0f;
+    float minDistance = 0.5f;
+    float maxDistance = 20.0f;
+    // World units of boom change per wheel notch. Positive scroll moves closer.
+    float zoomStep = 0.5f;
+
+    bool mouseLook = true;
+    // Degrees per framebuffer pixel.
+    float mouseSensitivity = 0.15f;
+    // Third person looks while the right button is held. First person looks whenever the pointer is over the view.
+    bool requireRightMouse = true;
+
+    bool collisionPullback = true;
+    float collisionRadius = 0.2f;
+    std::uint32_t collisionMask = PhysicsLayer3D::World;
+
+    // Exponential damping. 0 snaps.
+    float positionSmoothTime = 0.08f;
+    float rotationSmoothTime = 0.05f;
+
+    float traumaDecay = 1.5f;
+    float maxShakeOffset = 0.25f;
+    float maxShakeAngleDegrees = 2.0f;
+    float shakeFrequency = 25.0f;
+
+    float trauma = 0.0f;
+    float shakeTime = 0.0f;
+    glm::vec3 shakeOffset{0.0f};
+    glm::vec3 shakeEuler{0.0f};
+    float currentDistance = 4.0f;
+    bool hasPose = false;
+    glm::vec3 smoothedPivot{0.0f};
+    float smoothedYaw = 0.0f;
+    float smoothedPitch = 0.0f;
+
+    bool operator==(const Camera3DControllerComponent& other) const {
+        return mode == other.mode && target == other.target && pivotOffset == other.pivotOffset &&
+            eyeOffset == other.eyeOffset && yawDegrees == other.yawDegrees && pitchDegrees == other.pitchDegrees &&
+            minPitchDegrees == other.minPitchDegrees && maxPitchDegrees == other.maxPitchDegrees &&
+            distance == other.distance && minDistance == other.minDistance && maxDistance == other.maxDistance &&
+            zoomStep == other.zoomStep && mouseLook == other.mouseLook && mouseSensitivity == other.mouseSensitivity &&
+            requireRightMouse == other.requireRightMouse && collisionPullback == other.collisionPullback &&
+            collisionRadius == other.collisionRadius && collisionMask == other.collisionMask &&
+            positionSmoothTime == other.positionSmoothTime && rotationSmoothTime == other.rotationSmoothTime &&
+            traumaDecay == other.traumaDecay && maxShakeOffset == other.maxShakeOffset &&
+            maxShakeAngleDegrees == other.maxShakeAngleDegrees && shakeFrequency == other.shakeFrequency;
     }
 };
 

@@ -154,6 +154,18 @@ void Shader::SetInt(std::string_view name, int value) const {
     glUniform1i(location, value);
 }
 
+void Shader::BindUniformBlock(std::string_view name, unsigned binding) const {
+    if (m_Program == 0) {
+        return;
+    }
+    const std::string key(name);
+    const unsigned index = glGetUniformBlockIndex(m_Program, key.c_str());
+    if (index == GL_INVALID_INDEX) {
+        return;
+    }
+    glUniformBlockBinding(m_Program, index, binding);
+}
+
 void Shader::SetIntArray(std::string_view name, const int* values, int count) const {
     if (m_Program == 0 || values == nullptr || count <= 0) {
         return;

@@ -30,6 +30,8 @@ public:
     void SetFloat(std::string_view name, float value) const;
     void SetInt(std::string_view name, int value) const;
     void SetIntArray(std::string_view name, const int* values, int count) const;
+    // No-op when the program has no block with this name.
+    void BindUniformBlock(std::string_view name, unsigned binding) const;
 
     bool IsValid() const { return m_Program != 0; }
     const std::filesystem::path& VertexPath() const { return m_VertexPath; }

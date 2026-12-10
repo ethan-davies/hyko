@@ -273,8 +273,10 @@ bool EditText(const char* id, std::string& text, std::size_t capacity = 64) {
     return false;
 }
 
-void DrawClipField(const char* id, std::string& clip, const hyko::SpriteAsset* asset) {
-    if (asset == nullptr) {
+void DrawClipField(const char* id, std::string& clip, const hyko::SpriteAsset* asset, const hyko::Skeleton* skeleton) {
+    const bool spriteClips = asset != nullptr && !asset->Clips().empty();
+    const bool skeletalClips = skeleton != nullptr && !skeleton->clips.empty();
+    if (!spriteClips && !skeletalClips) {
         EditText(id, clip);
         return;
     }
@@ -286,15 +288,25 @@ void DrawClipField(const char* id, std::string& clip, const hyko::SpriteAsset* a
     if (ImGui::Selectable("None", clip.empty())) {
         clip.clear();
     }
-    for (const hyko::SpriteClip& item : asset->Clips()) {
-        if (ImGui::Selectable(item.name.c_str(), clip == item.name)) {
-            clip = item.name;
+    if (spriteClips) {
+        for (const hyko::SpriteClip& item : asset->Clips()) {
+            if (ImGui::Selectable(item.name.c_str(), clip == item.name)) {
+                clip = item.name;
+            }
+        }
+    }
+    if (skeletalClips) {
+        for (const hyko::SkeletalClip& item : skeleton->clips) {
+            const std::string label = item.name + " (skeletal)";
+            if (ImGui::Selectable(label.c_str(), clip == item.name)) {
+                clip = item.name;
+            }
         }
     }
     ImGui::EndCombo();
 }
 
-void DrawAnimatorEditor(hyko::AnimatorComponent& animator, const hyko::SpriteAsset* asset) {
+void DrawAnimatorEditor(hyko::AnimatorComponent& animator, const hyko::SpriteAsset* asset, const hyko::Skeleton* skeleton) {
     ImGui::TextUnformatted("Entry");
     if (animator.states.empty()) {
         EditText("##entry", animator.entry);
@@ -349,7 +361,9 @@ void DrawAnimatorEditor(hyko::AnimatorComponent& animator, const hyko::SpriteAss
             ImGui::TextUnformatted("Name");
             EditText("##state-name", state.name);
             ImGui::TextUnformatted("Clip");
-            DrawClipField("##clip", state.clip, asset);
+            DrawClipField("##clip", state.clip, asset, skeleton);
+            ImGui::Checkbox("Loop", &state.loop);
+            DragInputFloat("speed", "Speed", &state.speed, 0.01f, 0.0f, 8.0f, "%.2f");
             for (int edge = 0; edge < static_cast<int>(state.transitions.size()); ++edge) {
                 hyko::AnimatorTransition& transition = state.transitions[static_cast<std::size_t>(edge)];
                 ImGui::PushID(edge);
@@ -366,6 +380,7 @@ void DrawAnimatorEditor(hyko::AnimatorComponent& animator, const hyko::SpriteAss
                     }
                     ImGui::EndCombo();
                 }
+                DragInputFloat("blend", "Blend", &transition.blendDuration, 0.01f, 0.0f, 5.0f, "%.2f s");
                 for (int test = 0; test < static_cast<int>(transition.conditions.size()); ++test) {
                     hyko::AnimatorCondition& condition = transition.conditions[static_cast<std::size_t>(test)];
                     ImGui::PushID(test);
@@ -818,6 +833,77 @@ void Editor::DrawProperties() {
                 if (ctrl.pixelPerfect) {
                     ImGui::DragFloat("Pixels Per Unit", &ctrl.pixelsPerUnit, 1.0f, 1.0f, 512.0f, "%.1f");
                 }
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->camera3D) {
+            ImGui::PushID("Camera3DController");
+            const SectionMenu menu = DrawSectionHeader("Camera 3D Controller", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::Camera3DController);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->camera3D = hyko::Camera3DControllerComponent{};
+                }
+                hyko::Camera3DControllerComponent& ctrl = *entity->camera3D;
+                const char* modes[] = {"Third Person", "First Person"};
+                int mode = ctrl.mode == hyko::Camera3DMode::FirstPerson ? 1 : 0;
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::Combo("##camera3d-mode", &mode, modes, 2)) {
+                    ctrl.mode = mode == 1 ? hyko::Camera3DMode::FirstPerson : hyko::Camera3DMode::ThirdPerson;
+                }
+                const char* preview = "(None)";
+                if (const hyko::Entity* target = m_Scene.Find(ctrl.target)) {
+                    preview = target->name.c_str();
+                }
+                if (ImGui::BeginCombo("Target", preview)) {
+                    if (ImGui::Selectable("(None)", ctrl.target == hyko::kNullEntity)) {
+                        ctrl.target = hyko::kNullEntity;
+                    }
+                    for (const hyko::Entity& candidate : m_Scene.Entities()) {
+                        if (candidate.id == entity->id) {
+                            continue;
+                        }
+                        const bool selected = candidate.id == ctrl.target;
+                        ImGui::PushID(static_cast<int>(candidate.id));
+                        if (ImGui::Selectable(candidate.name.c_str(), selected)) {
+                            ctrl.target = candidate.id;
+                        }
+                        if (selected) {
+                            ImGui::SetItemDefaultFocus();
+                        }
+                        ImGui::PopID();
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::DragFloat("Yaw", &ctrl.yawDegrees, 0.5f, 0.0f, 0.0f, "%.1f deg");
+                ImGui::DragFloat("Pitch", &ctrl.pitchDegrees, 0.5f, ctrl.minPitchDegrees, ctrl.maxPitchDegrees, "%.1f deg");
+                ImGui::DragFloat("Min Pitch", &ctrl.minPitchDegrees, 0.5f, -89.0f, 89.0f, "%.1f");
+                ImGui::DragFloat("Max Pitch", &ctrl.maxPitchDegrees, 0.5f, -89.0f, 89.0f, "%.1f");
+                if (ctrl.mode == hyko::Camera3DMode::ThirdPerson) {
+                    ImGui::DragFloat3("Pivot Offset", &ctrl.pivotOffset.x, 0.05f);
+                    ImGui::DragFloat("Distance", &ctrl.distance, 0.05f, ctrl.minDistance, ctrl.maxDistance, "%.2f");
+                    ImGui::DragFloat("Min Distance", &ctrl.minDistance, 0.05f, 0.05f, 100.0f, "%.2f");
+                    ImGui::DragFloat("Max Distance", &ctrl.maxDistance, 0.05f, 0.05f, 200.0f, "%.2f");
+                    ImGui::DragFloat("Zoom Step", &ctrl.zoomStep, 0.05f, 0.0f, 10.0f, "%.2f");
+                    ImGui::Checkbox("Collision Pullback", &ctrl.collisionPullback);
+                    if (ctrl.collisionPullback) {
+                        ImGui::DragFloat("Collision Radius", &ctrl.collisionRadius, 0.01f, 0.0f, 2.0f, "%.2f");
+                    }
+                    ImGui::Checkbox("Look With Right Mouse", &ctrl.requireRightMouse);
+                } else {
+                    ImGui::DragFloat3("Eye Offset", &ctrl.eyeOffset.x, 0.05f);
+                }
+                ImGui::Checkbox("Mouse Look", &ctrl.mouseLook);
+                ImGui::DragFloat("Sensitivity", &ctrl.mouseSensitivity, 0.01f, 0.0f, 2.0f, "%.2f deg/px");
+                ImGui::DragFloat("Position Smooth", &ctrl.positionSmoothTime, 0.01f, 0.0f, 2.0f, "%.2f s");
+                ImGui::DragFloat("Rotation Smooth", &ctrl.rotationSmoothTime, 0.01f, 0.0f, 2.0f, "%.2f s");
+                ImGui::SeparatorText("Screen Shake");
+                ImGui::DragFloat("Trauma Decay", &ctrl.traumaDecay, 0.05f, 0.0f, 20.0f);
+                ImGui::DragFloat("Max Offset", &ctrl.maxShakeOffset, 0.02f, 0.0f, 5.0f);
+                ImGui::DragFloat("Max Angle", &ctrl.maxShakeAngleDegrees, 0.1f, 0.0f, 45.0f, "%.1f deg");
+                ImGui::DragFloat("Frequency", &ctrl.shakeFrequency, 0.5f, 1.0f, 100.0f);
             }
             ImGui::PopID();
         }
@@ -1910,7 +1996,15 @@ void Editor::DrawProperties() {
                     *entity->animator = hyko::DefaultAnimator();
                 }
                 const hyko::SpriteAsset* clips = entity->sprite ? m_Resources.Get(entity->sprite->asset) : nullptr;
-                DrawAnimatorEditor(*entity->animator, clips);
+                const hyko::Skeleton* skeleton = nullptr;
+                if (entity->mesh) {
+                    if (const hyko::Mesh* mesh = m_Resources.Get(entity->mesh->mesh)) {
+                        if (!mesh->GetSkeleton().empty()) {
+                            skeleton = &mesh->GetSkeleton();
+                        }
+                    }
+                }
+                DrawAnimatorEditor(*entity->animator, clips, skeleton);
             }
             ImGui::PopID();
         }
@@ -2019,6 +2113,12 @@ void Editor::DrawProperties() {
                 builtinListed = true;
                 if (ImGui::MenuItem("Camera 2D Controller")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::Camera2DController);
+                }
+            }
+            if (!entity->camera3D && matches("Camera 3D Controller")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Camera 3D Controller")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::Camera3DController);
                 }
             }
             if (!entity->light2D && matches("Light 2D")) {

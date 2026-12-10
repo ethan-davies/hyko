@@ -13,6 +13,7 @@
 
 #include <array>
 #include <span>
+#include <vector>
 
 namespace hyko {
 
@@ -59,10 +60,12 @@ public:
         const Mesh* mesh = nullptr;
         glm::mat4 model{1.0f};
         Aabb3 bounds{};
+        // Empty leaves the mesh rigid. Otherwise a bone palette in mesh-local space.
+        std::vector<glm::mat4> bones;
     };
 
     Renderer3D(ResourceManager& resources, ShaderHandle shader);
-    ~Renderer3D() = default;
+    ~Renderer3D();
 
     Renderer3D(const Renderer3D&) = delete;
     Renderer3D& operator=(const Renderer3D&) = delete;
@@ -90,7 +93,8 @@ public:
         const Texture* ao,
         const Texture* emissive,
         const Shader* shader,
-        bool transparent);
+        bool transparent,
+        std::span<const glm::mat4> bones);
     void End();
 
 private:
@@ -104,6 +108,7 @@ private:
         const Texture* ao,
         const Texture* emissive) const;
     void DrawDepth(const Shader& shader, const glm::mat4& viewProjection, std::span<const ShadowCaster> casters) const;
+    void ApplyBones(const Shader& shader, std::span<const glm::mat4> bones) const;
 
     ResourceManager& m_Resources;
     ShaderHandle m_Shader;
@@ -126,6 +131,7 @@ private:
     bool m_Active = false;
     Texture m_White;
     Texture m_FlatNormal;
+    std::uint32_t m_BoneUbo = 0;
 };
 
 }  // namespace hyko

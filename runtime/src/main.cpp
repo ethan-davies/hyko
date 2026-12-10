@@ -240,7 +240,7 @@ protected:
             }
         }
         m_Scripts.StepFixed(scaledDt, &Events());
-        m_Scene.Update(scaledDt, m_Resources, pointer, &Actions(), &gameView, &Events());
+        m_Scene.Update(scaledDt, m_Resources, pointer, &Actions(), &gameView, &Events(), m_Physics3D.get());
         m_Scene.UpdateAudio(m_Audio, m_Resources, gameView);
     }
 
@@ -428,6 +428,13 @@ private:
         pointer.right = input.IsMouseButtonPressed(hyko::MouseButton::Right);
         pointer.middle = input.IsMouseButtonPressed(hyko::MouseButton::Middle);
         pointer.scrollY = static_cast<float>(scrollY);
+        if (pointer.over && m_HasPointer) {
+            pointer.mouseDelta = glm::vec2(static_cast<float>(mouseX) - m_LastPointer.x, static_cast<float>(mouseY) - m_LastPointer.y);
+        }
+        m_HasPointer = pointer.over;
+        if (pointer.over) {
+            m_LastPointer = glm::vec2(static_cast<float>(mouseX), static_cast<float>(mouseY));
+        }
         return pointer;
     }
 
@@ -446,6 +453,8 @@ private:
     hyko::ScriptRuntime m_Scripts;
     glm::vec4 m_ClearColor{41.0f / 255.0f, 41.0f / 255.0f, 41.0f / 255.0f, 1.0f};
     int m_Frames = 0;
+    bool m_HasPointer = false;
+    glm::vec2 m_LastPointer{0.0f, 0.0f};
 };
 
 }  // namespace

@@ -1,4 +1,5 @@
 #include "hyko/Camera.h"
+#include "hyko/PhysicsWorld3D.h"
 #include "hyko/ResourceManager.h"
 #include "hyko/Scene.h"
 #include "hyko/SceneSerializer.h"
@@ -430,6 +431,153 @@ void CheckLighting2DRoundTrip() {
     std::filesystem::remove(file, ec);
 }
 
+hyko::EntityId AddFollowCamera(hyko::Scene& scene, hyko::EntityId target) {
+    const hyko::EntityId camera = scene.CreateEntity("Camera");
+    CHECK(scene.AddComponent(camera, hyko::ComponentType::Camera));
+    CHECK(scene.AddComponent(camera, hyko::ComponentType::Camera3DController));
+    hyko::Camera3DControllerComponent& ctrl = *scene.Find(camera)->camera3D;
+    ctrl.target = target;
+    ctrl.pivotOffset = glm::vec3(0.0f);
+    ctrl.eyeOffset = glm::vec3(0.0f);
+    ctrl.yawDegrees = 0.0f;
+    ctrl.pitchDegrees = 0.0f;
+    ctrl.distance = 4.0f;
+    ctrl.positionSmoothTime = 0.0f;
+    ctrl.rotationSmoothTime = 0.0f;
+    ctrl.collisionPullback = false;
+    ctrl.mouseLook = false;
+    return camera;
+}
+
+void CheckCamera3DPlacement() {
+    hyko::Scene scene;
+    hyko::ResourceManager resources;
+    const hyko::EntityId target = scene.CreateEntity("Target");
+    const hyko::EntityId camera = AddFollowCamera(scene, target);
+    scene.Update(0.016f, resources);
+    const glm::vec3 position = scene.GetWorldTransform(camera).position;
+    CHECK(Near(position.x, 0.0f) && Near(position.y, 0.0f) && Near(position.z, 4.0f));
+
+    scene.Find(camera)->camera3D->pitchDegrees = 15.0f;
+    scene.Find(camera)->camera3D->hasPose = false;
+    scene.Update(0.016f, resources);
+    const glm::vec3 raised = scene.GetWorldTransform(camera).position;
+    CHECK(raised.y > 0.5f);
+    CHECK(raised.z > 0.0f && raised.z < 4.0f);
+}
+
+void CheckCamera3DDamping() {
+    hyko::Scene scene;
+    hyko::ResourceManager resources;
+    const hyko::EntityId target = scene.CreateEntity("Target");
+    const hyko::EntityId camera = AddFollowCamera(scene, target);
+    scene.Update(0.016f, resources);
+
+    scene.Find(target)->transform->position.x = 10.0f;
+    scene.Find(camera)->camera3D->positionSmoothTime = 0.2f;
+    scene.Update(0.1f, resources);
+    const glm::vec3 position = scene.GetWorldTransform(camera).position;
+    CHECK(position.x > 2.0f && position.x < 6.0f);
+    CHECK(Near(position.y, 0.0f) && Near(position.z, 4.0f));
+}
+
+void CheckCamera3DFirstPerson() {
+    hyko::Scene scene;
+    hyko::ResourceManager resources;
+    const hyko::EntityId target = scene.CreateEntity("Target");
+    scene.Find(target)->transform->position = glm::vec3(5.0f, 0.0f, -2.0f);
+    const hyko::EntityId camera = AddFollowCamera(scene, target);
+    hyko::Camera3DControllerComponent& ctrl = *scene.Find(camera)->camera3D;
+    ctrl.mode = hyko::Camera3DMode::FirstPerson;
+    ctrl.eyeOffset = glm::vec3(0.0f, 1.6f, 0.5f);
+    ctrl.distance = 9.0f;
+    scene.Update(0.016f, resources);
+    const glm::vec3 position = scene.GetWorldTransform(camera).position;
+    CHECK(Near(position.x, 5.0f) && Near(position.y, 1.6f) && Near(position.z, -1.5f));
+}
+
+void CheckCamera3DShake() {
+    hyko::Scene scene;
+    hyko::ResourceManager resources;
+    const hyko::EntityId target = scene.CreateEntity("Target");
+    const hyko::EntityId camera = AddFollowCamera(scene, target);
+    scene.Update(0.016f, resources);
+    const glm::vec3 posed = scene.GetWorldTransform(camera).position;
+    CHECK(scene.AddCameraShake(camera, 1.0f));
+    scene.Update(1.0f / 60.0f, resources);
+    const glm::vec3 still = scene.GetWorldTransform(camera).position;
+    CHECK(Near(still.x, posed.x) && Near(still.y, posed.y) && Near(still.z, posed.z));
+    CHECK(glm::length(scene.Find(camera)->camera3D->shakeOffset) > 0.01f);
+    CHECK(scene.Find(camera)->camera3D->trauma < 1.0f);
+
+    const std::vector<hyko::CameraPass> passes = scene.CameraPasses(64, 64);
+    CHECK(!passes.empty());
+    if (!passes.empty()) {
+        CHECK(glm::length(passes.front().camera.Position() - still) > 0.01f);
+    }
+}
+
+void CheckCamera3DPullback() {
+    hyko::Scene scene;
+    hyko::Physics3DSettings settings;
+    settings.gravity = glm::vec3(0.0f);
+    scene.SetPhysics3D(settings);
+    hyko::PhysicsWorld3D world;
+
+    const hyko::EntityId wall = scene.CreateEntity("Wall");
+    scene.Find(wall)->transform->position = glm::vec3(0.0f, 0.0f, 2.0f);
+    CHECK(scene.AddComponent(wall, hyko::ComponentType::BoxCollider3D));
+    scene.Find(wall)->boxCollider3D->halfExtents = glm::vec3(2.0f, 2.0f, 0.25f);
+    scene.Find(wall)->boxCollider3D->categoryBits = hyko::PhysicsLayer3D::World;
+
+    const hyko::EntityId target = scene.CreateEntity("Target");
+    const hyko::EntityId camera = AddFollowCamera(scene, target);
+    hyko::Camera3DControllerComponent& ctrl = *scene.Find(camera)->camera3D;
+    ctrl.distance = 6.0f;
+    ctrl.collisionPullback = true;
+    ctrl.collisionRadius = 0.2f;
+    world.Step(scene, 1.0f / 60.0f, nullptr);
+
+    hyko::ResourceManager resources;
+    scene.Update(1.0f / 60.0f, resources, {}, nullptr, nullptr, nullptr, &world);
+    const glm::vec3 position = scene.GetWorldTransform(camera).position;
+    if (!(position.z < 4.0f)) {
+        std::cerr << "pullback z " << position.z << '\n';
+    }
+    CHECK(Near(position.x, 0.0f) && Near(position.y, 0.0f));
+    CHECK(position.z > 0.3f && position.z < 4.0f);
+}
+
+void CheckCamera3DRoundTrip() {
+    hyko::Scene scene;
+    const hyko::EntityId target = scene.CreateEntity("Target");
+    const hyko::EntityId camera = AddFollowCamera(scene, target);
+    hyko::Camera3DControllerComponent& ctrl = *scene.Find(camera)->camera3D;
+    ctrl.mode = hyko::Camera3DMode::FirstPerson;
+    ctrl.eyeOffset = glm::vec3(0.0f, 2.0f, 0.25f);
+    ctrl.yawDegrees = 40.0f;
+    ctrl.distance = 7.5f;
+    ctrl.collisionPullback = false;
+    ctrl.mouseSensitivity = 0.4f;
+
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "hyko_camera3d_test.hyko";
+    glm::vec4 clearColor(0.1f, 0.1f, 0.1f, 1.0f);
+    CHECK(hyko::SaveScene(scene, file, {}, clearColor));
+    hyko::Scene loaded;
+    glm::vec4 loadedClear(0.0f);
+    CHECK(hyko::LoadScene(loaded, file, {}, loadedClear));
+    CHECK(loaded == scene);
+    const hyko::Camera3DControllerComponent* saved = &loaded.Find(camera)->camera3D.value();
+    CHECK(saved->mode == hyko::Camera3DMode::FirstPerson);
+    CHECK(saved->target == target);
+    CHECK(Near(saved->eyeOffset.y, 2.0f) && Near(saved->eyeOffset.z, 0.25f));
+    CHECK(Near(saved->yawDegrees, 40.0f));
+    CHECK(Near(saved->distance, 7.5f));
+    CHECK(!saved->collisionPullback);
+    std::error_code ec;
+    std::filesystem::remove(file, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -444,6 +592,12 @@ int main() {
     CheckCamera2DBoundsClamping();
     CheckCamera2DShakeAndPixelPerfect();
     CheckLighting2DRoundTrip();
+    CheckCamera3DPlacement();
+    CheckCamera3DDamping();
+    CheckCamera3DFirstPerson();
+    CheckCamera3DShake();
+    CheckCamera3DPullback();
+    CheckCamera3DRoundTrip();
 
     if (g_Failures != 0) {
         std::cerr << g_Failures << " check(s) failed\n";

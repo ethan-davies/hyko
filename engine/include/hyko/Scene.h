@@ -24,6 +24,7 @@ class ActionMap;
 class AudioEngine;
 class EventBus;
 class Font;
+class PhysicsWorld3D;
 class Renderer2D;
 class Renderer3D;
 class ResourceManager;
@@ -80,6 +81,7 @@ enum class ComponentType {
     CharacterController3D,
     Light3D,
     Skybox,
+    Camera3DController,
 };
 
 // Pointer state for the frame, filled by the editor while playing.
@@ -91,6 +93,9 @@ struct ViewportPointer {
     bool right = false;
     bool middle = false;
     float scrollY = 0.0f;
+    // Framebuffer pixels since the previous sample. Zero when the cursor is not over the view.
+    // Y grows downward.
+    glm::vec2 mouseDelta{0.0f, 0.0f};
 };
 
 struct Entity {
@@ -116,6 +121,7 @@ struct Entity {
     std::optional<UiComponent> ui;
     std::optional<CameraComponent> camera;
     std::optional<Camera2DControllerComponent> camera2D;
+    std::optional<Camera3DControllerComponent> camera3D;
     std::optional<Light2DComponent> light2D;
     std::optional<ShadowCaster2DComponent> shadowCaster2D;
     std::optional<MeshComponent> mesh;
@@ -286,7 +292,8 @@ public:
         const ViewportPointer& pointer = {},
         const ActionMap* actions = nullptr,
         const Camera* view = nullptr,
-        EventBus* events = nullptr);
+        EventBus* events = nullptr,
+        const PhysicsWorld3D* physics = nullptr);
     // Pointer passed to the latest Update. Empty until then.
     const ViewportPointer& Pointer() const { return m_Pointer; }
     void Render(
@@ -318,8 +325,9 @@ private:
     void DrawSprite(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const;
     void DrawShape(const Entity& entity, Renderer2D& renderer) const;
     void DrawParticles(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const;
-    void AdvanceAnimators();
+    void AdvanceAnimators(float dt, const ResourceManager& resources);
     void UpdateCamera2D(float dt, const Camera* view);
+    void UpdateCamera3D(float dt, const PhysicsWorld3D* physics);
     void UpdateUi(const ActionMap* actions, const Camera* view, EventBus* events);
 
     struct Particle {

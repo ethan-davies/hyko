@@ -298,10 +298,13 @@ json WriteAnimator(const AnimatorComponent& animator) {
         json item;
         item["name"] = state.name;
         item["clip"] = state.clip;
+        item["loop"] = state.loop;
+        item["speed"] = state.speed;
         json transitions = json::array();
         for (const AnimatorTransition& transition : state.transitions) {
             json edge;
             edge["to"] = transition.to;
+            edge["blendDuration"] = transition.blendDuration;
             json conditions = json::array();
             for (const AnimatorCondition& condition : transition.conditions) {
                 json test;
@@ -351,6 +354,12 @@ AnimatorComponent ReadAnimator(const json& node) {
             AnimatorState state;
             state.name = ReadString(item, "name");
             state.clip = ReadString(item, "clip");
+            if (item.contains("loop") && item.at("loop").is_boolean()) {
+                state.loop = item.at("loop").get<bool>();
+            }
+            if (item.contains("speed") && item.at("speed").is_number()) {
+                state.speed = item.at("speed").get<float>();
+            }
             if (state.name.empty()) {
                 continue;
             }
@@ -361,6 +370,9 @@ AnimatorComponent ReadAnimator(const json& node) {
                     }
                     AnimatorTransition transition;
                     transition.to = ReadString(edge, "to");
+                    if (edge.contains("blendDuration") && edge.at("blendDuration").is_number()) {
+                        transition.blendDuration = edge.at("blendDuration").get<float>();
+                    }
                     if (edge.contains("conditions") && edge.at("conditions").is_array()) {
                         for (const json& test : edge.at("conditions")) {
                             if (!test.is_object()) {
@@ -1035,6 +1047,38 @@ json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
         cam2d["pixelPerfect"] = c.pixelPerfect;
         cam2d["pixelsPerUnit"] = c.pixelsPerUnit;
         node["camera2d"] = std::move(cam2d);
+    }
+
+    if (entity.camera3D) {
+        json camera;
+        const Camera3DControllerComponent& c = *entity.camera3D;
+        camera["mode"] = c.mode == Camera3DMode::FirstPerson ? "firstPerson" : "thirdPerson";
+        if (c.target != kNullEntity) {
+            camera["target"] = c.target;
+        }
+        camera["pivotOffset"] = WriteVec3(c.pivotOffset);
+        camera["eyeOffset"] = WriteVec3(c.eyeOffset);
+        camera["yawDegrees"] = c.yawDegrees;
+        camera["pitchDegrees"] = c.pitchDegrees;
+        camera["minPitchDegrees"] = c.minPitchDegrees;
+        camera["maxPitchDegrees"] = c.maxPitchDegrees;
+        camera["distance"] = c.distance;
+        camera["minDistance"] = c.minDistance;
+        camera["maxDistance"] = c.maxDistance;
+        camera["zoomStep"] = c.zoomStep;
+        camera["mouseLook"] = c.mouseLook;
+        camera["mouseSensitivity"] = c.mouseSensitivity;
+        camera["requireRightMouse"] = c.requireRightMouse;
+        camera["collisionPullback"] = c.collisionPullback;
+        camera["collisionRadius"] = c.collisionRadius;
+        camera["collisionMask"] = c.collisionMask;
+        camera["positionSmoothTime"] = c.positionSmoothTime;
+        camera["rotationSmoothTime"] = c.rotationSmoothTime;
+        camera["traumaDecay"] = c.traumaDecay;
+        camera["maxShakeOffset"] = c.maxShakeOffset;
+        camera["maxShakeAngleDegrees"] = c.maxShakeAngleDegrees;
+        camera["shakeFrequency"] = c.shakeFrequency;
+        node["camera3d"] = std::move(camera);
     }
 
     if (entity.light2D) {
@@ -1904,6 +1948,63 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
             cam2d.pixelsPerUnit = value.at("pixelsPerUnit").get<float>();
         }
         entity.camera2D = cam2d;
+    }
+
+    if (node.contains("camera3d") && node.at("camera3d").is_object()) {
+        Camera3DControllerComponent camera;
+        const json& value = node.at("camera3d");
+        if (ReadString(value, "mode") == "firstPerson") {
+            camera.mode = Camera3DMode::FirstPerson;
+        }
+        if (value.contains("target")) {
+            EntityId target = kNullEntity;
+            if (ReadId(value.at("target"), target)) {
+                camera.target = target;
+            }
+        }
+        if (value.contains("pivotOffset")) {
+            ReadVec3(value.at("pivotOffset"), camera.pivotOffset, 0.0f);
+        }
+        if (value.contains("eyeOffset")) {
+            ReadVec3(value.at("eyeOffset"), camera.eyeOffset, 0.0f);
+        }
+        const auto readNumber = [&](const char* key, float& out) {
+            if (value.contains(key) && value.at(key).is_number()) {
+                out = value.at(key).get<float>();
+            }
+        };
+        readNumber("yawDegrees", camera.yawDegrees);
+        readNumber("pitchDegrees", camera.pitchDegrees);
+        readNumber("minPitchDegrees", camera.minPitchDegrees);
+        readNumber("maxPitchDegrees", camera.maxPitchDegrees);
+        readNumber("distance", camera.distance);
+        readNumber("minDistance", camera.minDistance);
+        readNumber("maxDistance", camera.maxDistance);
+        readNumber("zoomStep", camera.zoomStep);
+        readNumber("mouseSensitivity", camera.mouseSensitivity);
+        readNumber("collisionRadius", camera.collisionRadius);
+        readNumber("positionSmoothTime", camera.positionSmoothTime);
+        readNumber("rotationSmoothTime", camera.rotationSmoothTime);
+        readNumber("traumaDecay", camera.traumaDecay);
+        readNumber("maxShakeOffset", camera.maxShakeOffset);
+        readNumber("maxShakeAngleDegrees", camera.maxShakeAngleDegrees);
+        readNumber("shakeFrequency", camera.shakeFrequency);
+        if (value.contains("mouseLook") && value.at("mouseLook").is_boolean()) {
+            camera.mouseLook = value.at("mouseLook").get<bool>();
+        }
+        if (value.contains("requireRightMouse") && value.at("requireRightMouse").is_boolean()) {
+            camera.requireRightMouse = value.at("requireRightMouse").get<bool>();
+        }
+        if (value.contains("collisionPullback") && value.at("collisionPullback").is_boolean()) {
+            camera.collisionPullback = value.at("collisionPullback").get<bool>();
+        }
+        if (value.contains("collisionMask") && value.at("collisionMask").is_number_unsigned()) {
+            camera.collisionMask = value.at("collisionMask").get<std::uint32_t>();
+        } else if (value.contains("collisionMask") && value.at("collisionMask").is_number_integer()) {
+            camera.collisionMask = static_cast<std::uint32_t>(value.at("collisionMask").get<std::int64_t>());
+        }
+        camera.currentDistance = camera.distance;
+        entity.camera3D = camera;
     }
 
     if (node.contains("light2d") && node.at("light2d").is_object()) {

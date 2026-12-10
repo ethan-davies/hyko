@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -64,6 +65,36 @@ void AppendFloat(std::vector<unsigned char>& out, float value) {
 void AppendU16(std::vector<unsigned char>& out, std::uint16_t value) {
     out.push_back(static_cast<unsigned char>(value & 0xff));
     out.push_back(static_cast<unsigned char>((value >> 8) & 0xff));
+}
+
+void AppendU8(std::vector<unsigned char>& out, unsigned char value) {
+    out.push_back(value);
+}
+
+void Pad4(std::vector<unsigned char>& out) {
+    while (out.size() % 4 != 0) {
+        out.push_back(0);
+    }
+}
+
+void AppendMat4(std::vector<unsigned char>& out, float translationX) {
+    const float matrix[16] = {
+        1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, translationX, 0.0f, 0.0f, 1.0f,
+    };
+    for (float value : matrix) {
+        AppendFloat(out, value);
+    }
+}
+
+bool NearIdentity(const glm::mat4& matrix) {
+    for (int column = 0; column < 4; ++column) {
+        for (int row = 0; row < 4; ++row) {
+            if (!Near(matrix[column][row], column == row ? 1.0f : 0.0f, 1.0e-3f)) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 void CheckNormals(const hyko::MeshData& mesh) {
@@ -266,12 +297,165 @@ void CheckSceneRoundTrip() {
     std::filesystem::remove(legacyPath);
 }
 
+void CheckSkin() {
+    const std::filesystem::path directory = std::filesystem::temp_directory_path();
+    const std::filesystem::path binPath = directory / "hyko-skin.bin";
+    const std::filesystem::path gltfPath = directory / "hyko-skin.gltf";
+
+    std::vector<unsigned char> bytes;
+    const auto lengthFrom = [&](std::size_t offset) { return bytes.size() - offset; };
+    const std::size_t positionOffset = bytes.size();
+    const glm::vec3 corners[3] = {{2.0f, 0.0f, 0.0f}, {2.0f, 1.0f, 0.0f}, {2.0f, 0.0f, 1.0f}};
+    for (const glm::vec3& corner : corners) {
+        AppendFloat(bytes, corner.x);
+        AppendFloat(bytes, corner.y);
+        AppendFloat(bytes, corner.z);
+    }
+    const std::size_t positionLength = lengthFrom(positionOffset);
+    Pad4(bytes);
+
+    const std::size_t indexOffset = bytes.size();
+    AppendU16(bytes, 0);
+    AppendU16(bytes, 1);
+    AppendU16(bytes, 2);
+    const std::size_t indexLength = lengthFrom(indexOffset);
+    Pad4(bytes);
+
+    const std::size_t jointOffset = bytes.size();
+    for (int vertex = 0; vertex < 3; ++vertex) {
+        AppendU8(bytes, 1);
+        AppendU8(bytes, 0);
+        AppendU8(bytes, 0);
+        AppendU8(bytes, 0);
+    }
+    const std::size_t jointLength = lengthFrom(jointOffset);
+    Pad4(bytes);
+
+    const std::size_t weightOffset = bytes.size();
+    for (int vertex = 0; vertex < 3; ++vertex) {
+        AppendFloat(bytes, 1.0f);
+        AppendFloat(bytes, 0.0f);
+        AppendFloat(bytes, 0.0f);
+        AppendFloat(bytes, 0.0f);
+    }
+    const std::size_t weightLength = lengthFrom(weightOffset);
+
+    const std::size_t bindOffset = bytes.size();
+    AppendMat4(bytes, 0.0f);
+    AppendMat4(bytes, -1.0f);
+    const std::size_t bindLength = lengthFrom(bindOffset);
+
+    const std::size_t timeOffset = bytes.size();
+    AppendFloat(bytes, 0.0f);
+    AppendFloat(bytes, 1.0f);
+    const std::size_t timeLength = lengthFrom(timeOffset);
+
+    const float halfTurn = std::sqrt(0.5f);
+    const std::size_t rotationOffset = bytes.size();
+    AppendFloat(bytes, 0.0f);
+    AppendFloat(bytes, 0.0f);
+    AppendFloat(bytes, 0.0f);
+    AppendFloat(bytes, 1.0f);
+    AppendFloat(bytes, 0.0f);
+    AppendFloat(bytes, halfTurn);
+    AppendFloat(bytes, 0.0f);
+    AppendFloat(bytes, halfTurn);
+    const std::size_t rotationLength = lengthFrom(rotationOffset);
+    CHECK(WriteBytes(binPath, bytes));
+
+    std::ostringstream json;
+    json << "{\n"
+         << "  \"asset\": {\"version\": \"2.0\"},\n"
+         << "  \"scene\": 0,\n"
+         << "  \"scenes\": [{\"nodes\": [0, 1]}],\n"
+         << "  \"nodes\": [\n"
+         << "    {\"name\": \"Mesh\", \"mesh\": 0, \"skin\": 0},\n"
+         << "    {\"name\": \"Root\", \"children\": [2]},\n"
+         << "    {\"name\": \"Bone\", \"translation\": [1.0, 0.0, 0.0]}\n"
+         << "  ],\n"
+         << "  \"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0, \"JOINTS_0\": 2, \"WEIGHTS_0\": 3}, "
+            "\"indices\": 1}]}],\n"
+         << "  \"skins\": [{\"joints\": [1, 2], \"inverseBindMatrices\": 4}],\n"
+         << "  \"animations\": [{\"name\": \"Swing\", \"channels\": [{\"sampler\": 0, \"target\": {\"node\": 2, "
+            "\"path\": \"rotation\"}}], \"samplers\": [{\"input\": 5, \"output\": 6, \"interpolation\": "
+            "\"LINEAR\"}]}],\n"
+         << "  \"accessors\": [\n"
+         << "    {\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"},\n"
+         << "    {\"bufferView\": 1, \"componentType\": 5123, \"count\": 3, \"type\": \"SCALAR\"},\n"
+         << "    {\"bufferView\": 2, \"componentType\": 5121, \"count\": 3, \"type\": \"VEC4\"},\n"
+         << "    {\"bufferView\": 3, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC4\"},\n"
+         << "    {\"bufferView\": 4, \"componentType\": 5126, \"count\": 2, \"type\": \"MAT4\"},\n"
+         << "    {\"bufferView\": 5, \"componentType\": 5126, \"count\": 2, \"type\": \"SCALAR\"},\n"
+         << "    {\"bufferView\": 6, \"componentType\": 5126, \"count\": 2, \"type\": \"VEC4\"}\n"
+         << "  ],\n"
+         << "  \"bufferViews\": [\n"
+         << "    {\"buffer\": 0, \"byteOffset\": " << positionOffset << ", \"byteLength\": " << positionLength << "},\n"
+         << "    {\"buffer\": 0, \"byteOffset\": " << indexOffset << ", \"byteLength\": " << indexLength << "},\n"
+         << "    {\"buffer\": 0, \"byteOffset\": " << jointOffset << ", \"byteLength\": " << jointLength << "},\n"
+         << "    {\"buffer\": 0, \"byteOffset\": " << weightOffset << ", \"byteLength\": " << weightLength << "},\n"
+         << "    {\"buffer\": 0, \"byteOffset\": " << bindOffset << ", \"byteLength\": " << bindLength << "},\n"
+         << "    {\"buffer\": 0, \"byteOffset\": " << timeOffset << ", \"byteLength\": " << timeLength << "},\n"
+         << "    {\"buffer\": 0, \"byteOffset\": " << rotationOffset << ", \"byteLength\": " << rotationLength << "}\n"
+         << "  ],\n"
+         << "  \"buffers\": [{\"uri\": \"hyko-skin.bin\", \"byteLength\": " << bytes.size() << "}]\n"
+         << "}\n";
+    CHECK(WriteText(gltfPath, json.str()));
+
+    const std::optional<hyko::MeshData> loaded = hyko::MeshData::TryLoad(gltfPath);
+    CHECK(loaded.has_value());
+    if (loaded) {
+        CHECK(loaded->vertices.size() == 3);
+        CHECK(Near(loaded->vertices[0].position, glm::vec3(2.0f, 0.0f, 0.0f), 1.0e-4f));
+        CHECK(loaded->vertices[0].joints == glm::uvec4(1, 0, 0, 0));
+        CHECK(Near(loaded->vertices[0].weights.x, 1.0f, 1.0e-4f));
+        CHECK(Near(loaded->vertices[0].weights.y, 0.0f, 1.0e-4f));
+        CHECK(Near(loaded->vertices[0].weights.z, 0.0f, 1.0e-4f));
+        CHECK(Near(loaded->vertices[0].weights.w, 0.0f, 1.0e-4f));
+        CHECK(loaded->skeleton.joints.size() == 2);
+        CHECK(loaded->skeleton.joints[1].parent == 0);
+        CHECK(Near(loaded->skeleton.joints[1].translation, glm::vec3(1.0f, 0.0f, 0.0f)));
+        const hyko::SkeletalClip* clip = loaded->skeleton.FindClip("Swing");
+        CHECK(clip != nullptr);
+        if (clip != nullptr) {
+            CHECK(Near(clip->duration, 1.0f));
+            std::vector<hyko::JointPose> local;
+            std::vector<glm::mat4> palette;
+            hyko::SampleClip(loaded->skeleton, *clip, 0.0f, local);
+            hyko::BuildBonePalette(loaded->skeleton, local, palette);
+            CHECK(palette.size() == 2);
+            if (palette.size() == 2) {
+                CHECK(NearIdentity(palette[0]));
+                CHECK(NearIdentity(palette[1]));
+            }
+            const glm::vec3 bind =
+                hyko::SkinPosition(loaded->vertices[0].position, loaded->vertices[0].joints, loaded->vertices[0].weights, palette);
+            CHECK(Near(bind, glm::vec3(2.0f, 0.0f, 0.0f), 1.0e-3f));
+
+            hyko::SampleClip(loaded->skeleton, *clip, 0.5f, local);
+            hyko::BuildBonePalette(loaded->skeleton, local, palette);
+            const glm::vec3 posed =
+                hyko::SkinPosition(loaded->vertices[0].position, loaded->vertices[0].joints, loaded->vertices[0].weights, palette);
+            const float axis = std::sqrt(0.5f);
+            const glm::vec3 expected(1.0f + axis, 0.0f, -axis);
+            if (!Near(posed, expected, 2.0e-2f)) {
+                std::cerr << "skinned mid " << posed.x << ' ' << posed.y << ' ' << posed.z << '\n';
+            }
+            CHECK(Near(posed, expected, 2.0e-2f));
+            CHECK(glm::length(posed - bind) > 0.2f);
+        }
+    }
+
+    std::filesystem::remove(gltfPath);
+    std::filesystem::remove(binPath);
+}
+
 }  // namespace
 
 int main() {
     CheckPrimitives();
     CheckGltf();
     CheckSceneRoundTrip();
+    CheckSkin();
     if (g_Failures != 0) {
         std::cerr << g_Failures << " checks failed\n";
         return 1;
