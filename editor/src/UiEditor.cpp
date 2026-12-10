@@ -5,6 +5,7 @@
 #include "hyko/Renderer3D.h"
 #include "hyko/ResourceManager.h"
 #include "hyko/SpriteAsset.h"
+#include "hyko/Window.h"
 
 #include <glad/gl.h>
 #include <imgui.h>
@@ -476,12 +477,13 @@ void UiEditor::RenderCanvas(Context& ctx, const hyko::Camera& view) {
     }
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 
+    const float shaderTime = static_cast<float>(hyko::Window::GetTime());
     if (m_ShowSceneBackdrop) {
-        ctx.renderer3D.Begin(view);
+        ctx.renderer3D.Begin(view, shaderTime);
         ctx.scene.RenderMeshes(ctx.renderer3D, ctx.resources);
         ctx.renderer3D.End();
     }
-    ctx.renderer.Begin(view, false);
+    ctx.renderer.Begin(view, false, shaderTime);
     if (m_ShowSceneBackdrop) {
         ctx.scene.Render(ctx.renderer, ctx.resources, ctx.hiddenLayers);
     }

@@ -76,7 +76,7 @@ public:
     // Null hides the sky and falls back to a flat ambient term.
     void SetSkybox(const SkyboxComponent* sky, const glm::vec3& sunDirection);
 
-    void Begin(const Camera& camera);
+    void Begin(const Camera& camera, float timeSeconds = 0.0f);
     const Camera& ViewCamera() const { return m_Camera; }
     void RenderShadows(std::span<const ShadowCaster> casters);
     void DrawSkybox();
@@ -129,6 +129,7 @@ private:
     std::array<int, kMaxSpotLights> m_SpotShadowIndex{};
     std::array<glm::mat4, ShadowMap::kSpotShadows> m_SpotMatrices{};
     bool m_Active = false;
+    float m_Time = 0.0f;
     Texture m_White;
     Texture m_FlatNormal;
     std::uint32_t m_BoneUbo = 0;

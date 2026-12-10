@@ -6,6 +6,7 @@
 
 #include <glm/gtc/type_ptr.hpp>
 
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <optional>
@@ -136,6 +137,15 @@ void Shader::SetVec3(std::string_view name, const glm::vec3& value) const {
     glUniform3fv(location, 1, glm::value_ptr(value));
 }
 
+void Shader::SetVec2(std::string_view name, const glm::vec2& value) const {
+    if (m_Program == 0) {
+        return;
+    }
+    const std::string key(name);
+    const int location = glGetUniformLocation(m_Program, key.c_str());
+    glUniform2fv(location, 1, glm::value_ptr(value));
+}
+
 void Shader::SetFloat(std::string_view name, float value) const {
     if (m_Program == 0) {
         return;
@@ -164,6 +174,67 @@ void Shader::BindUniformBlock(std::string_view name, unsigned binding) const {
         return;
     }
     glUniformBlockBinding(m_Program, index, binding);
+}
+
+std::vector<ShaderUniformDesc> Shader::Reflect() const {
+    std::vector<ShaderUniformDesc> reflected;
+    if (m_Program == 0) {
+        return reflected;
+    }
+
+    const auto mapType = [](unsigned int type, ShaderUniformType& out) {
+        switch (type) {
+        case GL_FLOAT:
+            out = ShaderUniformType::Float;
+            return true;
+        case GL_FLOAT_VEC2:
+            out = ShaderUniformType::Vec2;
+            return true;
+        case GL_FLOAT_VEC3:
+            out = ShaderUniformType::Vec3;
+            return true;
+        case GL_FLOAT_VEC4:
+            out = ShaderUniformType::Vec4;
+            return true;
+        case GL_INT:
+            out = ShaderUniformType::Int;
+            return true;
+        case GL_BOOL:
+            out = ShaderUniformType::Bool;
+            return true;
+        case GL_SAMPLER_2D:
+            out = ShaderUniformType::Texture;
+            return true;
+        default:
+            return false;
+        }
+    };
+
+    int count = 0;
+    glGetProgramiv(m_Program, GL_ACTIVE_UNIFORMS, &count);
+    for (int index = 0; index < count; ++index) {
+        char buffer[256];
+        int length = 0;
+        int size = 0;
+        unsigned int type = 0;
+        glGetActiveUniform(m_Program, static_cast<unsigned int>(index), static_cast<int>(sizeof(buffer)), &length, &size, &type, buffer);
+        if (size != 1 || length <= 0) {
+            continue;
+        }
+        const std::string name(buffer, static_cast<std::size_t>(length));
+        if (name.find('[') != std::string::npos) {
+            continue;
+        }
+        ShaderUniformType mapped = ShaderUniformType::Float;
+        if (!mapType(type, mapped)) {
+            continue;
+        }
+        ShaderUniformDesc desc;
+        desc.name = name;
+        desc.type = mapped;
+        reflected.push_back(std::move(desc));
+    }
+    return reflected;
 }
 
 void Shader::SetIntArray(std::string_view name, const int* values, int count) const {

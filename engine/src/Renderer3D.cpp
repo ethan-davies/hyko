@@ -4,6 +4,7 @@
 #include "hyko/Mesh.h"
 #include "hyko/ResourceManager.h"
 #include "hyko/Shader.h"
+#include "hyko/Shading.h"
 
 #include <glad/gl.h>
 
@@ -167,8 +168,9 @@ void Renderer3D::SetSkybox(const SkyboxComponent* sky, const glm::vec3& sunDirec
     m_Environment.Sync(sky, sunDirection);
 }
 
-void Renderer3D::Begin(const Camera& camera) {
+void Renderer3D::Begin(const Camera& camera, float timeSeconds) {
     m_Camera = camera;
+    m_Time = timeSeconds;
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDepthMask(GL_TRUE);
@@ -176,7 +178,7 @@ void Renderer3D::Begin(const Camera& camera) {
     glCullFace(GL_BACK);
     glFrontFace(GL_CCW);
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    ApplyBlendMode(BlendMode::Alpha);
     glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
     m_Shadows.Ensure();
 
@@ -328,6 +330,7 @@ void Renderer3D::DrawSkybox() {
 }
 
 void Renderer3D::ApplyFrameUniforms(const Shader& shader) const {
+    shader.SetFloat("u_Time", m_Time);
     shader.SetMat4("u_ViewProjection", m_Camera.ViewProjection());
     shader.SetMat4("u_View", m_Camera.View());
     shader.SetVec3("u_CameraPosition", m_Camera.Position());
@@ -449,9 +452,11 @@ void Renderer3D::Draw(
     }
 
     glDepthMask(transparent ? GL_FALSE : GL_TRUE);
+    ApplyBlendMode(material.blend);
     program->Bind();
     ApplyFrameUniforms(*program);
     ApplyMaterial(*program, material, albedo, normal, metallicRoughness, ao, emissive);
+    ApplyUserUniforms(*program, material.uniforms, m_Resources, m_White, 13);
     program->SetMat4("u_Model", model);
     program->SetMat3("u_NormalMatrix", normalMatrix);
     ApplyBones(*program, bones);
@@ -461,6 +466,7 @@ void Renderer3D::Draw(
 void Renderer3D::End() {
     glDepthMask(GL_TRUE);
     glCullFace(GL_BACK);
+    ApplyBlendMode(BlendMode::Alpha);
 }
 
 }  // namespace hyko

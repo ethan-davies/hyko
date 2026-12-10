@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <fstream>
 #include <unordered_set>
@@ -411,6 +412,16 @@ RigidbodyComponent ReadRigidbody(const json& node) {
     return body;
 }
 
+void WriteBlend(json& node, BlendMode blend);
+void WriteUniforms(json& node, const std::vector<ShaderUniform>& uniforms);
+void WriteShaderPaths(json& node, const std::string& vertex, const std::string& fragment);
+void ReadBlend(const json& node, BlendMode& blend);
+void ReadShaderBinding(
+    const json& node,
+    const SceneAssetLookup& assets,
+    const std::string& entityName,
+    ShaderBinding& binding);
+
 json WriteUi(const UiComponent& widget) {
     json node;
     node["kind"] = WidgetName(widget.kind);
@@ -435,6 +446,9 @@ json WriteUi(const UiComponent& widget) {
         node["sprite"] = widget.spritePath;
         node["frame"] = widget.frame;
     }
+    WriteBlend(node, widget.blend);
+    WriteShaderPaths(node, widget.shader.vertexPath, widget.shader.fragmentPath);
+    WriteUniforms(node, widget.shader.uniforms);
     return node;
 }
 
@@ -500,6 +514,8 @@ UiComponent ReadUi(const json& node, const SceneAssetLookup& assets, const std::
     if (node.contains("frame") && node.at("frame").is_number_integer()) {
         widget.frame = node.at("frame").get<int>();
     }
+    ReadBlend(node, widget.blend);
+    ReadShaderBinding(node, assets, entityName, widget.shader);
     return widget;
 }
 
@@ -519,6 +535,146 @@ SpriteHandle ResolveSprite(const SceneAssetLookup& assets, const std::string& id
         Warn("Entity '{}' is missing sprite '{}'", entityName, id);
     }
     return sprite;
+}
+
+void WriteBlend(json& node, BlendMode blend) {
+    if (blend != BlendMode::Alpha) {
+        node["blend"] = BlendModeName(blend);
+    }
+}
+
+json WriteUniform(const ShaderUniform& uniform) {
+    json node;
+    node["name"] = uniform.name;
+    node["type"] = ShaderUniformTypeName(uniform.type);
+    switch (uniform.type) {
+    case ShaderUniformType::Float:
+        node["value"] = uniform.value.x;
+        break;
+    case ShaderUniformType::Int:
+        node["value"] = static_cast<int>(std::lround(uniform.value.x));
+        break;
+    case ShaderUniformType::Bool:
+        node["value"] = uniform.value.x != 0.0f;
+        break;
+    case ShaderUniformType::Vec2:
+        node["value"] = WriteVec2(glm::vec2(uniform.value));
+        break;
+    case ShaderUniformType::Vec3:
+        node["value"] = WriteVec3(glm::vec3(uniform.value));
+        break;
+    case ShaderUniformType::Vec4:
+        node["value"] = WriteVec4(uniform.value);
+        break;
+    case ShaderUniformType::Texture:
+        if (!uniform.texturePath.empty()) {
+            node["texture"] = uniform.texturePath;
+        }
+        break;
+    }
+    return node;
+}
+
+void WriteUniforms(json& node, const std::vector<ShaderUniform>& uniforms) {
+    if (uniforms.empty()) {
+        return;
+    }
+    json list = json::array();
+    for (const ShaderUniform& uniform : uniforms) {
+        if (!uniform.name.empty()) {
+            list.push_back(WriteUniform(uniform));
+        }
+    }
+    if (!list.empty()) {
+        node["uniforms"] = std::move(list);
+    }
+}
+
+void WriteShaderPaths(json& node, const std::string& vertex, const std::string& fragment) {
+    if (!vertex.empty()) {
+        node["shaderVertex"] = vertex;
+    }
+    if (!fragment.empty()) {
+        node["shaderFragment"] = fragment;
+    }
+}
+
+void ReadBlend(const json& node, BlendMode& blend) {
+    const std::string name = ReadString(node, "blend");
+    if (!name.empty()) {
+        blend = BlendModeFromName(name);
+    }
+}
+
+void ReadUniforms(
+    const json& node,
+    const SceneAssetLookup& assets,
+    const std::string& entityName,
+    std::vector<ShaderUniform>& uniforms) {
+    uniforms.clear();
+    if (!node.contains("uniforms") || !node.at("uniforms").is_array()) {
+        return;
+    }
+    for (const json& item : node.at("uniforms")) {
+        if (!item.is_object()) {
+            continue;
+        }
+        ShaderUniform uniform;
+        uniform.name = ReadString(item, "name");
+        if (uniform.name.empty()) {
+            continue;
+        }
+        uniform.type = ShaderUniformTypeFromName(ReadString(item, "type"));
+        if (uniform.type == ShaderUniformType::Texture) {
+            uniform.texturePath = ReadString(item, "texture");
+            if (!uniform.texturePath.empty() && assets.textureFromId) {
+                uniform.texture = assets.textureFromId(uniform.texturePath);
+                if (uniform.texture.IsNull()) {
+                    Warn("Entity '{}' is missing texture '{}'", entityName, uniform.texturePath);
+                }
+            }
+        } else if (item.contains("value")) {
+            const json& value = item.at("value");
+            if (value.is_boolean()) {
+                uniform.value.x = value.get<bool>() ? 1.0f : 0.0f;
+            } else if (value.is_number()) {
+                uniform.value.x = value.get<float>();
+            } else if (uniform.type == ShaderUniformType::Vec2) {
+                glm::vec2 vector(0.0f);
+                if (ReadVec2(value, vector)) {
+                    uniform.value = glm::vec4(vector, 0.0f, 0.0f);
+                }
+            } else if (uniform.type == ShaderUniformType::Vec3) {
+                glm::vec3 vector(0.0f);
+                if (ReadVec3(value, vector, 0.0f)) {
+                    uniform.value = glm::vec4(vector, 0.0f);
+                }
+            } else if (uniform.type == ShaderUniformType::Vec4) {
+                ReadVec4(value, uniform.value);
+            }
+        }
+        uniforms.push_back(std::move(uniform));
+    }
+}
+
+void ReadShaderBinding(
+    const json& node,
+    const SceneAssetLookup& assets,
+    const std::string& entityName,
+    ShaderBinding& binding) {
+    binding.vertexPath = ReadString(node, "shaderVertex");
+    binding.fragmentPath = ReadString(node, "shaderFragment");
+    ReadUniforms(node, assets, entityName, binding.uniforms);
+    if (!binding.vertexPath.empty() && !binding.fragmentPath.empty() && assets.shaderFromPaths) {
+        binding.shader = assets.shaderFromPaths(binding.vertexPath, binding.fragmentPath);
+        if (binding.shader.IsNull()) {
+            Warn(
+                "Entity '{}' is missing shader '{}' / '{}'",
+                entityName,
+                binding.vertexPath,
+                binding.fragmentPath);
+        }
+    }
 }
 
 const char* ScriptTypeName(ScriptFieldType type) {
@@ -709,6 +865,9 @@ json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
         sprite["order"] = entity.sprite->orderInLayer;
         sprite["flipX"] = entity.sprite->flipX;
         sprite["flipY"] = entity.sprite->flipY;
+        WriteBlend(sprite, entity.sprite->blend);
+        WriteShaderPaths(sprite, entity.sprite->shader.vertexPath, entity.sprite->shader.fragmentPath);
+        WriteUniforms(sprite, entity.sprite->shader.uniforms);
         if (!entity.sprite->normalMapPath.empty()) {
             sprite["normalMap"] = entity.sprite->normalMapPath;
         }
@@ -730,6 +889,9 @@ json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
         shape["color"] = WriteVec4(entity.shape->color);
         shape["sortingLayer"] = entity.shape->sortingLayer;
         shape["order"] = entity.shape->orderInLayer;
+        WriteBlend(shape, entity.shape->blend);
+        WriteShaderPaths(shape, entity.shape->shader.vertexPath, entity.shape->shader.fragmentPath);
+        WriteUniforms(shape, entity.shape->shader.uniforms);
         node["shape"] = std::move(shape);
     }
 
@@ -743,6 +905,7 @@ json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
         }
         tilemap["sortingLayer"] = entity.tilemap->sortingLayer;
         tilemap["order"] = entity.tilemap->orderInLayer;
+        WriteBlend(tilemap, entity.tilemap->blend);
         if (entity.tilemap->generateColliders) {
             tilemap["generateColliders"] = true;
             tilemap["colliderFriction"] = entity.tilemap->colliderFriction;
@@ -1147,6 +1310,8 @@ json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
         if (!entity.material->shaderFragment.empty()) {
             material["shaderFragment"] = entity.material->shaderFragment;
         }
+        WriteBlend(material, entity.material->blend);
+        WriteUniforms(material, entity.material->uniforms);
         node["material"] = std::move(material);
     }
 
@@ -1246,6 +1411,7 @@ json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
         particles["frame"] = emitter.frame;
         particles["sortingLayer"] = emitter.sortingLayer;
         particles["order"] = emitter.orderInLayer;
+        WriteBlend(particles, emitter.blend);
         node["particles"] = std::move(particles);
     }
 
@@ -1323,6 +1489,8 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
         if (value.contains("flipY") && value.at("flipY").is_boolean()) {
             sprite.flipY = value.at("flipY").get<bool>();
         }
+        ReadBlend(value, sprite.blend);
+        ReadShaderBinding(value, assets, entity.name, sprite.shader);
         sprite.normalMapPath = ReadString(value, "normalMap");
         if (!sprite.normalMapPath.empty() && assets.textureFromId) {
             sprite.normalMap = assets.textureFromId(sprite.normalMapPath);
@@ -1365,6 +1533,8 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
         if (value.contains("order")) {
             ReadInt(value.at("order"), shape.orderInLayer);
         }
+        ReadBlend(value, shape.blend);
+        ReadShaderBinding(value, assets, entity.name, shape.shader);
         entity.shape = std::move(shape);
     }
 
@@ -1409,6 +1579,7 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
         if (value.contains("order")) {
             ReadInt(value.at("order"), tilemap.orderInLayer);
         }
+        ReadBlend(value, tilemap.blend);
         if (value.contains("generateColliders") && value.at("generateColliders").is_boolean()) {
             tilemap.generateColliders = value.at("generateColliders").get<bool>();
         }
@@ -2104,6 +2275,7 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
         if (value.contains("order") && value.at("order").is_number_integer()) {
             emitter.orderInLayer = value.at("order").get<int>();
         }
+        ReadBlend(value, emitter.blend);
         if (!emitter.spritePath.empty()) {
             emitter.asset = ResolveSprite(assets, emitter.spritePath, entity.name);
         }
@@ -2145,6 +2317,8 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
         }
         material.shaderVertex = ReadString(value, "shaderVertex");
         material.shaderFragment = ReadString(value, "shaderFragment");
+        ReadBlend(value, material.blend);
+        ReadUniforms(value, assets, entity.name, material.uniforms);
         const auto readTexture = [&](const char* key, std::string& path, TextureHandle& handle) {
             path = ReadString(value, key);
             if (!path.empty() && assets.textureFromId) {

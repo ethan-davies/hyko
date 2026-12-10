@@ -250,6 +250,12 @@ void CheckSceneRoundTrip() {
     entity->material->emissive = glm::vec3(0.1f, 0.0f, 0.2f);
     entity->material->shaderVertex = "shaders/custom.vert";
     entity->material->shaderFragment = "shaders/custom.frag";
+    entity->material->blend = hyko::BlendMode::Additive;
+    hyko::ShaderUniform flash;
+    flash.name = "u_FlashAmount";
+    flash.type = hyko::ShaderUniformType::Float;
+    flash.value.x = 0.5f;
+    entity->material->uniforms.push_back(flash);
 
     const std::filesystem::path path = std::filesystem::temp_directory_path() / "hyko-mesh-roundtrip.hyko";
     const glm::vec4 color(0.2f, 0.3f, 0.4f, 1.0f);
@@ -274,6 +280,11 @@ void CheckSceneRoundTrip() {
         CHECK(saved->material->shaderVertex == "shaders/custom.vert");
         CHECK(saved->material->shaderFragment == "shaders/custom.frag");
         CHECK(saved->material->shader.IsNull());
+        CHECK(saved->material->blend == hyko::BlendMode::Additive);
+        CHECK(saved->material->uniforms.size() == 1);
+        CHECK(saved->material->uniforms[0].name == "u_FlashAmount");
+        CHECK(saved->material->uniforms[0].type == hyko::ShaderUniformType::Float);
+        CHECK(Near(saved->material->uniforms[0].value.x, 0.5f, 1.0e-4f));
     }
     std::filesystem::remove(path);
 

@@ -321,9 +321,14 @@ private:
     bool IsInSubtree(EntityId id, EntityId root) const;
     void CollectDescendants(EntityId id, std::vector<EntityId>& out) const;
     void AppendDepthFirst(EntityId parent, std::vector<EntityId>& out) const;
+    void UseSurface(
+        Renderer2D& renderer,
+        const ResourceManager* resources,
+        BlendMode blend,
+        const ShaderBinding* binding) const;
     void DrawTilemap(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const;
     void DrawSprite(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const;
-    void DrawShape(const Entity& entity, Renderer2D& renderer) const;
+    void DrawShape(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const;
     void DrawParticles(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const;
     void AdvanceAnimators(float dt, const ResourceManager& resources);
     void UpdateCamera2D(float dt, const Camera* view);

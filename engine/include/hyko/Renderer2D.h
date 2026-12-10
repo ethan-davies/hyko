@@ -4,14 +4,17 @@
 #include "hyko/Camera.h"
 #include "hyko/Handle.h"
 #include "hyko/Shader.h"
+#include "hyko/Shading.h"
 #include "hyko/Texture.h"
 
+#include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec4.hpp>
 
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace hyko {
@@ -32,7 +35,11 @@ public:
     Renderer2D& operator=(const Renderer2D&) = delete;
 
     // `resetStats` is false for a later pass in the same frame, so the counts keep growing.
-    void Begin(const Camera& camera, bool resetStats = true);
+    // `timeSeconds` is written to `u_Time` on the active shader.
+    void Begin(const Camera& camera, bool resetStats = true, float timeSeconds = 0.0f);
+    // Flushes when the blend mode, shader, or uniform values change.
+    // A null or invalid shader uses the built-in quad shader.
+    void SetDrawState(BlendMode blend, const Shader* shader, std::span<const ShaderUniform> uniforms);
     void DrawQuad(
         const glm::mat4& transform,
         const glm::vec4& tint,
@@ -140,6 +147,7 @@ private:
     void Flush();
     void ResetBatch();
     int FindTextureSlot(const Texture& texture);
+    const Shader* ActiveProgram() const;
 
     ResourceManager& m_Resources;
     ShaderHandle m_Shader;
@@ -152,6 +160,12 @@ private:
     int m_TextureSlotCount = 0;
     int m_QuadCount = 0;
     bool m_BatchActive = false;
+    BlendMode m_Blend = BlendMode::Alpha;
+    const Shader* m_Custom = nullptr;
+    std::vector<ShaderUniform> m_Uniforms;
+    const Texture* m_CustomTexture = nullptr;
+    glm::mat4 m_ViewProjection{1.0f};
+    float m_Time = 0.0f;
     std::optional<Aabb> m_CullBounds;
     Statistics m_Stats;
 };

@@ -4,6 +4,7 @@
 
 #include "hyko/AssetPath.h"
 #include "hyko/Mesh.h"
+#include "hyko/Shader.h"
 #include "hyko/SpriteAsset.h"
 #include "hyko/TilemapOps.h"
 
@@ -542,7 +543,186 @@ void DrawUiEditor(
     }
 }
 
+bool NameHasColor(const std::string& name) {
+    const std::string lower = LowerCopy(name);
+    return lower.find("color") != std::string::npos || lower.find("colour") != std::string::npos;
+}
+
+void MergeReflectedUniforms(const hyko::Shader& shader, std::vector<hyko::ShaderUniform>& saved) {
+    std::vector<hyko::ShaderUniform> merged;
+    for (const hyko::ShaderUniformDesc& desc : shader.Reflect()) {
+        if (hyko::IsEngineUniform(desc.name)) {
+            continue;
+        }
+        hyko::ShaderUniform uniform;
+        uniform.name = desc.name;
+        uniform.type = desc.type;
+        const auto found = std::find_if(saved.begin(), saved.end(), [&](const hyko::ShaderUniform& item) {
+            return item.name == desc.name && item.type == desc.type;
+        });
+        if (found != saved.end()) {
+            uniform.value = found->value;
+            uniform.texturePath = found->texturePath;
+            uniform.texture = found->texture;
+        } else if (
+            desc.type == hyko::ShaderUniformType::Vec2 || desc.type == hyko::ShaderUniformType::Vec3 ||
+            desc.type == hyko::ShaderUniformType::Vec4) {
+            uniform.value = glm::vec4(1.0f);
+        }
+        merged.push_back(std::move(uniform));
+    }
+    saved = std::move(merged);
+}
+
 }  // namespace
+
+void Editor::EditBlendMode(hyko::BlendMode& blend) {
+    const char* modes[] = {"Alpha", "Additive", "Multiply"};
+    int index = static_cast<int>(blend);
+    ImGui::TextUnformatted("Blend");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::Combo("##blend-mode", &index, modes, 3)) {
+        blend = static_cast<hyko::BlendMode>(index);
+    }
+}
+
+void Editor::EditShaderSurface(
+    std::string& vertexPath,
+    std::string& fragmentPath,
+    hyko::ShaderHandle& shader,
+    std::vector<hyko::ShaderUniform>& uniforms) {
+    const auto reload = [&]() {
+        if (vertexPath.empty() || fragmentPath.empty()) {
+            shader = {};
+            if (vertexPath.empty() && fragmentPath.empty()) {
+                uniforms.clear();
+            }
+            return;
+        }
+        shader = m_Resources.LoadShader(ResolveAsset(vertexPath), ResolveAsset(fragmentPath));
+        const hyko::Shader* program = m_Resources.Get(shader);
+        if (program != nullptr && program->IsValid()) {
+            MergeReflectedUniforms(*program, uniforms);
+        }
+    };
+    const auto acceptShader = [&](const std::filesystem::path& file) {
+        const std::string extension = LowerExtension(file);
+        if (extension == ".vert") {
+            vertexPath = MakeAssetId(file);
+            reload();
+        } else if (extension == ".frag") {
+            fragmentPath = MakeAssetId(file);
+            reload();
+        }
+    };
+    const auto dropTarget = [&]() {
+        if (!ImGui::BeginDragDropTarget()) {
+            return;
+        }
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kAssetPayload)) {
+            const char* text = static_cast<const char*>(payload->Data);
+            if (text != nullptr) {
+                acceptShader(std::filesystem::path(text));
+            }
+        }
+        ImGui::EndDragDropTarget();
+    };
+
+    ImGui::TextUnformatted("Vertex shader");
+    if (EditText("##shader-vert", vertexPath, 512)) {
+        reload();
+    }
+    dropTarget();
+    ImGui::TextUnformatted("Fragment shader");
+    if (EditText("##shader-frag", fragmentPath, 512)) {
+        reload();
+    }
+    dropTarget();
+    if ((!vertexPath.empty() || !fragmentPath.empty()) && ImGui::SmallButton("Clear shader")) {
+        vertexPath.clear();
+        fragmentPath.clear();
+        shader = {};
+        uniforms.clear();
+    }
+    if (!vertexPath.empty() && !fragmentPath.empty()) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Reload shader")) {
+            hyko::Shader* program = m_Resources.Get(shader);
+            if (program == nullptr) {
+                reload();
+            } else if (program->Reload()) {
+                MergeReflectedUniforms(*program, uniforms);
+            }
+        }
+    }
+    SectionNote("Leave both paths empty to use the built-in shader. Drop a .vert or .frag file to assign it.");
+
+    for (hyko::ShaderUniform& uniform : uniforms) {
+        ImGui::PushID(uniform.name.c_str());
+        ImGui::TextUnformatted(uniform.name.c_str());
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        switch (uniform.type) {
+        case hyko::ShaderUniformType::Float:
+            ImGui::DragFloat("##value", &uniform.value.x, 0.01f);
+            break;
+        case hyko::ShaderUniformType::Vec2:
+            ImGui::DragFloat2("##value", &uniform.value.x, 0.01f);
+            break;
+        case hyko::ShaderUniformType::Vec3:
+            if (NameHasColor(uniform.name)) {
+                ImGui::ColorEdit3("##value", &uniform.value.x);
+            } else {
+                ImGui::DragFloat3("##value", &uniform.value.x, 0.01f);
+            }
+            break;
+        case hyko::ShaderUniformType::Vec4:
+            if (NameHasColor(uniform.name)) {
+                ImGui::ColorEdit4("##value", &uniform.value.x, ImGuiColorEditFlags_AlphaBar);
+            } else {
+                ImGui::DragFloat4("##value", &uniform.value.x, 0.01f);
+            }
+            break;
+        case hyko::ShaderUniformType::Int: {
+            int number = static_cast<int>(std::lround(uniform.value.x));
+            if (ImGui::DragInt("##value", &number, 0.1f)) {
+                uniform.value.x = static_cast<float>(number);
+            }
+            break;
+        }
+        case hyko::ShaderUniformType::Bool: {
+            bool enabled = uniform.value.x != 0.0f;
+            if (ImGui::Checkbox("##value", &enabled)) {
+                uniform.value.x = enabled ? 1.0f : 0.0f;
+            }
+            break;
+        }
+        case hyko::ShaderUniformType::Texture:
+            if (EditText("##texture", uniform.texturePath, 512)) {
+                uniform.texture = uniform.texturePath.empty() ? hyko::TextureHandle{}
+                                                              : m_Resources.LoadTexture(ResolveAsset(uniform.texturePath));
+            }
+            if (ImGui::BeginDragDropTarget()) {
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kAssetPayload)) {
+                    const char* text = static_cast<const char*>(payload->Data);
+                    if (text != nullptr) {
+                        const std::filesystem::path file(text);
+                        if (IsImagePath(file)) {
+                            uniform.texturePath = MakeAssetId(file);
+                            uniform.texture = m_Resources.LoadTexture(file);
+                        }
+                    }
+                }
+                ImGui::EndDragDropTarget();
+            }
+            if (!uniform.texturePath.empty() && ImGui::SmallButton("Clear texture")) {
+                uniform.texturePath.clear();
+                uniform.texture = {};
+            }
+            break;
+        }
+        ImGui::PopID();
+    }
+}
 
 void Editor::DrawProperties() {
     ImGui::Begin("Properties");
@@ -659,6 +839,8 @@ void Editor::DrawProperties() {
                 ImGui::TextUnformatted("Color");
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 ImGui::ColorEdit4("##color", &shape.color.x, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_NoLabel);
+                EditBlendMode(shape.blend);
+                EditShaderSurface(shape.shader.vertexPath, shape.shader.fragmentPath, shape.shader.shader, shape.shader.uniforms);
                 DrawSorting(shape.sortingLayer, shape.orderInLayer);
             }
             ImGui::PopID();
@@ -762,6 +944,8 @@ void Editor::DrawProperties() {
                 ImGui::Checkbox("Flip X", &sprite.flipX);
                 ImGui::SameLine();
                 ImGui::Checkbox("Flip Y", &sprite.flipY);
+                EditBlendMode(sprite.blend);
+                EditShaderSurface(sprite.shader.vertexPath, sprite.shader.fragmentPath, sprite.shader.shader, sprite.shader.uniforms);
 
                 ImGui::TextUnformatted("Layer");
                 DrawSorting(sprite.sortingLayer, sprite.orderInLayer);
@@ -1140,6 +1324,7 @@ void Editor::DrawProperties() {
                 }
 
                 ImGui::SeparatorText("Sorting");
+                EditBlendMode(emitter.blend);
                 DrawSorting(emitter.sortingLayer, emitter.orderInLayer);
             }
 
@@ -1200,6 +1385,7 @@ void Editor::DrawProperties() {
                     DragInputFloat("tm-restitution", "Bounce", &map.colliderRestitution, 0.01f, 0.0f, 1.0f, "%.2f");
                 }
                 ImGui::TextUnformatted("Layer");
+                EditBlendMode(map.blend);
                 DrawSorting(map.sortingLayer, map.orderInLayer);
                 if (ImGui::Checkbox("Auto-tile", &map.autoTile) && map.autoTile) {
                     hyko::EnsureDefaultAutoTileRule(map);
@@ -1410,6 +1596,7 @@ void Editor::DrawProperties() {
                     *entity->material = hyko::MaterialComponent{};
                 }
                 hyko::MaterialComponent& material = *entity->material;
+                EditBlendMode(material.blend);
                 const auto textureSlot = [&](const char* label, const char* id, std::string& path, hyko::TextureHandle& handle) {
                     ImGui::TextUnformatted(label);
                     if (EditText(id, path, 512)) {
@@ -1452,25 +1639,8 @@ void Editor::DrawProperties() {
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 ImGui::ColorEdit3("##emissive", &material.emissive.x, ImGuiColorEditFlags_NoLabel);
                 textureSlot("Emissive map", "##emissive-path", material.emissivePath, material.emissiveTexture);
-                SectionNote("Metallic/roughness uses the green and blue channels. Occlusion uses red. Albedo alpha below 1 draws back to front.");
-                const auto reloadShader = [&]() {
-                    if (material.shaderVertex.empty() || material.shaderFragment.empty()) {
-                        material.shader = {};
-                        return;
-                    }
-                    material.shader = m_Resources.LoadShader(
-                        ResolveAsset(material.shaderVertex),
-                        ResolveAsset(material.shaderFragment));
-                };
-                ImGui::TextUnformatted("Vertex shader");
-                if (EditText("##shader-vert", material.shaderVertex, 512)) {
-                    reloadShader();
-                }
-                ImGui::TextUnformatted("Fragment shader");
-                if (EditText("##shader-frag", material.shaderFragment, 512)) {
-                    reloadShader();
-                }
-                SectionNote("Leave both shader paths empty to use the built-in lit shader.");
+                SectionNote("Metallic/roughness uses the green and blue channels. Occlusion uses red. Albedo alpha below 1, or a blend other than Alpha, draws back to front.");
+                EditShaderSurface(material.shaderVertex, material.shaderFragment, material.shader, material.uniforms);
             }
             ImGui::PopID();
         }
@@ -2044,6 +2214,12 @@ void Editor::DrawProperties() {
                     m_Resources,
                     [this]() { m_UiEditor.Show(); },
                     [this, id = entity->id]() { OpenSpritePickerForUi(id); });
+                EditBlendMode(entity->ui->blend);
+                EditShaderSurface(
+                    entity->ui->shader.vertexPath,
+                    entity->ui->shader.fragmentPath,
+                    entity->ui->shader.shader,
+                    entity->ui->shader.uniforms);
             }
             ImGui::PopID();
         }

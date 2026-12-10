@@ -347,10 +347,11 @@ void Editor::RenderScene() {
         if (m_Wireframe) {
             glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
         }
-        m_Renderer3D.Begin(m_Camera);
+        const float shaderTime = static_cast<float>(hyko::Window::GetTime());
+        m_Renderer3D.Begin(m_Camera, shaderTime);
         m_Scene.RenderMeshes(m_Renderer3D, m_Resources);
         m_Renderer3D.End();
-        m_Renderer.Begin(m_Camera);
+        m_Renderer.Begin(m_Camera, true, shaderTime);
         if (m_ViewportMode == ViewportMode::View2D) {
             DrawGrid();
         }
@@ -361,7 +362,7 @@ void Editor::RenderScene() {
 
         if (m_ShowUiInViewport && m_Font) {
             const hyko::Camera gameView = GameCamera(width, height);
-            m_Renderer.Begin(gameView, false);
+            m_Renderer.Begin(gameView, false, shaderTime);
             m_Scene.RenderUi(m_Renderer, *m_Font, gameView, &m_Resources);
             m_Renderer.End();
         }
@@ -376,14 +377,15 @@ void Editor::RenderScene() {
         const std::vector<hyko::CameraPass> passes = m_Scene.CameraPasses(width, height);
         glEnable(GL_SCISSOR_TEST);
         bool resetStats = true;
+        const float shaderTime = static_cast<float>(hyko::Window::GetTime());
         for (const hyko::CameraPass& pass : passes) {
             glViewport(pass.x, pass.y, pass.width, pass.height);
             glScissor(pass.x, pass.y, pass.width, pass.height);
             glClear(GL_DEPTH_BUFFER_BIT);
-            m_Renderer3D.Begin(pass.camera);
+            m_Renderer3D.Begin(pass.camera, shaderTime);
             m_Scene.RenderMeshes(m_Renderer3D, m_Resources);
             m_Renderer3D.End();
-            m_Renderer.Begin(pass.camera, resetStats);
+            m_Renderer.Begin(pass.camera, resetStats, shaderTime);
             resetStats = false;
             m_Scene.Render(m_Renderer, m_Resources, m_HiddenLayers);
             DrawColliderOverlay(pass.camera);
@@ -399,7 +401,7 @@ void Editor::RenderScene() {
                 pass.width,
                 pass.height);
             if (pass.drawUi && m_Font) {
-                m_Renderer.Begin(pass.camera, false);
+                m_Renderer.Begin(pass.camera, false, shaderTime);
                 m_Scene.RenderUi(m_Renderer, *m_Font, pass.camera, &m_Resources);
                 m_Renderer.End();
             }

@@ -16,6 +16,7 @@
 #include "hyko/Scene.h"
 #include "hyko/SceneSerializer.h"
 #include "hyko/ScriptRuntime.h"
+#include "hyko/Window.h"
 
 #include <glm/vec2.hpp>
 #include <glm/vec4.hpp>
@@ -253,14 +254,15 @@ protected:
         const std::vector<hyko::CameraPass> passes = m_Scene.CameraPasses(fbW, fbH);
         glEnable(GL_SCISSOR_TEST);
         bool resetStats = true;
+        const float shaderTime = static_cast<float>(hyko::Window::GetTime());
         for (const hyko::CameraPass& pass : passes) {
             glViewport(pass.x, pass.y, pass.width, pass.height);
             glScissor(pass.x, pass.y, pass.width, pass.height);
             glClear(GL_DEPTH_BUFFER_BIT);
-            m_Renderer3D.Begin(pass.camera);
+            m_Renderer3D.Begin(pass.camera, shaderTime);
             m_Scene.RenderMeshes(m_Renderer3D, m_Resources);
             m_Renderer3D.End();
-            m_Renderer.Begin(pass.camera, resetStats);
+            m_Renderer.Begin(pass.camera, resetStats, shaderTime);
             resetStats = false;
             m_Scene.Render(m_Renderer, m_Resources);
             m_Renderer.End();
@@ -274,7 +276,7 @@ protected:
                 pass.width,
                 pass.height);
             if (pass.drawUi && m_Font) {
-                m_Renderer.Begin(pass.camera, false);
+                m_Renderer.Begin(pass.camera, false, shaderTime);
                 m_Scene.RenderUi(m_Renderer, *m_Font, pass.camera, &m_Resources);
                 m_Renderer.End();
             }

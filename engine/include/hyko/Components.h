@@ -4,6 +4,7 @@
 #include "hyko/EntityId.h"
 #include "hyko/Font.h"
 #include "hyko/Handle.h"
+#include "hyko/Shading.h"
 
 #include <glm/gtc/quaternion.hpp>
 #include <glm/vec2.hpp>
@@ -58,6 +59,9 @@ struct SpriteComponent {
     int orderInLayer = 0;
     bool flipX = false;
     bool flipY = false;
+    BlendMode blend = BlendMode::Alpha;
+    // Empty paths use the built-in sprite shader.
+    ShaderBinding shader;
     // Optional tangent-space normal map used by 2D lighting.
     std::string normalMapPath;
     TextureHandle normalMap;
@@ -85,6 +89,9 @@ struct ShapeComponent {
     glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
     std::string sortingLayer = "Default";
     int orderInLayer = 0;
+    BlendMode blend = BlendMode::Alpha;
+    // Empty paths use the built-in sprite shader.
+    ShaderBinding shader;
 
     friend bool operator==(const ShapeComponent&, const ShapeComponent&) = default;
 };
@@ -373,6 +380,9 @@ struct UiComponent {
     std::string spritePath;
     SpriteHandle asset;
     int frame = 0;
+    BlendMode blend = BlendMode::Alpha;
+    // Empty paths use the built-in sprite shader. Text stays on that default shader.
+    ShaderBinding shader;
     bool hovered = false;
     bool focused = false;
     bool clicked = false;
@@ -384,7 +394,7 @@ struct UiComponent {
             hoverColor == other.hoverColor && borderWidth == other.borderWidth && borderColor == other.borderColor &&
             text == other.text && textSize == other.textSize && textColor == other.textColor &&
             textAlign == other.textAlign && value == other.value && spritePath == other.spritePath &&
-            asset == other.asset && frame == other.frame;
+            asset == other.asset && frame == other.frame && blend == other.blend && shader == other.shader;
     }
 };
 
@@ -556,7 +566,7 @@ struct CharacterController3DComponent {
 // Empty shader paths use the built-in lit shader.
 // Scalar factors multiply the matching textures. Metallic-roughness maps use the
 // glTF layout: G is roughness, B is metallic. Occlusion is read from the red channel.
-// An albedo alpha below 1 draws in the transparent pass.
+// An albedo alpha below 1, or a blend mode other than Alpha, draws in the transparent pass.
 struct MaterialComponent {
     glm::vec4 albedo{1.0f, 1.0f, 1.0f, 1.0f};
     std::string albedoPath;
@@ -575,6 +585,8 @@ struct MaterialComponent {
     std::string shaderVertex;
     std::string shaderFragment;
     ShaderHandle shader;
+    BlendMode blend = BlendMode::Alpha;
+    std::vector<ShaderUniform> uniforms;
 
     friend bool operator==(const MaterialComponent&, const MaterialComponent&) = default;
 };
@@ -858,6 +870,7 @@ struct ParticleEmitterComponent {
 
     std::string sortingLayer = "Default";
     int orderInLayer = 0;
+    BlendMode blend = BlendMode::Alpha;
 
     friend bool operator==(const ParticleEmitterComponent&, const ParticleEmitterComponent&) = default;
 };
@@ -887,6 +900,7 @@ struct TilemapComponent {
     SpriteHandle asset;
     std::string sortingLayer = "Default";
     int orderInLayer = 0;
+    BlendMode blend = BlendMode::Alpha;
     // Auto-generate static merged-box 2D colliders from non-empty cells.
     bool generateColliders = false;
     float colliderFriction = 0.3f;

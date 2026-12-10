@@ -132,6 +132,13 @@ hyko_set_warnings(lighting3d)
 hyko_set_sanitizers(lighting3d)
 hyko_copy_runtime_dlls(lighting3d)
 
+add_executable(shading src/Shading.cpp)
+target_link_libraries(shading PRIVATE hyko)
+target_compile_features(shading PRIVATE cxx_std_20)
+hyko_set_warnings(shading)
+hyko_set_sanitizers(shading)
+hyko_copy_runtime_dlls(shading)
+
 add_executable(tilemap src/Tilemap.cpp)
 target_link_libraries(tilemap PRIVATE hyko)
 target_compile_features(tilemap PRIVATE cxx_std_20)
@@ -165,6 +172,7 @@ set(HYKO_ENGINE_TESTS
     transform
     mesh
     lighting3d
+    shading
     tilemap
 )
 

@@ -60,6 +60,11 @@ inline bool IsScriptSource(const std::filesystem::path& path) {
     return LowerCopy(path.filename().string()) == "cmakelists.txt";
 }
 
+inline bool IsShaderPath(const std::filesystem::path& path) {
+    const std::string extension = LowerExtension(path);
+    return extension == ".vert" || extension == ".frag";
+}
+
 inline bool IsSoundPath(const std::filesystem::path& path) {
     const std::string extension = LowerExtension(path);
     return extension == ".wav" || extension == ".ogg" || extension == ".mp3" || extension == ".flac";

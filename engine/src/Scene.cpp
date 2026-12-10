@@ -12,6 +12,8 @@
 #include "hyko/Renderer2D.h"
 #include "hyko/Renderer3D.h"
 #include "hyko/ResourceManager.h"
+#include "hyko/Shader.h"
+#include "hyko/Shading.h"
 #include "hyko/Sound.h"
 #include "hyko/SpriteAsset.h"
 
@@ -1953,12 +1955,13 @@ void Scene::Render(
             }
         } else if (drawable.shape) {
             if (entity->shape) {
-                DrawShape(*entity, renderer);
+                DrawShape(*entity, renderer, resources);
             }
         } else if (entity->sprite) {
             DrawSprite(*entity, renderer, resources);
         }
     }
+    UseSurface(renderer, nullptr, BlendMode::Alpha, nullptr);
 }
 
 void Scene::RenderMeshes(Renderer3D& renderer, ResourceManager& resources) const {
@@ -2029,7 +2032,8 @@ void Scene::RenderMeshes(Renderer3D& renderer, ResourceManager& resources) const
             item.emissive = resources.Get(mesh->DefaultMap(MeshMap::Emissive));
         }
 
-        item.order.transparent = item.material.albedo.a < 0.999f;
+        item.order.transparent =
+            item.material.albedo.a < 0.999f || item.material.blend != BlendMode::Alpha;
         item.order.id = entity.id;
         const glm::vec4 view = camera.View() * glm::vec4(sphere.center, 1.0f);
         item.order.viewDepth = -view.z;
@@ -2247,6 +2251,24 @@ Aabb WorldQuadBoundsXY(const glm::mat4& transform) {
 
 }  // namespace
 
+void Scene::UseSurface(
+    Renderer2D& renderer,
+    const ResourceManager* resources,
+    BlendMode blend,
+    const ShaderBinding* binding) const {
+    const Shader* program = nullptr;
+    std::span<const ShaderUniform> uniforms;
+    if (binding != nullptr && resources != nullptr) {
+        program = resources->Get(binding->shader);
+        if (program != nullptr && program->IsValid()) {
+            uniforms = binding->uniforms;
+        } else {
+            program = nullptr;
+        }
+    }
+    renderer.SetDrawState(blend, program, uniforms);
+}
+
 void Scene::DrawTilemap(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const {
     const TilemapComponent& map = *entity.tilemap;
     const SpriteAsset* asset = resources.Get(map.asset);
@@ -2309,6 +2331,7 @@ void Scene::DrawTilemap(const Entity& entity, Renderer2D& renderer, const Resour
             }
             const TextureRegion region = asset->Frame(frame);
             tile[3] = rowBase + stepX * (static_cast<float>(x) + 0.5f);
+            UseSurface(renderer, &resources, map.blend, nullptr);
             renderer.DrawQuad(tile, tint, region.texture, region.uvMin, region.uvMax);
         }
     }
@@ -2340,6 +2363,8 @@ void Scene::DrawSprite(const Entity& entity, Renderer2D& renderer, const Resourc
             return;
         }
     }
+
+    UseSurface(renderer, &resources, sprite.blend, &sprite.shader);
 
     const auto sample = [&](const std::string& animation, int frame, glm::vec2& uvMin, glm::vec2& uvMax, const Texture*& texture) {
         uvMin = sprite.subTexture.uvMin;
@@ -2399,7 +2424,7 @@ void Scene::DrawSprite(const Entity& entity, Renderer2D& renderer, const Resourc
     }
 }
 
-void Scene::DrawShape(const Entity& entity, Renderer2D& renderer) const {
+void Scene::DrawShape(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const {
     const ShapeComponent& shape = *entity.shape;
     const WorldTransform world = GetWorldTransform(entity.id);
     if (const std::optional<Aabb>& cull = renderer.CullBounds()) {
@@ -2407,6 +2432,7 @@ void Scene::DrawShape(const Entity& entity, Renderer2D& renderer) const {
             return;
         }
     }
+    UseSurface(renderer, &resources, shape.blend, &shape.shader);
     switch (shape.kind) {
     case ShapeKind::Square:
         renderer.DrawQuad(world.matrix, shape.color, nullptr);
@@ -2465,6 +2491,7 @@ void Scene::DrawParticles(const Entity& entity, Renderer2D& renderer, const Reso
         }
         const glm::vec4 color = glm::mix(particle.colorStart, particle.colorEnd, t);
         const glm::vec2 scale(size, size);
+        UseSurface(renderer, &resources, emitter.blend, nullptr);
 
         if (emitterZ == 0.0f) {
             if (sprite != nullptr) {
@@ -3245,9 +3272,12 @@ void Scene::RenderUi(
         const glm::vec2 size = bounds.max - bounds.min;
 
         if (widget.kind == UiWidget::Label) {
+            UseSurface(renderer, nullptr, BlendMode::Alpha, nullptr);
             DrawTextInBounds(renderer, font, widget.text, bounds, widget.textSize, widget.color, widget.textAlign);
             continue;
         }
+
+        UseSurface(renderer, resources, widget.blend, &widget.shader);
 
         const Texture* texture = nullptr;
         glm::vec2 uvMin(0.0f, 0.0f);
@@ -3299,9 +3329,11 @@ void Scene::RenderUi(
         DrawBorder(renderer, bounds, widget.borderWidth, widget.borderColor);
 
         if (widget.kind == UiWidget::Button || widget.kind == UiWidget::Bar) {
+            UseSurface(renderer, nullptr, BlendMode::Alpha, nullptr);
             DrawTextInBounds(renderer, font, widget.text, bounds, widget.textSize, widget.textColor, widget.textAlign);
         }
     }
+    UseSurface(renderer, nullptr, BlendMode::Alpha, nullptr);
 }
 
 }  // namespace hyko

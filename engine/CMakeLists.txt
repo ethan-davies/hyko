@@ -33,6 +33,7 @@ add_library(hyko STATIC
     src/SceneSerializer.cpp
     src/ScriptRuntime.cpp
     src/Shader.cpp
+    src/Shading.cpp
     src/ShadowMap.cpp
     src/SpriteAsset.cpp
     src/SpriteSheet.cpp

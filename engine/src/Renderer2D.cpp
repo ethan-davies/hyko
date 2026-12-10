@@ -1,6 +1,7 @@
 #include "hyko/Renderer2D.h"
 
 #include "hyko/ResourceManager.h"
+#include "hyko/Shading.h"
 
 #include <glad/gl.h>
 
@@ -19,6 +20,18 @@ glm::mat4 FlatTransform(const glm::vec2& position, float rotationRadians, const 
     return glm::translate(glm::mat4(1.0f), glm::vec3(position, 0.0f)) *
         glm::rotate(glm::mat4(1.0f), rotationRadians, glm::vec3(0.0f, 0.0f, 1.0f)) *
         glm::scale(glm::mat4(1.0f), glm::vec3(scale, 1.0f));
+}
+
+bool SameUniforms(const std::vector<ShaderUniform>& current, std::span<const ShaderUniform> next) {
+    if (current.size() != next.size()) {
+        return false;
+    }
+    for (std::size_t index = 0; index < current.size(); ++index) {
+        if (current[index] != next[index]) {
+            return false;
+        }
+    }
+    return true;
 }
 
 }  // namespace
@@ -86,17 +99,23 @@ Renderer2D::~Renderer2D() {
     }
 }
 
-void Renderer2D::Begin(const Camera& camera, bool resetStats) {
+void Renderer2D::Begin(const Camera& camera, bool resetStats, float timeSeconds) {
     if (resetStats) {
         m_Stats = {};
     }
     ResetBatch();
+    m_Time = timeSeconds;
+    m_ViewProjection = camera.ViewProjection();
+    m_Blend = BlendMode::Alpha;
+    m_Custom = nullptr;
+    m_Uniforms.clear();
+    m_CustomTexture = nullptr;
 
     glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    ApplyBlendMode(BlendMode::Alpha);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
-    Shader* shader = m_Resources.Get(m_Shader);
+    const Shader* shader = ActiveProgram();
     if (shader == nullptr || !shader->IsValid()) {
         m_BatchActive = false;
         return;
@@ -120,7 +139,8 @@ void Renderer2D::Begin(const Camera& camera, bool resetStats) {
         m_CullBounds.reset();
     }
     shader->Bind();
-    shader->SetMat4("u_ViewProjection", camera.ViewProjection());
+    shader->SetMat4("u_ViewProjection", m_ViewProjection);
+    shader->SetFloat("u_Time", m_Time);
 
     int samplers[kMaxTextureSlots];
     for (int slot = 0; slot < kMaxTextureSlots; ++slot) {
@@ -457,11 +477,35 @@ void Renderer2D::Submit(
     ++m_Stats.quadCount;
 }
 
+void Renderer2D::SetDrawState(BlendMode blend, const Shader* shader, std::span<const ShaderUniform> uniforms) {
+    if (!m_BatchActive) {
+        return;
+    }
+    if (shader == nullptr || !shader->IsValid()) {
+        shader = nullptr;
+        uniforms = {};
+    }
+    if (blend == m_Blend && shader == m_Custom && SameUniforms(m_Uniforms, uniforms)) {
+        return;
+    }
+    Flush();
+    m_Blend = blend;
+    m_Custom = shader;
+    m_Uniforms.assign(uniforms.begin(), uniforms.end());
+    m_CustomTexture = nullptr;
+    ApplyBlendMode(m_Blend);
+}
+
 void Renderer2D::End() {
     if (m_BatchActive) {
         Flush();
     }
     m_BatchActive = false;
+    m_Custom = nullptr;
+    m_Uniforms.clear();
+    m_CustomTexture = nullptr;
+    m_Blend = BlendMode::Alpha;
+    ApplyBlendMode(BlendMode::Alpha);
     m_CullBounds.reset();
     glBindVertexArray(0);
     glActiveTexture(GL_TEXTURE0);
@@ -477,14 +521,50 @@ bool Renderer2D::ReloadShader() {
     return shader->Reload();
 }
 
+const Shader* Renderer2D::ActiveProgram() const {
+    if (m_Custom != nullptr && m_Custom->IsValid()) {
+        return m_Custom;
+    }
+    return m_Resources.Get(m_Shader);
+}
+
 void Renderer2D::Flush() {
     if (m_QuadCount <= 0) {
         return;
     }
-    Shader* shader = m_Resources.Get(m_Shader);
+    const Shader* shader = ActiveProgram();
     if (shader == nullptr || !shader->IsValid()) {
         ResetBatch();
+        m_CustomTexture = nullptr;
         return;
+    }
+
+    ApplyBlendMode(m_Blend);
+    shader->Bind();
+    shader->SetMat4("u_ViewProjection", m_ViewProjection);
+    shader->SetFloat("u_Time", m_Time);
+
+    if (m_Custom != nullptr) {
+        const Texture* texture = m_CustomTexture != nullptr ? m_CustomTexture : &m_White;
+        texture->Bind(0);
+        shader->SetInt("u_Texture", 0);
+        const float width = static_cast<float>(std::max(texture->Width(), 1));
+        const float height = static_cast<float>(std::max(texture->Height(), 1));
+        shader->SetVec2("u_TexelSize", glm::vec2(1.0f / width, 1.0f / height));
+        ApplyUserUniforms(*shader, m_Uniforms, m_Resources, m_White, 1);
+    } else {
+        int samplers[kMaxTextureSlots];
+        for (int slot = 0; slot < kMaxTextureSlots; ++slot) {
+            samplers[slot] = slot;
+        }
+        shader->SetIntArray("u_Textures", samplers, kMaxTextureSlots);
+        for (int slot = 0; slot < kMaxTextureSlots; ++slot) {
+            if (slot < m_TextureSlotCount && m_TextureSlots[static_cast<std::size_t>(slot)] != nullptr) {
+                m_TextureSlots[static_cast<std::size_t>(slot)]->Bind(slot);
+            } else {
+                m_White.Bind(slot);
+            }
+        }
     }
 
     const GLsizeiptr bytes = static_cast<GLsizeiptr>(static_cast<std::size_t>(m_QuadCount) * 4 * sizeof(Vertex));
@@ -496,20 +576,13 @@ void Renderer2D::Flush() {
         GL_DYNAMIC_DRAW);
     glBufferSubData(GL_ARRAY_BUFFER, 0, bytes, m_Vertices.data());
 
-    for (int slot = 0; slot < kMaxTextureSlots; ++slot) {
-        if (slot < m_TextureSlotCount && m_TextureSlots[static_cast<std::size_t>(slot)] != nullptr) {
-            m_TextureSlots[static_cast<std::size_t>(slot)]->Bind(slot);
-        } else {
-            m_White.Bind(slot);
-        }
-    }
-
     glBindVertexArray(m_Vao);
     glDrawElements(GL_TRIANGLES, m_QuadCount * 6, GL_UNSIGNED_INT, nullptr);
     glBindVertexArray(0);
 
     ++m_Stats.drawCalls;
     ResetBatch();
+    m_CustomTexture = nullptr;
 }
 
 void Renderer2D::ResetBatch() {
@@ -522,6 +595,14 @@ void Renderer2D::ResetBatch() {
 }
 
 int Renderer2D::FindTextureSlot(const Texture& texture) {
+    if (m_Custom != nullptr) {
+        if (m_QuadCount > 0 && m_CustomTexture != nullptr && m_CustomTexture->Id() != texture.Id()) {
+            Flush();
+        }
+        m_CustomTexture = &texture;
+        return 0;
+    }
+
     for (int slot = 0; slot < m_TextureSlotCount; ++slot) {
         const Texture* bound = m_TextureSlots[static_cast<std::size_t>(slot)];
         if (bound != nullptr && bound->Id() == texture.Id()) {

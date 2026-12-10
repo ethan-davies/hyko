@@ -167,6 +167,12 @@ private:
     void DrawViewportSettings();
     void DrawLayers();
     void DrawSorting(std::string& layer, int& order);
+    void EditBlendMode(hyko::BlendMode& blend);
+    void EditShaderSurface(
+        std::string& vertexPath,
+        std::string& fragmentPath,
+        hyko::ShaderHandle& shader,
+        std::vector<hyko::ShaderUniform>& uniforms);
     void DrawFramePalette(hyko::SpriteHandle asset, int& selected);
     void DrawContentBrowser();
     void DrawConsole();
