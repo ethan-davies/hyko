@@ -4,6 +4,10 @@
 #include "hyko/SceneSerializer.h"
 #include "hyko/Behavior.h"
 
+#include <glm/geometric.hpp>
+#include <glm/trigonometric.hpp>
+#include <glm/vec3.hpp>
+
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -287,8 +291,8 @@ void CheckParticleSimulation() {
 
     emitter.spawnRate = 10.0f;
     emitter.lifetime = 1.0f;
-    emitter.velocity = glm::vec2{1.0f, 0.0f};
-    emitter.velocityVariance = glm::vec2{0.0f, 0.0f};
+    emitter.velocity = glm::vec3{1.0f, 0.0f, 0.0f};
+    emitter.velocityVariance = glm::vec3{0.0f};
     emitter.gravityScale = 0.0f;
     emitter.maxParticles = 4;
 
@@ -315,12 +319,180 @@ void CheckParticleSimulation() {
     CHECK(NearlyVec(positions[0], glm::vec2{0.0f, 0.0f}));
 }
 
+void CheckParticlePlayback() {
+    hyko::Scene scene;
+    const hyko::EntityId emitterId = scene.CreateEntity("Emitter");
+    CHECK(scene.AddComponent(emitterId, hyko::ComponentType::ParticleEmitter));
+    hyko::ParticleEmitterComponent& emitter = *scene.Find(emitterId)->particles;
+    emitter.spawnRate = 10.0f;
+    emitter.lifetime = 5.0f;
+    emitter.velocity = glm::vec3{0.0f};
+    emitter.looping = false;
+    emitter.duration = 0.1f;
+    emitter.playOnStart = false;
+    emitter.maxParticles = 32;
+
+    scene.SimulateParticles(0.2f);
+    CHECK(scene.ActiveParticleCount(emitterId) == 0);
+    CHECK(!scene.ParticlesPlaying(emitterId));
+
+    scene.PlayParticles(emitterId);
+    scene.SimulateParticles(0.1f);
+    CHECK(scene.ActiveParticleCount(emitterId) == 1);
+    CHECK(!scene.ParticlesPlaying(emitterId));
+
+    const std::size_t beforeStop = scene.ActiveParticleCount(emitterId);
+    scene.PlayParticles(emitterId);
+    scene.StopParticles(emitterId);
+    scene.SimulateParticles(0.2f);
+    CHECK(scene.ActiveParticleCount(emitterId) == beforeStop);
+
+    scene.BurstParticles(emitterId, 4);
+    CHECK(scene.ActiveParticleCount(emitterId) == beforeStop + 4);
+
+    emitter.spawnRate = 0.0f;
+    emitter.duration = 0.0f;
+    scene.StopParticles(emitterId);
+    scene.SimulateParticles(1.0f);
+    scene.BurstParticles(emitterId, 3);
+    CHECK(scene.ActiveParticleCount(emitterId) == beforeStop + 4 + 3);
+}
+
+void CheckParticleShapesAndMotion() {
+    hyko::Scene scene;
+    const hyko::EntityId emitterId = scene.CreateEntity("Emitter");
+    CHECK(scene.AddComponent(emitterId, hyko::ComponentType::ParticleEmitter));
+    hyko::ParticleEmitterComponent& emitter = *scene.Find(emitterId)->particles;
+    emitter.spawnRate = 0.0f;
+    emitter.playOnStart = false;
+    emitter.lifetime = 2.0f;
+    emitter.velocity = glm::vec3{0.0f, 1.0f, 0.0f};
+    emitter.velocityVariance = glm::vec3{0.0f};
+    emitter.maxParticles = 64;
+    emitter.shape = hyko::ParticleShape::Circle;
+    emitter.shapeEdge = true;
+    emitter.shapeRadius = 2.0f;
+
+    scene.BurstParticles(emitterId, 12);
+    const std::vector<glm::vec2> circle = scene.ActiveParticlePositions(emitterId);
+    CHECK(circle.size() == 12);
+    for (const glm::vec2& position : circle) {
+        CHECK(Nearly(glm::length(position), 2.0f));
+    }
+
+    emitter.shape = hyko::ParticleShape::Cone;
+    emitter.shapeRadius = 0.0f;
+    emitter.shapeAngleDegrees = 20.0f;
+    emitter.maxParticles = 16;
+    scene.BurstParticles(emitterId, 16);
+    const std::vector<glm::vec3> cone = scene.ActiveParticleVelocities(emitterId);
+    CHECK(cone.size() == 16);
+    const float minDot = std::cos(glm::radians(20.5f));
+    for (const glm::vec3& velocity : cone) {
+        CHECK(glm::length(velocity) > 0.5f);
+        const glm::vec3 direction = glm::normalize(velocity);
+        CHECK(glm::dot(direction, glm::vec3(0.0f, 1.0f, 0.0f)) >= minDot);
+    }
+
+    hyko::Scene dragScene;
+    const hyko::EntityId dragId = dragScene.CreateEntity("Drag");
+    CHECK(dragScene.AddComponent(dragId, hyko::ComponentType::ParticleEmitter));
+    hyko::ParticleEmitterComponent& drag = *dragScene.Find(dragId)->particles;
+    drag.spawnRate = 0.0f;
+    drag.playOnStart = false;
+    drag.lifetime = 2.0f;
+    drag.velocity = glm::vec3{1.0f, 0.0f, 0.0f};
+    drag.drag = 1.0f;
+    dragScene.BurstParticles(dragId, 1);
+    dragScene.SimulateParticles(0.5f);
+    const std::vector<glm::vec3> dragVelocity = dragScene.ActiveParticleVelocities(dragId);
+    CHECK(dragVelocity.size() == 1);
+    CHECK(Nearly(dragVelocity[0].x, std::exp(-0.5f)));
+    CHECK(dragScene.ActiveParticlePositions(dragId)[0].x < 0.4f);
+
+    hyko::Scene spinScene;
+    const hyko::EntityId spinId = spinScene.CreateEntity("Spin");
+    CHECK(spinScene.AddComponent(spinId, hyko::ComponentType::ParticleEmitter));
+    hyko::ParticleEmitterComponent& spin = *spinScene.Find(spinId)->particles;
+    spin.spawnRate = 0.0f;
+    spin.playOnStart = false;
+    spin.lifetime = 2.0f;
+    spin.angularVelocityDegrees = 90.0f;
+    spinScene.BurstParticles(spinId, 1);
+    spinScene.SimulateParticles(0.5f);
+    const std::vector<float> rotations = spinScene.ActiveParticleRotations(spinId);
+    CHECK(rotations.size() == 1);
+    CHECK(Nearly(rotations[0], glm::radians(45.0f)));
+
+    hyko::Scene localScene;
+    const hyko::EntityId localId = localScene.CreateEntity("Local");
+    CHECK(localScene.AddComponent(localId, hyko::ComponentType::ParticleEmitter));
+    hyko::ParticleEmitterComponent& local = *localScene.Find(localId)->particles;
+    local.spawnRate = 0.0f;
+    local.playOnStart = false;
+    local.lifetime = 2.0f;
+    local.localSpace = true;
+    local.velocity = glm::vec3{1.0f, 0.0f, 0.0f};
+    localScene.BurstParticles(localId, 1);
+    localScene.Find(localId)->transform->position = glm::vec3{5.0f, 0.0f, 0.0f};
+    CHECK(NearlyVec(localScene.ActiveParticlePositions(localId)[0], glm::vec2{5.0f, 0.0f}));
+    localScene.SimulateParticles(0.1f);
+    CHECK(NearlyVec(localScene.ActiveParticlePositions(localId)[0], glm::vec2{5.1f, 0.0f}));
+}
+
+void CheckParticleSerialization() {
+    hyko::Scene scene;
+    const hyko::EntityId emitterId = scene.CreateEntity("Emitter");
+    CHECK(scene.AddComponent(emitterId, hyko::ComponentType::ParticleEmitter));
+    hyko::ParticleEmitterComponent& emitter = *scene.Find(emitterId)->particles;
+    emitter.looping = false;
+    emitter.duration = 0.25f;
+    emitter.playOnStart = false;
+    emitter.shape = hyko::ParticleShape::Circle;
+    emitter.shapeEdge = true;
+    emitter.shapeRadius = 1.5f;
+    emitter.drag = 2.5f;
+    emitter.localSpace = true;
+    emitter.sheetFps = 12.0f;
+    emitter.renderMode = hyko::ParticleRenderMode::Mesh;
+    emitter.meshPrimitive = hyko::MeshPrimitive::Sphere;
+    emitter.velocity = glm::vec3{1.0f, 2.0f, 3.0f};
+
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "hyko-particles-roundtrip.hyko";
+    CHECK(hyko::SaveScene(scene, path, {}, glm::vec4(0.0f)));
+    hyko::Scene loaded;
+    glm::vec4 clear(0.0f);
+    CHECK(hyko::LoadScene(loaded, path, {}, clear));
+    const hyko::Entity* saved = loaded.Find(emitterId);
+    CHECK(saved != nullptr && saved->particles);
+    if (saved != nullptr && saved->particles) {
+        const hyko::ParticleEmitterComponent& copy = *saved->particles;
+        CHECK(!copy.looping);
+        CHECK(Nearly(copy.duration, 0.25f));
+        CHECK(!copy.playOnStart);
+        CHECK(copy.shape == hyko::ParticleShape::Circle);
+        CHECK(copy.shapeEdge);
+        CHECK(Nearly(copy.shapeRadius, 1.5f));
+        CHECK(Nearly(copy.drag, 2.5f));
+        CHECK(copy.localSpace);
+        CHECK(Nearly(copy.sheetFps, 12.0f));
+        CHECK(copy.renderMode == hyko::ParticleRenderMode::Mesh);
+        CHECK(copy.meshPrimitive == hyko::MeshPrimitive::Sphere);
+        CHECK(Nearly(copy.velocity.x, 1.0f) && Nearly(copy.velocity.y, 2.0f) && Nearly(copy.velocity.z, 3.0f));
+    }
+    std::error_code error;
+    std::filesystem::remove(path, error);
+}
+
 }  // namespace
 
 int main() {
     CheckSceneReplacePersistent();
     CheckSaveFormatAndSlotValidation();
     CheckParticleSimulation();
+    CheckParticlePlayback();
+    CheckParticleShapesAndMotion();
+    CheckParticleSerialization();
 
     if (g_Failures != 0) {
         std::cerr << g_Failures << " stage G checks failed\n";

@@ -640,6 +640,10 @@ struct HykoHost {
     void (*fadeIn)(void* user, float seconds, const HykoVec3* color) = nullptr;
     void (*wipeOut)(void* user, float seconds, const HykoVec2* direction, const HykoVec3* color) = nullptr;
     void (*wipeIn)(void* user, float seconds, const HykoVec2* direction, const HykoVec3* color) = nullptr;
+    // Particle playback. Appended so older hosts leave these null.
+    void (*playParticles)(void* user, EntityId id) = nullptr;
+    void (*stopParticles)(void* user, EntityId id) = nullptr;
+    void (*burstParticles)(void* user, EntityId id, int count) = nullptr;
 };
 
 struct HykoContact2D {
@@ -1072,6 +1076,9 @@ public:
     void SetParticleRate(EntityId id, float rate) const;
     int ParticleCount(EntityId id) const;
     void SetParticleColors(EntityId id, Color start, Color end) const;
+    void PlayParticles(EntityId id) const;
+    void StopParticles(EntityId id) const;
+    void BurstParticles(EntityId id, int count) const;
 
     void EmitEvent(std::string_view name, std::string_view payload = {}) const;
 
@@ -2537,6 +2544,24 @@ inline void Context::SetParticleColors(EntityId id, Color start, Color end) cons
     const HykoColor s{start.r, start.g, start.b, start.a};
     const HykoColor e{end.r, end.g, end.b, end.a};
     m_Host->setParticleColors(m_Host->user, id, &s, &e);
+}
+
+inline void Context::PlayParticles(EntityId id) const {
+    if (m_Host != nullptr && m_Host->playParticles != nullptr) {
+        m_Host->playParticles(m_Host->user, id);
+    }
+}
+
+inline void Context::StopParticles(EntityId id) const {
+    if (m_Host != nullptr && m_Host->stopParticles != nullptr) {
+        m_Host->stopParticles(m_Host->user, id);
+    }
+}
+
+inline void Context::BurstParticles(EntityId id, int count) const {
+    if (m_Host != nullptr && m_Host->burstParticles != nullptr) {
+        m_Host->burstParticles(m_Host->user, id, count);
+    }
 }
 
 inline void Physics2DContext::SetGravity(Vec2 gravity) const {

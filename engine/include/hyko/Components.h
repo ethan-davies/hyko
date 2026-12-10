@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -898,15 +899,74 @@ struct ShadowCaster2DComponent {
     friend bool operator==(const ShadowCaster2DComponent&, const ShadowCaster2DComponent&) = default;
 };
 
+enum class ParticleShape {
+    Point,
+    Circle,
+    Box,
+    Cone,
+    Sphere,
+    Hemisphere,
+};
+
+enum class ParticleRenderMode {
+    Billboard,
+    Mesh,
+};
+
+inline const char* ParticleShapeName(ParticleShape shape) {
+    switch (shape) {
+    case ParticleShape::Circle:
+        return "circle";
+    case ParticleShape::Box:
+        return "box";
+    case ParticleShape::Cone:
+        return "cone";
+    case ParticleShape::Sphere:
+        return "sphere";
+    case ParticleShape::Hemisphere:
+        return "hemisphere";
+    case ParticleShape::Point:
+        return "point";
+    }
+    return "point";
+}
+
+inline ParticleShape ParticleShapeFromName(std::string_view name) {
+    if (name == "circle") {
+        return ParticleShape::Circle;
+    }
+    if (name == "box") {
+        return ParticleShape::Box;
+    }
+    if (name == "cone") {
+        return ParticleShape::Cone;
+    }
+    if (name == "sphere") {
+        return ParticleShape::Sphere;
+    }
+    if (name == "hemisphere") {
+        return ParticleShape::Hemisphere;
+    }
+    return ParticleShape::Point;
+}
+
+inline const char* ParticleRenderModeName(ParticleRenderMode mode) {
+    return mode == ParticleRenderMode::Mesh ? "mesh" : "billboard";
+}
+
+inline ParticleRenderMode ParticleRenderModeFromName(std::string_view name) {
+    return name == "mesh" ? ParticleRenderMode::Mesh : ParticleRenderMode::Billboard;
+}
+
 struct ParticleEmitterComponent {
-    // Particles are spawned in world space at the entity's current world
-    // position. Velocity is rotated by the entity's world rotation.
+    // Spawn position comes from `shape`. World space bakes the emitter pose in at
+    // birth. Local space keeps particles on the emitter. Velocity is in that same space.
     float spawnRate = 10.0f;
     float lifetime = 1.0f;
-    glm::vec2 velocity{0.0f, 1.0f};
+    glm::vec3 velocity{0.0f, 1.0f, 0.0f};
     // Per-axis variance added to `velocity` at spawn.
-    glm::vec2 velocityVariance{0.0f, 0.0f};
-    // Gravity applied to velocity after spawn. Default 0.
+    glm::vec3 velocityVariance{0.0f};
+    // World-space acceleration along +Y, applied after spawn. Default 0.
     float gravityScale = 0.0f;
 
     glm::vec4 colorStart{1.0f, 1.0f, 1.0f, 1.0f};
@@ -916,7 +976,36 @@ struct ParticleEmitterComponent {
 
     int maxParticles = 128;
 
-    // Optional sprite to use for the quad.
+    // `looping` ignores `duration` and keeps emitting. Otherwise rate emission
+    // runs for `duration` seconds after Play. Zero duration emits nothing until Burst.
+    bool looping = true;
+    float duration = 1.0f;
+    bool playOnStart = true;
+
+    ParticleShape shape = ParticleShape::Point;
+    float shapeRadius = 0.5f;
+    // Circle rim, or sphere/hemisphere surface. Volume and filled disc when false.
+    bool shapeEdge = false;
+    // Cone half-angle around the velocity axis, in degrees.
+    float shapeAngleDegrees = 25.0f;
+    glm::vec3 shapeSize{0.5f, 0.5f, 0.5f};
+
+    float rotationDegrees = 0.0f;
+    float rotationVarianceDegrees = 0.0f;
+    float angularVelocityDegrees = 0.0f;
+    float angularVelocityVarianceDegrees = 0.0f;
+    // Exponential damping, per second. Zero leaves velocity unchanged.
+    float drag = 0.0f;
+    bool localSpace = false;
+    // Zero holds `frame`. Above zero, the sprite sheet advances from `frame` and wraps.
+    float sheetFps = 0.0f;
+
+    ParticleRenderMode renderMode = ParticleRenderMode::Billboard;
+    MeshPrimitive meshPrimitive = MeshPrimitive::Cube;
+    std::string meshPath;
+    MeshHandle mesh;
+
+    // Optional sprite to use for billboard quads.
     std::string spritePath;
     SpriteHandle asset;
     int frame = 0;

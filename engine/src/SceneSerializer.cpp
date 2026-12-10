@@ -1395,16 +1395,71 @@ json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
     if (entity.particles) {
         const hyko::ParticleEmitterComponent& emitter = *entity.particles;
         json particles;
+        const ParticleEmitterComponent defaults;
         particles["spawnRate"] = emitter.spawnRate;
         particles["lifetime"] = emitter.lifetime;
-        particles["velocity"] = WriteVec2(emitter.velocity);
-        particles["velocityVariance"] = WriteVec2(emitter.velocityVariance);
+        particles["velocity"] = WriteVec3(emitter.velocity);
+        particles["velocityVariance"] = WriteVec3(emitter.velocityVariance);
         particles["gravityScale"] = emitter.gravityScale;
         particles["colorStart"] = WriteVec4(emitter.colorStart);
         particles["colorEnd"] = WriteVec4(emitter.colorEnd);
         particles["sizeStart"] = emitter.sizeStart;
         particles["sizeEnd"] = emitter.sizeEnd;
         particles["maxParticles"] = emitter.maxParticles;
+        if (emitter.looping != defaults.looping) {
+            particles["looping"] = emitter.looping;
+        }
+        if (emitter.duration != defaults.duration) {
+            particles["duration"] = emitter.duration;
+        }
+        if (emitter.playOnStart != defaults.playOnStart) {
+            particles["playOnStart"] = emitter.playOnStart;
+        }
+        if (emitter.shape != defaults.shape) {
+            particles["shape"] = ParticleShapeName(emitter.shape);
+        }
+        if (emitter.shapeRadius != defaults.shapeRadius) {
+            particles["shapeRadius"] = emitter.shapeRadius;
+        }
+        if (emitter.shapeEdge != defaults.shapeEdge) {
+            particles["shapeEdge"] = emitter.shapeEdge;
+        }
+        if (emitter.shapeAngleDegrees != defaults.shapeAngleDegrees) {
+            particles["shapeAngle"] = emitter.shapeAngleDegrees;
+        }
+        if (emitter.shapeSize != defaults.shapeSize) {
+            particles["shapeSize"] = WriteVec3(emitter.shapeSize);
+        }
+        if (emitter.rotationDegrees != defaults.rotationDegrees) {
+            particles["rotation"] = emitter.rotationDegrees;
+        }
+        if (emitter.rotationVarianceDegrees != defaults.rotationVarianceDegrees) {
+            particles["rotationVariance"] = emitter.rotationVarianceDegrees;
+        }
+        if (emitter.angularVelocityDegrees != defaults.angularVelocityDegrees) {
+            particles["angularVelocity"] = emitter.angularVelocityDegrees;
+        }
+        if (emitter.angularVelocityVarianceDegrees != defaults.angularVelocityVarianceDegrees) {
+            particles["angularVelocityVariance"] = emitter.angularVelocityVarianceDegrees;
+        }
+        if (emitter.drag != defaults.drag) {
+            particles["drag"] = emitter.drag;
+        }
+        if (emitter.localSpace != defaults.localSpace) {
+            particles["localSpace"] = emitter.localSpace;
+        }
+        if (emitter.sheetFps != defaults.sheetFps) {
+            particles["sheetFps"] = emitter.sheetFps;
+        }
+        if (emitter.renderMode != defaults.renderMode) {
+            particles["renderMode"] = ParticleRenderModeName(emitter.renderMode);
+        }
+        if (emitter.meshPrimitive != defaults.meshPrimitive) {
+            particles["meshPrimitive"] = MeshPrimitiveName(emitter.meshPrimitive);
+        }
+        if (!emitter.meshPath.empty()) {
+            particles["mesh"] = emitter.meshPath;
+        }
         if (!emitter.spritePath.empty()) {
             particles["sprite"] = emitter.spritePath;
         }
@@ -2241,10 +2296,10 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
             emitter.lifetime = value.at("lifetime").get<float>();
         }
         if (value.contains("velocity") && value.at("velocity").is_array()) {
-            ReadVec2(value.at("velocity"), emitter.velocity);
+            ReadVec3(value.at("velocity"), emitter.velocity, 0.0f);
         }
         if (value.contains("velocityVariance") && value.at("velocityVariance").is_array()) {
-            ReadVec2(value.at("velocityVariance"), emitter.velocityVariance);
+            ReadVec3(value.at("velocityVariance"), emitter.velocityVariance, 0.0f);
         }
         if (value.contains("gravityScale") && value.at("gravityScale").is_number()) {
             emitter.gravityScale = value.at("gravityScale").get<float>();
@@ -2263,6 +2318,57 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
         }
         if (value.contains("maxParticles") && value.at("maxParticles").is_number_integer()) {
             emitter.maxParticles = value.at("maxParticles").get<int>();
+        }
+        if (value.contains("looping") && value.at("looping").is_boolean()) {
+            emitter.looping = value.at("looping").get<bool>();
+        }
+        if (value.contains("duration") && value.at("duration").is_number()) {
+            emitter.duration = value.at("duration").get<float>();
+        }
+        if (value.contains("playOnStart") && value.at("playOnStart").is_boolean()) {
+            emitter.playOnStart = value.at("playOnStart").get<bool>();
+        }
+        emitter.shape = ParticleShapeFromName(ReadString(value, "shape"));
+        if (value.contains("shapeRadius") && value.at("shapeRadius").is_number()) {
+            emitter.shapeRadius = value.at("shapeRadius").get<float>();
+        }
+        if (value.contains("shapeEdge") && value.at("shapeEdge").is_boolean()) {
+            emitter.shapeEdge = value.at("shapeEdge").get<bool>();
+        }
+        if (value.contains("shapeAngle") && value.at("shapeAngle").is_number()) {
+            emitter.shapeAngleDegrees = value.at("shapeAngle").get<float>();
+        }
+        if (value.contains("shapeSize")) {
+            ReadVec3(value.at("shapeSize"), emitter.shapeSize, emitter.shapeSize.z);
+        }
+        if (value.contains("rotation") && value.at("rotation").is_number()) {
+            emitter.rotationDegrees = value.at("rotation").get<float>();
+        }
+        if (value.contains("rotationVariance") && value.at("rotationVariance").is_number()) {
+            emitter.rotationVarianceDegrees = value.at("rotationVariance").get<float>();
+        }
+        if (value.contains("angularVelocity") && value.at("angularVelocity").is_number()) {
+            emitter.angularVelocityDegrees = value.at("angularVelocity").get<float>();
+        }
+        if (value.contains("angularVelocityVariance") && value.at("angularVelocityVariance").is_number()) {
+            emitter.angularVelocityVarianceDegrees = value.at("angularVelocityVariance").get<float>();
+        }
+        if (value.contains("drag") && value.at("drag").is_number()) {
+            emitter.drag = value.at("drag").get<float>();
+        }
+        if (value.contains("localSpace") && value.at("localSpace").is_boolean()) {
+            emitter.localSpace = value.at("localSpace").get<bool>();
+        }
+        if (value.contains("sheetFps") && value.at("sheetFps").is_number()) {
+            emitter.sheetFps = value.at("sheetFps").get<float>();
+        }
+        emitter.renderMode = ParticleRenderModeFromName(ReadString(value, "renderMode"));
+        if (!MeshPrimitiveFromName(ReadString(value, "meshPrimitive"), emitter.meshPrimitive)) {
+            emitter.meshPrimitive = MeshPrimitive::Cube;
+        }
+        emitter.meshPath = ReadString(value, "mesh");
+        if (!emitter.meshPath.empty() && assets.meshFromId) {
+            emitter.mesh = assets.meshFromId(emitter.meshPath);
         }
         emitter.spritePath = ReadString(value, "sprite");
         if (value.contains("frame") && value.at("frame").is_number_integer()) {

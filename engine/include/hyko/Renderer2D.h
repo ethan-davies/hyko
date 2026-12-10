@@ -40,6 +40,9 @@ public:
     // Flushes when the blend mode, shader, or uniform values change.
     // A null or invalid shader uses the built-in quad shader.
     void SetDrawState(BlendMode blend, const Shader* shader, std::span<const ShaderUniform> uniforms);
+    // Read-only depth test for perspective billboards. Flushes before the state changes.
+    void SetDepthTest(bool enabled);
+    const Camera* ActiveCamera() const { return m_HasCamera ? &m_Camera : nullptr; }
     void DrawQuad(
         const glm::mat4& transform,
         const glm::vec4& tint,
@@ -165,6 +168,9 @@ private:
     std::vector<ShaderUniform> m_Uniforms;
     const Texture* m_CustomTexture = nullptr;
     glm::mat4 m_ViewProjection{1.0f};
+    Camera m_Camera;
+    bool m_HasCamera = false;
+    bool m_DepthTest = false;
     float m_Time = 0.0f;
     std::optional<Aabb> m_CullBounds;
     Statistics m_Stats;

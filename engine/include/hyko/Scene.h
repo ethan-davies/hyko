@@ -298,10 +298,20 @@ public:
     // Advances particle emitters.
     // Called by the editor for preview (not playing) and by play mode updates.
     void SimulateParticles(float dt);
+    // Restarts rate emission. Living particles stay.
+    void PlayParticles(EntityId id);
+    // Stops rate emission. Living particles finish their lifetime.
+    void StopParticles(EntityId id);
+    // Spawns immediately, even when emission is stopped or the rate is zero.
+    void BurstParticles(EntityId id, int count);
+    bool ParticlesPlaying(EntityId id) const;
     // Read-only helpers for debugging and console tests.
-    // Active means `Particle::age >= 0`.
+    // Active means `Particle::age >= 0` and a positive lifetime.
     std::size_t ActiveParticleCount(EntityId emitter) const;
+    // World-space XY. Local-space particles are transformed by the emitter.
     std::vector<glm::vec2> ActiveParticlePositions(EntityId emitter) const;
+    std::vector<glm::vec3> ActiveParticleVelocities(EntityId emitter) const;
+    std::vector<float> ActiveParticleRotations(EntityId emitter) const;
 
     // Advances animators, sprite clips, and particles by `dt`, then UI. Pass scaled time so hit-stop
     // freezes motion. UI input still runs when `dt` is 0. `view` anchors widgets. Actions and the bus
@@ -351,13 +361,19 @@ private:
     void DrawShape(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const;
     void DrawParticles(const Entity& entity, Renderer2D& renderer, const ResourceManager& resources) const;
     void AdvanceAnimators(float dt, const ResourceManager& resources);
+    struct ParticlePool;
+    ParticlePool* PrepareParticlePool(EntityId id);
+    void SpawnParticle(ParticlePool& pool, const ParticleEmitterComponent& emitter, const WorldTransform& world);
     void UpdateCamera2D(float dt, const Camera* view);
     void UpdateCamera3D(float dt, const PhysicsWorld3D* physics);
     void UpdateUi(const ActionMap* actions, const Camera* view, EventBus* events);
 
     struct Particle {
-        glm::vec2 position{0.0f, 0.0f};
-        glm::vec2 velocity{0.0f, 0.0f};
+        glm::vec3 position{0.0f};
+        glm::vec3 velocity{0.0f};
+        glm::vec3 spinAxis{0.0f, 1.0f, 0.0f};
+        float rotation = 0.0f;
+        float angularVelocity = 0.0f;
         float age = -1.0f;  // negative means dead/inactive
         float lifetime = 0.0f;
         glm::vec4 colorStart{1.0f, 1.0f, 1.0f, 1.0f};
@@ -368,6 +384,9 @@ private:
 
     struct ParticlePool {
         float spawnAccumulator = 0.0f;
+        float emissionTime = 0.0f;
+        bool emitting = false;
+        bool playbackReady = false;
         std::vector<Particle> particles;
         std::mt19937 rng{};
     };

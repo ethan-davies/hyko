@@ -269,6 +269,9 @@ For convenience in 2D scripts, `Velocity`, `SetVelocity`, `ApplyForce`, `ApplyIm
 - `float ParticleRate(EntityId id)` / `void SetParticleRate(EntityId id, float rate)` — particles spawned per second (`0` pauses emission).
 - `int ParticleCount(EntityId id)` — currently active particles for this emitter.
 - `void SetParticleColors(EntityId id, Color start, Color end)`
+- `void PlayParticles(EntityId id)` — starts or restarts rate emission. Living particles stay. A non-looping emitter emits for its duration.
+- `void StopParticles(EntityId id)` — stops rate emission. Living particles finish their lifetime.
+- `void BurstParticles(EntityId id, int count)` — spawns `count` particles immediately, even when stopped or the rate is `0`.
 
 ### In-Game UI
 - `bool UiClicked(EntityId id)` — true on the frame a button widget was clicked or submitted.

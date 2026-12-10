@@ -148,7 +148,10 @@ struct ApiTester : hyko::Behavior {
         ok = ok && ctx.AddComponent(child, hyko::ComponentKind::ParticleEmitter);
         ctx.SetParticleRate(child, 25.0f);
         ctx.SetParticleColors(child, {1.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f, 0.0f});
-        ok = ok && std::abs(ctx.ParticleRate(child) - 25.0f) < 1e-4f && ctx.ParticleCount(child) >= 0;
+        ctx.BurstParticles(child, 5);
+        ok = ok && std::abs(ctx.ParticleRate(child) - 25.0f) < 1e-4f && ctx.ParticleCount(child) == 5;
+        ctx.StopParticles(child);
+        ctx.PlayParticles(child);
 
         // UI
         ok = ok && ctx.AddComponent(child, hyko::ComponentKind::Ui);

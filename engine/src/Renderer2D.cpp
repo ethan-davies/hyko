@@ -106,6 +106,9 @@ void Renderer2D::Begin(const Camera& camera, bool resetStats, float timeSeconds)
     ResetBatch();
     m_Time = timeSeconds;
     m_ViewProjection = camera.ViewProjection();
+    m_Camera = camera;
+    m_HasCamera = true;
+    m_DepthTest = false;
     m_Blend = BlendMode::Alpha;
     m_Custom = nullptr;
     m_Uniforms.clear();
@@ -114,6 +117,7 @@ void Renderer2D::Begin(const Camera& camera, bool resetStats, float timeSeconds)
     glEnable(GL_BLEND);
     ApplyBlendMode(BlendMode::Alpha);
     glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
     glDisable(GL_CULL_FACE);
     const Shader* shader = ActiveProgram();
     if (shader == nullptr || !shader->IsValid()) {
@@ -496,9 +500,32 @@ void Renderer2D::SetDrawState(BlendMode blend, const Shader* shader, std::span<c
     ApplyBlendMode(m_Blend);
 }
 
+void Renderer2D::SetDepthTest(bool enabled) {
+    if (enabled == m_DepthTest) {
+        return;
+    }
+    if (m_BatchActive) {
+        Flush();
+    }
+    m_DepthTest = enabled;
+    if (enabled) {
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LEQUAL);
+        glDepthMask(GL_FALSE);
+    } else {
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+    }
+}
+
 void Renderer2D::End() {
     if (m_BatchActive) {
         Flush();
+    }
+    if (m_DepthTest) {
+        m_DepthTest = false;
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
     }
     m_BatchActive = false;
     m_Custom = nullptr;

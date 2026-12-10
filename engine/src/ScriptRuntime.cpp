@@ -517,6 +517,9 @@ struct ScriptRuntime::Impl {
     void SetParticleRate(EntityId id, float rate);
     int ParticleCount(EntityId id) const;
     void SetParticleColors(EntityId id, const HykoColor* start, const HykoColor* end);
+    void PlayParticles(EntityId id);
+    void StopParticles(EntityId id);
+    void BurstParticles(EntityId id, int count);
 
     void EmitEvent(const char* name, const char* payload);
     void DispatchEvent(const QueuedEvent& event);
@@ -861,6 +864,9 @@ void ScriptRuntime::Impl::BuildHost() {
     host.wipeIn = [](void* user, float seconds, const HykoVec2* direction, const HykoVec3* color) {
         static_cast<Impl*>(user)->WipeIn(seconds, direction, color);
     };
+    host.playParticles = [](void* user, EntityId id) { static_cast<Impl*>(user)->PlayParticles(id); };
+    host.stopParticles = [](void* user, EntityId id) { static_cast<Impl*>(user)->StopParticles(id); };
+    host.burstParticles = [](void* user, EntityId id, int count) { static_cast<Impl*>(user)->BurstParticles(id, count); };
 }
 
 void ScriptRuntime::Impl::RebuildNames() {
@@ -3626,6 +3632,24 @@ int ScriptRuntime::Impl::ParticleCount(EntityId id) const {
         return 0;
     }
     return static_cast<int>(services.scene->ActiveParticleCount(id));
+}
+
+void ScriptRuntime::Impl::PlayParticles(EntityId id) {
+    if (services.scene != nullptr) {
+        services.scene->PlayParticles(id);
+    }
+}
+
+void ScriptRuntime::Impl::StopParticles(EntityId id) {
+    if (services.scene != nullptr) {
+        services.scene->StopParticles(id);
+    }
+}
+
+void ScriptRuntime::Impl::BurstParticles(EntityId id, int count) {
+    if (services.scene != nullptr) {
+        services.scene->BurstParticles(id, count);
+    }
 }
 
 void ScriptRuntime::Impl::SetParticleColors(EntityId id, const HykoColor* start, const HykoColor* end) {

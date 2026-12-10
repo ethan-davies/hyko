@@ -1242,20 +1242,86 @@ void Editor::DrawProperties() {
                 }
                 hyko::ParticleEmitterComponent& emitter = *entity->particles;
 
-                ImGui::TextUnformatted("Spawn");
+                const bool lockFields = m_Playing && !m_LiveParticles;
+                if (lockFields) {
+                    ImGui::EndDisabled();
+                }
+                ImGui::TextUnformatted(m_Scene.ParticlesPlaying(entity->id) ? "Emitting" : "Stopped");
+                if (ImGui::Button("Play")) {
+                    m_Scene.PlayParticles(entity->id);
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Stop")) {
+                    m_Scene.StopParticles(entity->id);
+                }
+                static int burstCount = 16;
+                DragInputInt("burst-count", "Burst count", &burstCount, 1.0f, 1, 4096);
+                if (ImGui::Button("Burst")) {
+                    m_Scene.BurstParticles(entity->id, burstCount);
+                }
+                if (lockFields) {
+                    ImGui::BeginDisabled();
+                }
+
+                ImGui::SeparatorText("Spawn");
                 DragInputFloat("spawn-rate", "Rate", &emitter.spawnRate, 0.2f, 0.0f, 1000.0f, "%.2f");
                 DragInputFloat("lifetime", "Lifetime", &emitter.lifetime, 0.05f, 0.0f, 60.0f, "%.2f");
+                ImGui::Checkbox("Looping", &emitter.looping);
+                if (!emitter.looping) {
+                    DragInputFloat("duration", "Duration", &emitter.duration, 0.05f, 0.0f, 60.0f, "%.2f");
+                }
+                ImGui::Checkbox("Play on start", &emitter.playOnStart);
 
                 ImGui::SeparatorText("Velocity");
                 {
-                    AxisEdit edit = DragAxes("velocity", &emitter.velocity.x, 0.02f, -50.0f, 50.0f);
+                    AxisEdit3 edit = DragAxes3("velocity", &emitter.velocity.x, 0.02f, -50.0f, 50.0f);
                     (void)edit;
                 }
                 {
-                    AxisEdit edit = DragAxes("velocity-variance", &emitter.velocityVariance.x, 0.02f, 0.0f, 50.0f);
+                    AxisEdit3 edit = DragAxes3("velocity-variance", &emitter.velocityVariance.x, 0.02f, 0.0f, 50.0f);
                     (void)edit;
                 }
                 DragInputFloat("gravity", "Gravity", &emitter.gravityScale, 0.02f, -50.0f, 50.0f, "%.2f");
+                DragInputFloat("drag", "Drag", &emitter.drag, 0.02f, 0.0f, 50.0f, "%.2f");
+                ImGui::Checkbox("Local space", &emitter.localSpace);
+
+                ImGui::SeparatorText("Shape");
+                const char* shapes[] = {"Point", "Circle", "Box", "Cone", "Sphere", "Hemisphere"};
+                int shapeIndex = static_cast<int>(emitter.shape);
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::Combo("##particle-shape", &shapeIndex, shapes, IM_ARRAYSIZE(shapes))) {
+                    emitter.shape = static_cast<hyko::ParticleShape>(shapeIndex);
+                }
+                const bool radial = emitter.shape == hyko::ParticleShape::Circle ||
+                    emitter.shape == hyko::ParticleShape::Cone || emitter.shape == hyko::ParticleShape::Sphere ||
+                    emitter.shape == hyko::ParticleShape::Hemisphere;
+                if (radial) {
+                    DragInputFloat("shape-radius", "Radius", &emitter.shapeRadius, 0.02f, 0.0f, 100.0f, "%.2f");
+                }
+                if (emitter.shape == hyko::ParticleShape::Circle || emitter.shape == hyko::ParticleShape::Sphere ||
+                    emitter.shape == hyko::ParticleShape::Hemisphere) {
+                    ImGui::Checkbox("Surface / edge", &emitter.shapeEdge);
+                }
+                if (emitter.shape == hyko::ParticleShape::Cone) {
+                    DragInputFloat("shape-angle", "Angle", &emitter.shapeAngleDegrees, 0.5f, 0.0f, 180.0f, "%.1f");
+                }
+                if (emitter.shape == hyko::ParticleShape::Box) {
+                    AxisEdit3 edit = DragAxes3("shape-size", &emitter.shapeSize.x, 0.02f, 0.0f, 100.0f);
+                    (void)edit;
+                }
+
+                ImGui::SeparatorText("Rotation");
+                DragInputFloat("rotation", "Rotation", &emitter.rotationDegrees, 0.5f, -360.0f, 360.0f, "%.1f");
+                DragInputFloat("rotation-var", "Rotation var", &emitter.rotationVarianceDegrees, 0.5f, 0.0f, 360.0f, "%.1f");
+                DragInputFloat("angular", "Angular vel", &emitter.angularVelocityDegrees, 1.0f, -720.0f, 720.0f, "%.1f");
+                DragInputFloat(
+                    "angular-var",
+                    "Angular var",
+                    &emitter.angularVelocityVarianceDegrees,
+                    1.0f,
+                    0.0f,
+                    720.0f,
+                    "%.1f");
 
                 ImGui::SeparatorText("Appearance");
                 float c0[4] = {emitter.colorStart.r, emitter.colorStart.g, emitter.colorStart.b, emitter.colorStart.a};
@@ -1320,6 +1386,42 @@ void Editor::DrawProperties() {
                     const int last = std::max(0, asset->FrameCount() - 1);
                     if (DragInputInt("particle-frame", "Frame", &frame, 0.15f, 0, last)) {
                         emitter.frame = frame;
+                    }
+                    DragInputFloat("sheet-fps", "Sheet FPS", &emitter.sheetFps, 0.1f, 0.0f, 60.0f, "%.1f");
+                }
+
+                ImGui::SeparatorText("Render");
+                const char* renderModes[] = {"Billboard", "Mesh"};
+                int renderIndex = static_cast<int>(emitter.renderMode);
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::Combo("##particle-render", &renderIndex, renderModes, IM_ARRAYSIZE(renderModes))) {
+                    emitter.renderMode = static_cast<hyko::ParticleRenderMode>(renderIndex);
+                }
+                if (emitter.renderMode == hyko::ParticleRenderMode::Mesh) {
+                    const char* kinds[] = {"Cube", "Sphere", "Plane", "Capsule", "Cylinder"};
+                    int kindIndex = static_cast<int>(emitter.meshPrimitive);
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    if (ImGui::Combo("##particle-mesh", &kindIndex, kinds, IM_ARRAYSIZE(kinds))) {
+                        emitter.meshPrimitive = static_cast<hyko::MeshPrimitive>(kindIndex);
+                    }
+                    const std::string modelLabel = emitter.meshPath.empty() ? std::string("None") : emitter.meshPath;
+                    ImGui::TextUnformatted(modelLabel.c_str());
+                    if (ImGui::BeginDragDropTarget()) {
+                        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kAssetPayload)) {
+                            const char* text = static_cast<const char*>(payload->Data);
+                            if (text != nullptr) {
+                                const std::filesystem::path path(text);
+                                if (IsModelPath(path)) {
+                                    emitter.meshPath = MakeAssetId(path);
+                                    emitter.mesh = m_Resources.LoadMesh(path);
+                                }
+                            }
+                        }
+                        ImGui::EndDragDropTarget();
+                    }
+                    if (!emitter.meshPath.empty() && ImGui::Button("Clear Model")) {
+                        emitter.meshPath.clear();
+                        emitter.mesh = {};
                     }
                 }
 
