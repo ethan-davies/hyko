@@ -13,6 +13,12 @@ struct ExportOptions {
     int windowHeight = 720;
     std::filesystem::path startScene;
     std::filesystem::path outputParent;
+    // When set, copy only assets named by scenes, plus `includeDirectories`.
+    bool pruneAssets = true;
+    // When set, write assets and scenes into game.pak instead of loose folders.
+    bool packAssets = false;
+    // Newline-separated folders relative to assets/. Copied whole.
+    std::string includeDirectories;
 };
 
 struct ExportResult {

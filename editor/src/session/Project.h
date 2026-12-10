@@ -28,6 +28,11 @@ public:
 
     const std::filesystem::path& LastScene() const { return m_LastScene; }
 
+    bool PruneExportedAssets() const { return m_PruneAssets; }
+    bool PackExportedAssets() const { return m_PackAssets; }
+    const std::string& ExportIncludeDirectories() const { return m_IncludeDirectories; }
+    void SetExportSettings(bool pruneAssets, bool packAssets, std::string includeDirectories);
+
     // Remembers the scene as the one to reopen for this project.
     void RememberScene(const std::filesystem::path& scene);
 
@@ -38,4 +43,7 @@ private:
     std::filesystem::path m_Root;
     std::string m_Name;
     std::filesystem::path m_LastScene;
+    bool m_PruneAssets = true;
+    bool m_PackAssets = false;
+    std::string m_IncludeDirectories;
 };

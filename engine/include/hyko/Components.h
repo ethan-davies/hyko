@@ -22,10 +22,22 @@
 
 namespace hyko {
 
+// Which simulation owns the previous pose used for render interpolation.
+// Off leaves drawing on the authoritative transform.
+enum class PoseSmoothing : std::uint8_t {
+    Off = 0,
+    Physics2D,
+    Physics3D,
+};
+
 struct TransformComponent {
     glm::vec3 position{0.0f};
     glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
     glm::vec3 scale{1.0f};
+    // Render-only. Not saved. `position` / `rotation` stay the physics pose.
+    glm::vec3 previousPosition{0.0f};
+    glm::quat previousRotation{1.0f, 0.0f, 0.0f, 0.0f};
+    PoseSmoothing smoothing = PoseSmoothing::Off;
 
     float ZRadians() const { return glm::roll(rotation); }
 
@@ -36,6 +48,12 @@ struct TransformComponent {
         rotation = glm::quat(euler);
     }
 };
+
+inline void ClearPoseSmoothing(TransformComponent& transform) {
+    transform.previousPosition = transform.position;
+    transform.previousRotation = transform.rotation;
+    transform.smoothing = PoseSmoothing::Off;
+}
 
 // UV rectangle of a texture owned by ResourceManager. A null handle draws as a
 // solid tinted quad. Resolve the handle at the use site; do not store the pointer.

@@ -23,12 +23,12 @@ Application::Application(const WindowProps& props)
 }
 
 void Application::Run() {
-    constexpr double kFixedDt = 1.0 / 60.0;
     // Drop time after a stall so one long frame cannot force a huge update burst.
+    // Physics worlds keep the fixed step. This loop ticks once per displayed frame
+    // so their leftover alpha can smooth motion on high-refresh monitors.
     constexpr double kMaxFrameSeconds = 0.25;
 
     double previous = Window::GetTime();
-    double accumulator = 0.0;
 
     while (!m_Window.ShouldClose()) {
         const double now = Window::GetTime();
@@ -37,17 +37,11 @@ void Application::Run() {
         if (frame > kMaxFrameSeconds) {
             frame = kMaxFrameSeconds;
         }
-        accumulator += frame;
 
         m_Window.PollEvents();
         PumpInput(m_Window.GetInput(), m_Actions, m_Events);
+        OnUpdate(static_cast<float>(frame));
 
-        while (accumulator >= kFixedDt) {
-            OnUpdate(static_cast<float>(kFixedDt));
-            accumulator -= kFixedDt;
-        }
-
-        const float alpha = static_cast<float>(accumulator / kFixedDt);
         const int width = m_Window.FramebufferWidth();
         const int height = m_Window.FramebufferHeight();
         if (width == 0 || height == 0) {
@@ -62,7 +56,7 @@ void Application::Run() {
         m_Framebuffer.Bind();
         glClearColor(m_ClearColor[0], m_ClearColor[1], m_ClearColor[2], m_ClearColor[3]);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-        OnRender(alpha);
+        OnRender(0.0f);
         m_Framebuffer.Unbind();
         m_Framebuffer.BlitToScreen(width, height);
         m_Window.SwapBuffers();

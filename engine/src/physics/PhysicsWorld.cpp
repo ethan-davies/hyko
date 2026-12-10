@@ -37,6 +37,10 @@ void PhysicsWorld::Step(Scene& scene, float dt, EventBus* events, FixedStepCallb
     const float stepDt = m_Impl->fixedDeltaTime;
     m_Impl->contacts.clear();
     m_Impl->Reconcile(scene);
+    for (Impl::Record& record : m_Impl->records) {
+        record.stepSampled = false;
+    }
+    m_Impl->NoteBodyPoses(false);
     m_Impl->accumulator += dt;
     int steps = 0;
     while (m_Impl->accumulator >= stepDt && steps < kMaxFixedSteps) {
@@ -45,6 +49,7 @@ void PhysicsWorld::Step(Scene& scene, float dt, EventBus* events, FixedStepCallb
             m_Impl->Reconcile(scene);
         }
         b2World_Step(m_Impl->world, stepDt, kSubSteps);
+        m_Impl->NoteBodyPoses(true);
         m_Impl->CollectEvents(events);
         m_Impl->accumulator -= stepDt;
         ++steps;
@@ -52,6 +57,14 @@ void PhysicsWorld::Step(Scene& scene, float dt, EventBus* events, FixedStepCallb
     if (steps == kMaxFixedSteps && m_Impl->accumulator > stepDt) {
         m_Impl->accumulator = stepDt;
     }
-    m_Impl->WritePoses(scene);
+    m_Impl->WritePoses(scene, steps);
+}
+
+float PhysicsWorld::InterpolationAlpha() const {
+    const float step = m_Impl->fixedDeltaTime;
+    if (!(step > 0.0f)) {
+        return 0.0f;
+    }
+    return std::clamp(m_Impl->accumulator / step, 0.0f, 1.0f);
 }
 }  // namespace hyko

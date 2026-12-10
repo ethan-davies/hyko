@@ -419,6 +419,19 @@ void Editor::BindScriptHost() {
         }
         return m_Resources.LoadShader(ResolveAsset(vertex), ResolveAsset(fragment));
     };
+    services.soundFromId = [this](std::string_view id) {
+        if (id.empty()) {
+            return hyko::SoundHandle{};
+        }
+        return m_Resources.LoadSound(ResolveAsset(id));
+    };
+    services.fontFromId = [this](std::string_view id) {
+        if (id.empty()) {
+            return hyko::FontHandle{};
+        }
+        return m_Resources.LoadFont(ResolveAsset(id));
+    };
+    services.pathFromId = [this](std::string_view id) { return ResolveAsset(id); };
     services.saveSlotPath = [this](std::string_view slot) -> std::filesystem::path {
         if (!m_Project) {
             return {};
@@ -912,6 +925,13 @@ void Editor::OpenExportDialog() {
     std::snprintf(m_ExportWindowTitle.data(), m_ExportWindowTitle.size(), "%s", name.c_str());
     m_ExportWindowSize[0] = 1280;
     m_ExportWindowSize[1] = 720;
+    m_ExportPruneAssets = m_Project->PruneExportedAssets();
+    m_ExportPackAssets = m_Project->PackExportedAssets();
+    std::snprintf(
+        m_ExportIncludeDirs.data(),
+        m_ExportIncludeDirs.size(),
+        "%s",
+        m_Project->ExportIncludeDirectories().c_str());
 
     if (m_ExportOutputParent.empty() && m_Project->Root().has_parent_path()) {
         m_ExportOutputParent = m_Project->Root().parent_path() / "exports";
@@ -1031,6 +1051,14 @@ void Editor::DrawExportPopup() {
     if (ImGui::Button("Browse...")) {
         m_FolderRequest = FolderRequest::ExportGame;
     }
+    ImGui::Checkbox("Only referenced assets", &m_ExportPruneAssets);
+    ImGui::Checkbox("Pack assets into game.pak", &m_ExportPackAssets);
+    ImGui::InputTextMultiline(
+        "Include folders",
+        m_ExportIncludeDirs.data(),
+        m_ExportIncludeDirs.size(),
+        ImVec2(-1.0f, 60.0f));
+    ImGui::TextDisabled("One assets/ folder per line. Used when pruning, for files scripts open by name.");
 
     ImGui::EndDisabled();
 
@@ -1072,6 +1100,12 @@ void Editor::DrawExportPopup() {
             options.windowHeight = m_ExportWindowSize[1];
             options.startScene = m_ExportStartScene;
             options.outputParent = m_ExportOutputParent;
+            options.pruneAssets = m_ExportPruneAssets;
+            options.packAssets = m_ExportPackAssets;
+            options.includeDirectories = m_ExportIncludeDirs.data();
+            if (m_Project) {
+                m_Project->SetExportSettings(m_ExportPruneAssets, m_ExportPackAssets, options.includeDirectories);
+            }
 
             const Project projectCopy = *m_Project;
             {

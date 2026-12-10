@@ -432,6 +432,23 @@ std::vector<EntityId> Scene::Children(EntityId parent) const {
     return children;
 }
 
+void Scene::SetPoseInterpolation(float alpha2D, float alpha3D) {
+    m_PoseAlpha2D = alpha2D;
+    m_PoseAlpha3D = alpha3D;
+}
+
+TransformComponent Scene::VisualLocal(const TransformComponent& transform) const {
+    const float alpha = transform.smoothing == PoseSmoothing::Physics2D ? m_PoseAlpha2D : m_PoseAlpha3D;
+    if (transform.smoothing == PoseSmoothing::Off || !(alpha >= 0.0f)) {
+        return transform;
+    }
+    const float t = std::clamp(alpha, 0.0f, 1.0f);
+    TransformComponent visual = transform;
+    visual.position = glm::mix(transform.previousPosition, transform.position, t);
+    visual.rotation = glm::normalize(glm::slerp(transform.previousRotation, transform.rotation, t));
+    return visual;
+}
+
 Scene::WorldTransform Scene::GetWorldTransform(EntityId id) const {
     std::vector<TransformComponent> chain;
     std::vector<EntityId> seen;
@@ -445,7 +462,7 @@ Scene::WorldTransform Scene::GetWorldTransform(EntityId id) const {
             break;
         }
         seen.push_back(current);
-        chain.push_back(entity->transform ? *entity->transform : TransformComponent{});
+        chain.push_back(entity->transform ? VisualLocal(*entity->transform) : TransformComponent{});
         current = entity->parent;
     }
 

@@ -1,8 +1,12 @@
 #include "hyko/Texture.h"
 
+#include "hyko/AssetPack.h"
 #include "hyko/Log.h"
 
 #include <glad/gl.h>
+
+#include <cstdint>
+#include <vector>
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
@@ -32,11 +36,22 @@ Texture::Texture(std::uint32_t id, int width, int height)
     , m_Height(height) {}
 
 std::optional<Texture> Texture::TryLoad(const std::filesystem::path& path) {
+    std::vector<std::uint8_t> bytes;
+    if (!ReadFileBytes(path, bytes)) {
+        Error("Failed to load texture: {}", path.generic_string());
+        return std::nullopt;
+    }
     stbi_set_flip_vertically_on_load(1);
     int width = 0;
     int height = 0;
     int channels = 0;
-    unsigned char* pixels = stbi_load(path.string().c_str(), &width, &height, &channels, 4);
+    unsigned char* pixels = stbi_load_from_memory(
+        bytes.empty() ? nullptr : bytes.data(),
+        static_cast<int>(bytes.size()),
+        &width,
+        &height,
+        &channels,
+        4);
     if (pixels == nullptr || width <= 0 || height <= 0) {
         const char* reason = stbi_failure_reason();
         Error("Failed to load texture: {} ({})", path.generic_string(), reason != nullptr ? reason : "unknown error");
@@ -124,11 +139,22 @@ void Texture::SetPixels(int width, int height, const unsigned char* rgba) {
 }
 
 bool Texture::ReloadFromFile(const std::filesystem::path& path) {
+    std::vector<std::uint8_t> bytes;
+    if (!ReadFileBytes(path, bytes)) {
+        Error("Failed to load texture: {}", path.generic_string());
+        return false;
+    }
     stbi_set_flip_vertically_on_load(1);
     int width = 0;
     int height = 0;
     int channels = 0;
-    unsigned char* pixels = stbi_load(path.string().c_str(), &width, &height, &channels, 4);
+    unsigned char* pixels = stbi_load_from_memory(
+        bytes.empty() ? nullptr : bytes.data(),
+        static_cast<int>(bytes.size()),
+        &width,
+        &height,
+        &channels,
+        4);
     if (pixels == nullptr || width <= 0 || height <= 0) {
         const char* reason = stbi_failure_reason();
         Error("Failed to load texture: {} ({})", path.generic_string(), reason != nullptr ? reason : "unknown error");

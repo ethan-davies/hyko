@@ -765,6 +765,10 @@ struct HykoHost {
     void (*setUiChecked)(void* user, EntityId id, int checked) = nullptr;
     void (*getUiScroll)(void* user, EntityId id, HykoVec2* out) = nullptr;
     void (*setUiScroll)(void* user, EntityId id, const HykoVec2* value) = nullptr;
+    // Background scene load. Appended so older hosts leave these null.
+    int (*loadSceneAsync)(void* user, const char* id) = nullptr;
+    float (*sceneLoadProgress)(void* user) = nullptr;
+    const char* (*sceneLoadStatus)(void* user) = nullptr;
 };
 
 struct HykoContact2D {
@@ -818,6 +822,9 @@ struct HykoBehaviorDesc {
     void (*onTriggerExit3D)(void* instance, HykoHost* host, EntityId entity, EntityId other) = nullptr;
     // Appended so older libraries that do not pass a sized registration keep a null callback.
     void (*onAnimationEvent)(void* instance, HykoHost* host, EntityId entity, const char* name) = nullptr;
+    // Appended so older libraries that do not pass a sized registration keep a null callback.
+    void (*onSceneLoadProgress)(void* instance, HykoHost* host, EntityId entity, float progress, const char* status) =
+        nullptr;
 };
 
 struct HykoRegisterApi {
@@ -997,6 +1004,10 @@ public:
     // `id` is a project asset id for a scene, such as "scenes/town.hyko".
     // Returns false when not playing or when the id is missing.
     bool LoadScene(std::string_view id) const;
+    // Queues a background load. Poll SceneLoadProgress, or use OnSceneLoadProgress.
+    bool LoadSceneAsync(std::string_view id) const;
+    float SceneLoadProgress() const;
+    std::string SceneLoadStatus() const;
     // Marks an entity to persist across runtime scene switches.
     void DontDestroy(EntityId id) const;
 
@@ -1321,6 +1332,12 @@ public:
     virtual void OnAnimationEvent(Context& ctx, std::string_view name) {
         (void)ctx;
         (void)name;
+    }
+    // Main thread, while a background scene load is in progress. `progress` is 0..1.
+    virtual void OnSceneLoadProgress(Context& ctx, float progress, std::string_view status) {
+        (void)ctx;
+        (void)progress;
+        (void)status;
     }
 };
 
@@ -1801,6 +1818,15 @@ void AnimationEventThunk(void* instance, HykoHost* host, EntityId entity, const 
     static_cast<T*>(instance)->OnAnimationEvent(ctx, name != nullptr ? std::string_view(name) : std::string_view());
 }
 
+template <typename T>
+void SceneLoadProgressThunk(void* instance, HykoHost* host, EntityId entity, float progress, const char* status) {
+    Context ctx(host, entity, instance);
+    static_cast<T*>(instance)->OnSceneLoadProgress(
+        ctx,
+        progress,
+        status != nullptr ? std::string_view(status) : std::string_view());
+}
+
 template <typename M>
 constexpr int FieldTypeOf() {
     if constexpr (std::is_same_v<M, bool>) {
@@ -2071,6 +2097,7 @@ void RegisterBehavior(const char* name, std::initializer_list<HykoFieldDesc> fie
     desc.fieldCount = static_cast<int>(stored.size());
     desc.onEvent = &EventThunk<T>;
     desc.onAnimationEvent = &AnimationEventThunk<T>;
+    desc.onSceneLoadProgress = &SceneLoadProgressThunk<T>;
     RegisteredBehaviors().push_back(desc);
 }
 
@@ -2384,6 +2411,29 @@ inline bool Context::LoadScene(std::string_view id) const {
     }
     const std::string text = Arg(id);
     return m_Host->loadScene(m_Host->user, text.c_str()) != 0;
+}
+
+inline bool Context::LoadSceneAsync(std::string_view id) const {
+    if (m_Host == nullptr || m_Host->loadSceneAsync == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(id);
+    return m_Host->loadSceneAsync(m_Host->user, text.c_str()) != 0;
+}
+
+inline float Context::SceneLoadProgress() const {
+    if (m_Host == nullptr || m_Host->sceneLoadProgress == nullptr) {
+        return 0.0f;
+    }
+    return m_Host->sceneLoadProgress(m_Host->user);
+}
+
+inline std::string Context::SceneLoadStatus() const {
+    if (m_Host == nullptr || m_Host->sceneLoadStatus == nullptr) {
+        return {};
+    }
+    const char* text = m_Host->sceneLoadStatus(m_Host->user);
+    return text != nullptr ? std::string(text) : std::string();
 }
 
 inline void Context::DontDestroy(EntityId id) const {

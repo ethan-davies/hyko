@@ -6,6 +6,8 @@ endif()
 hyko_set_sanitizers(hyko_miniaudio)
 
 add_library(hyko STATIC
+    src/assets/AssetPack.cpp
+    src/assets/AssetRefs.cpp
     src/assets/ResourceManager.cpp
     src/assets/SpriteAsset.cpp
     src/assets/SpriteSheet.cpp
@@ -71,6 +73,7 @@ add_library(hyko STATIC
     src/scene/SerializeSprite.cpp
     src/scene/SerializeUi.cpp
     src/scene/TilemapComponent.cpp
+    src/script/ScriptAsyncLoad.cpp
     src/script/ScriptAudio.cpp
     src/script/ScriptInstances.cpp
     src/script/ScriptLibrary.cpp

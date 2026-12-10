@@ -1,5 +1,6 @@
 #include "hyko/Shader.h"
 
+#include "hyko/AssetPack.h"
 #include "hyko/Log.h"
 
 #include <glad/gl.h>
@@ -7,26 +8,21 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include <cstring>
-#include <fstream>
-#include <iterator>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace hyko {
 
 namespace {
 
-std::optional<std::string> ReadFile(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
+std::optional<std::string> ReadSource(const std::filesystem::path& path) {
+    std::vector<std::uint8_t> bytes;
+    if (!ReadFileBytes(path, bytes)) {
         return std::nullopt;
     }
-    std::string text(std::istreambuf_iterator<char>(in), {});
-    if (in.bad()) {
-        return std::nullopt;
-    }
-    return text;
+    return std::string(bytes.begin(), bytes.end());
 }
 
 std::string InfoLog(std::uint32_t object, bool program) {
@@ -249,12 +245,12 @@ void Shader::SetIntArray(std::string_view name, const int* values, int count) co
 bool Shader::Compile(std::uint32_t& outProgram) const {
     outProgram = 0;
 
-    const std::optional<std::string> vertexSource = ReadFile(m_VertexPath);
+    const std::optional<std::string> vertexSource = ReadSource(m_VertexPath);
     if (!vertexSource) {
         Error("Failed to read shader: {}", m_VertexPath.generic_string());
         return false;
     }
-    const std::optional<std::string> fragmentSource = ReadFile(m_FragmentPath);
+    const std::optional<std::string> fragmentSource = ReadSource(m_FragmentPath);
     if (!fragmentSource) {
         Error("Failed to read shader: {}", m_FragmentPath.generic_string());
         return false;

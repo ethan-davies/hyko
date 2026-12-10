@@ -16,9 +16,13 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+#include <atomic>
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -71,6 +75,7 @@ struct BehaviorRecord {
     void (*onTriggerExit3D)(void*, HykoHost*, EntityId, EntityId) = nullptr;
     void (*onEvent)(void*, HykoHost*, EntityId, const char*, const char*) = nullptr;
     void (*onAnimationEvent)(void*, HykoHost*, EntityId, const char*) = nullptr;
+    void (*onSceneLoadProgress)(void*, HykoHost*, EntityId, float, const char*) = nullptr;
     std::vector<FieldRecord> fields;
 };
 
@@ -127,6 +132,7 @@ inline std::unique_ptr<BehaviorRecord> MakeRecord(const HykoBehaviorDesc& desc, 
     record->onTriggerExit3D = desc.onTriggerExit3D;
     record->onEvent = desc.onEvent;
     record->onAnimationEvent = desc.onAnimationEvent;
+    record->onSceneLoadProgress = desc.onSceneLoadProgress;
     const int count = std::max(0, desc.fieldCount);
     if (desc.fields != nullptr) {
         for (int index = 0; index < count; ++index) {
@@ -486,6 +492,30 @@ inline glm::vec3 OverlayPoint(const HykoVec3& value) {
     return glm::vec3(value.x, value.y, value.z);
 }
 
+struct AsyncSceneLoad {
+    enum class Kind { Texture, Sprite, Mesh, Sound, Font, Shader };
+    struct Item {
+        Kind kind = Kind::Texture;
+        std::filesystem::path path;
+        std::filesystem::path fragment;
+    };
+
+    std::atomic<bool> cancel{false};
+    std::thread worker;
+    std::mutex mutex;
+    std::atomic<bool> running{false};
+    bool failed = false;
+    bool restart = false;
+    float progress = 0.0f;
+    std::string status;
+    std::string id;
+    std::string nextId;
+    std::filesystem::path scenePath;
+    std::vector<Item> warm;
+    std::size_t warmed = 0;
+    std::function<std::filesystem::path(std::string_view)> resolve;
+};
+
 struct ScriptRuntime::Impl {
     HykoHost host{};
     Services services;
@@ -514,9 +544,13 @@ struct ScriptRuntime::Impl {
     float fixedAccumulator = 0.0f;
     int depth = 0;
     bool playing = false;
+    std::unique_ptr<AsyncSceneLoad> asyncLoad;
+    std::string asyncStatus;
+    float asyncProgress = 0.0f;
     DebugDraw debugOverlay;
 
     Impl() { BuildHost(); }
+    ~Impl();
 
     void BuildHost();
     void RebuildNames();
@@ -550,8 +584,16 @@ struct ScriptRuntime::Impl {
 
     void WriteLog(int level, const char* message);
     int LoadScene(const char* id);
+    int LoadSceneAsync(const char* id);
+    bool PumpAsyncSceneLoad(glm::vec4& clearColor);
+    void NotifySceneLoad(float progress, const std::string& status);
+    void WarmAsyncAsset(const AsyncSceneLoad::Item& item);
+    float SceneLoadProgress() const;
+    const char* SceneLoadStatus() const;
     void DontDestroy(EntityId id);
     std::size_t ApplySceneSwitches(std::size_t maxLoads, glm::vec4& clearColor);
+    SceneAssetLookup MakeLookup(bool includeAudioAndPaths) const;
+    bool InstallIncoming(const std::filesystem::path& path, const SceneAssetLookup& assets, glm::vec4& clearColor);
 
     void SetProgressBool(const char* key, int value);
     void SetProgressInt(const char* key, int value);

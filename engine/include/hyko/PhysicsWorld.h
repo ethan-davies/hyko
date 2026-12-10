@@ -65,6 +65,8 @@ public:
     glm::vec2 Gravity() const;
     void SetFixedDeltaTime(float fixedDt);
     float FixedDeltaTime() const;
+    // Remainder of the fixed step, 0 at a just-finished step and 1 just before the next one.
+    float InterpolationAlpha() const;
 
     void SetVelocity(EntityId id, glm::vec2 velocity);
     glm::vec2 Velocity(EntityId id) const;
@@ -95,7 +97,7 @@ public:
         float angleRadians = 0.0f,
         std::uint64_t maskBits = 0xFFFFFFFFFFFFFFFFULL) const;
     // Moves a dynamic body to the entity's current world pose. Kinematic bodies follow the scene every step.
-    void Teleport(const Scene& scene, EntityId id);
+    void Teleport(Scene& scene, EntityId id);
     void Forget(EntityId id);
 
 private:

@@ -35,14 +35,7 @@ void ScriptRuntime::Impl::DontDestroy(EntityId id) {
     (void)services.scene->SetPersistent(id, true);
 }
 
-std::size_t ScriptRuntime::Impl::ApplySceneSwitches(std::size_t maxLoads, glm::vec4& clearColor) {
-    if (!playing || services.scene == nullptr || pendingSceneSwitches.empty()) {
-        return 0;
-    }
-
-    std::size_t applied = 0;
-    maxLoads = std::max<std::size_t>(1, maxLoads);
-
+SceneAssetLookup ScriptRuntime::Impl::MakeLookup(bool includeAudioAndPaths) const {
     SceneAssetLookup assets;
     if (services.spriteFromId) {
         assets.spriteFromId = services.spriteFromId;
@@ -56,61 +49,87 @@ std::size_t ScriptRuntime::Impl::ApplySceneSwitches(std::size_t maxLoads, glm::v
     if (services.shaderFromPaths) {
         assets.shaderFromPaths = services.shaderFromPaths;
     }
+    if (includeAudioAndPaths) {
+        if (services.soundFromId) {
+            assets.soundFromId = services.soundFromId;
+        }
+        if (services.fontFromId) {
+            assets.fontFromId = services.fontFromId;
+        }
+        if (services.pathFromId) {
+            assets.pathFromId = services.pathFromId;
+        }
+    }
+    return assets;
+}
+
+bool ScriptRuntime::Impl::InstallIncoming(
+    const std::filesystem::path& path,
+    const SceneAssetLookup& assets,
+    glm::vec4& clearColor) {
+    if (services.scene == nullptr || path.empty()) {
+        return false;
+    }
+    Scene incoming;
+    glm::vec4 incomingClearColor = clearColor;
+    if (!hyko::LoadScene(incoming, path, assets, incomingClearColor)) {
+        return false;
+    }
+    services.scene->ReplaceKeepingPersistent(std::move(incoming));
+    clearColor = incomingClearColor;
+    debugOverlay.Clear();
+    if (!instances.empty()) {
+        std::vector<LiveInstance> doomed;
+        std::vector<EntityId> removedEntities;
+        doomed.reserve(instances.size());
+        for (auto it = instances.begin(); it != instances.end();) {
+            EntityId entity = it->entity;
+            const Entity* sceneEntity = services.scene->Find(entity);
+            const bool alive = sceneEntity != nullptr && FindScript(*sceneEntity, it->behavior) != nullptr;
+            if (alive) {
+                ++it;
+                continue;
+            }
+            removedEntities.push_back(entity);
+            doomed.push_back(*it);
+            it = instances.erase(it);
+        }
+        for (EntityId entity : removedEntities) {
+            ForgetOverlaps(entity);
+            if (services.physics != nullptr) {
+                services.physics->Forget(entity);
+            }
+            if (services.physics3D != nullptr) {
+                services.physics3D->Forget(entity);
+            }
+        }
+        if (!doomed.empty()) {
+            Release(std::move(doomed), true);
+        }
+    }
+    CreateMissing();
+    Flush();
+    return true;
+}
+
+std::size_t ScriptRuntime::Impl::ApplySceneSwitches(std::size_t maxLoads, glm::vec4& clearColor) {
+    if (!playing || services.scene == nullptr || pendingSceneSwitches.empty()) {
+        return 0;
+    }
+
+    std::size_t applied = 0;
+    maxLoads = std::max<std::size_t>(1, maxLoads);
+    const SceneAssetLookup assets = MakeLookup(false);
 
     while (applied < maxLoads && !pendingSceneSwitches.empty()) {
         const std::string id = std::move(pendingSceneSwitches.front());
         pendingSceneSwitches.erase(pendingSceneSwitches.begin());
-
         if (!services.resolve || id.empty()) {
             continue;
         }
-        const std::filesystem::path path = services.resolve(id);
-
-        Scene incoming;
-        glm::vec4 incomingClearColor = clearColor;
-        if (!hyko::LoadScene(incoming, path, assets, incomingClearColor)) {
-            // Keep the existing scene.
-            continue;
+        if (InstallIncoming(services.resolve(id), assets, clearColor)) {
+            ++applied;
         }
-
-        services.scene->ReplaceKeepingPersistent(std::move(incoming));
-        clearColor = incomingClearColor;
-        debugOverlay.Clear();
-
-        // Reconcile live behavior instances with the new scene.
-        if (!instances.empty()) {
-            std::vector<LiveInstance> doomed;
-            std::vector<EntityId> removedEntities;
-            doomed.reserve(instances.size());
-            for (auto it = instances.begin(); it != instances.end();) {
-                EntityId entity = it->entity;
-                const Entity* sceneEntity = services.scene->Find(entity);
-                const bool alive = sceneEntity != nullptr && FindScript(*sceneEntity, it->behavior) != nullptr;
-                if (alive) {
-                    ++it;
-                    continue;
-                }
-                removedEntities.push_back(entity);
-                doomed.push_back(*it);
-                it = instances.erase(it);
-            }
-            for (EntityId entity : removedEntities) {
-                ForgetOverlaps(entity);
-                if (services.physics != nullptr) {
-                    services.physics->Forget(entity);
-                }
-                if (services.physics3D != nullptr) {
-                    services.physics3D->Forget(entity);
-                }
-            }
-            if (!doomed.empty()) {
-                Release(std::move(doomed), true);
-            }
-        }
-
-        CreateMissing();
-        Flush();
-        ++applied;
     }
 
     return applied;

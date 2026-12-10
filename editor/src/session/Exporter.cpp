@@ -1,6 +1,8 @@
 #include "session/Exporter.h"
 
+#include "hyko/AssetPack.h"
 #include "hyko/AssetPath.h"
+#include "hyko/AssetRefs.h"
 #include "hyko/Log.h"
 
 #include <nlohmann/json.hpp>
@@ -10,6 +12,8 @@
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <unordered_set>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -116,6 +120,140 @@ bool CopyDirectoryContents(const std::filesystem::path& src, const std::filesyst
         }
         if (error) {
             errorOut = "Could not copy " + target.generic_string() + ": " + error.message();
+            return false;
+        }
+    }
+    return true;
+}
+
+struct ShippedFile {
+    std::filesystem::path source;
+    std::string key;
+};
+
+void AddShipped(
+    std::vector<ShippedFile>& out,
+    std::unordered_set<std::string>& seen,
+    const std::filesystem::path& source,
+    std::string key) {
+    for (char& character : key) {
+        if (character == '\\') {
+            character = '/';
+        }
+    }
+    while (!key.empty() && key.front() == '/') {
+        key.erase(key.begin());
+    }
+    if (key.empty() || key.find("..") != std::string::npos) {
+        return;
+    }
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(source, error) || error) {
+        return;
+    }
+    if (!seen.insert(key).second) {
+        return;
+    }
+    out.push_back(ShippedFile{source, std::move(key)});
+}
+
+void AddTree(
+    std::vector<ShippedFile>& out,
+    std::unordered_set<std::string>& seen,
+    const std::filesystem::path& directory,
+    const std::string& keyPrefix) {
+    std::error_code error;
+    if (!std::filesystem::is_directory(directory, error) || error) {
+        return;
+    }
+    for (std::filesystem::recursive_directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
+        if (!it->is_regular_file()) {
+            continue;
+        }
+        const std::filesystem::path rel = std::filesystem::relative(it->path(), directory, error);
+        if (error) {
+            return;
+        }
+        const std::string key = keyPrefix.empty() ? rel.generic_string() : keyPrefix + "/" + rel.generic_string();
+        AddShipped(out, seen, it->path(), key);
+    }
+}
+
+std::vector<std::string> IncludeLines(const std::string& text) {
+    std::vector<std::string> lines;
+    std::string current;
+    for (char character : text) {
+        if (character == '\n' || character == '\r') {
+            if (!current.empty()) {
+                lines.push_back(current);
+            }
+            current.clear();
+            continue;
+        }
+        current.push_back(character);
+    }
+    if (!current.empty()) {
+        lines.push_back(current);
+    }
+    return lines;
+}
+
+bool ShipProjectContent(
+    const Project& project,
+    const ExportOptions& options,
+    const std::filesystem::path& exportDir,
+    std::string& error) {
+    std::vector<ShippedFile> shipped;
+    std::unordered_set<std::string> seen;
+    if (options.pruneAssets) {
+        for (const std::string& relative : hyko::CollectReferencedAssets(project.Root())) {
+            AddShipped(shipped, seen, project.Root() / std::filesystem::path(relative), relative);
+        }
+        for (const std::string& line : IncludeLines(options.includeDirectories)) {
+            std::filesystem::path folder(line);
+            if (folder.empty() || folder.is_absolute()) {
+                continue;
+            }
+            bool escapes = false;
+            for (const std::filesystem::path& part : folder) {
+                if (part == "..") {
+                    escapes = true;
+                }
+            }
+            if (escapes) {
+                continue;
+            }
+            const std::string prefix = "assets/" + folder.generic_string();
+            AddTree(shipped, seen, project.Assets() / folder, prefix);
+        }
+    } else {
+        AddTree(shipped, seen, project.Assets(), "assets");
+        AddTree(shipped, seen, project.Scenes(), "scenes");
+        std::error_code iterError;
+        for (std::filesystem::directory_iterator it(project.Root(), iterError), end; !iterError && it != end;
+             it.increment(iterError)) {
+            if (it->is_regular_file() && it->path().extension() == ".hyko") {
+                AddShipped(shipped, seen, it->path(), it->path().filename().generic_string());
+            }
+        }
+    }
+
+    if (options.packAssets) {
+        std::vector<hyko::PackFile> packed;
+        packed.reserve(shipped.size());
+        for (const ShippedFile& file : shipped) {
+            packed.push_back(hyko::PackFile{file.key, file.source});
+        }
+        return hyko::AssetPack::Write(exportDir / "game.pak", packed, error);
+    }
+
+    for (const ShippedFile& file : shipped) {
+        const std::filesystem::path target = exportDir / std::filesystem::path(file.key);
+        std::error_code copyError;
+        std::filesystem::create_directories(target.parent_path(), copyError);
+        std::filesystem::copy_file(file.source, target, std::filesystem::copy_options::overwrite_existing, copyError);
+        if (copyError) {
+            error = "Could not copy " + file.key + ": " + copyError.message();
             return false;
         }
     }
@@ -326,28 +464,10 @@ ExportResult ExportGameProject(
         return result;
     }
 
-    // 4. Bundle project assets, scenes, root .hyko files, and input.json.
-    report(0.85f, "Bundling project assets and scenes...");
-    if (!CopyDirectoryContents(project.Assets(), exportDir / "assets", result.error) ||
-        !CopyDirectoryContents(project.Scenes(), exportDir / "scenes", result.error)) {
+    // 4. Bundle project assets and scenes, then input.json.
+    report(0.85f, options.packAssets ? "Packing project assets..." : "Bundling project assets and scenes...");
+    if (!ShipProjectContent(project, options, exportDir, result.error)) {
         return result;
-    }
-
-    for (std::filesystem::directory_iterator it(project.Root(), error), end; !error && it != end; it.increment(error)) {
-        if (!it->is_regular_file()) {
-            continue;
-        }
-        if (it->path().extension() == ".hyko") {
-            std::filesystem::copy_file(
-                it->path(),
-                exportDir / it->path().filename(),
-                std::filesystem::copy_options::overwrite_existing,
-                error);
-            if (error) {
-                result.error = "Could not copy scene " + it->path().filename().string() + ": " + error.message();
-                return result;
-            }
-        }
     }
 
     const std::filesystem::path inputFile = project.Root() / "input.json";
@@ -376,11 +496,14 @@ ExportResult ExportGameProject(
     const int width = std::max(320, options.windowWidth);
     const int height = std::max(240, options.windowHeight);
 
-    const json manifest = {
+    json manifest = {
         {"name", appName},
         {"startScene", relScene},
         {"window", {{"title", windowTitle}, {"width", width}, {"height", height}}},
     };
+    if (options.packAssets) {
+        manifest["assets"] = "game.pak";
+    }
     const std::filesystem::path manifestPath = exportDir / "game.json";
     std::ofstream out(manifestPath, std::ios::trunc);
     if (!out) {

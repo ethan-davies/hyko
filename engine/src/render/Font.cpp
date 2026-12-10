@@ -1,5 +1,6 @@
 #include "hyko/Font.h"
 
+#include "hyko/AssetPack.h"
 #include "hyko/Log.h"
 #include "hyko/Renderer2D.h"
 #include "hyko/Texture.h"
@@ -22,13 +23,9 @@ constexpr int kAtlasMin = 512;
 constexpr int kAtlasMax = 4096;
 constexpr float kDiagonal = 0.70710678f;
 
-std::vector<unsigned char> ReadFile(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        return {};
-    }
-    std::vector<unsigned char> bytes(std::istreambuf_iterator<char>(in), {});
-    if (in.bad()) {
+std::vector<unsigned char> ReadFontFile(const std::filesystem::path& path) {
+    std::vector<std::uint8_t> bytes;
+    if (!ReadFileBytes(path, bytes)) {
         return {};
     }
     return bytes;
@@ -101,7 +98,7 @@ std::unique_ptr<Font> Font::TryLoad(const std::filesystem::path& path, float pix
     }
 
     auto face = std::make_unique<Face>();
-    face->bytes = ReadFile(path);
+    face->bytes = ReadFontFile(path);
     if (face->bytes.empty() || stbtt_InitFont(&face->info, face->bytes.data(), 0) == 0) {
         Error("Failed to read font: {}", path.generic_string());
         return nullptr;

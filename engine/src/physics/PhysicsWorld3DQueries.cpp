@@ -214,8 +214,11 @@ glm::vec3 PhysicsWorld3D::CharacterGroundNormal(EntityId id) const {
     return record->groundNormal;
 }
 
-void PhysicsWorld3D::Teleport(const Scene& scene, EntityId id) {
+void PhysicsWorld3D::Teleport(Scene& scene, EntityId id) {
     m_Impl->teleports.insert(id);
+    if (Entity* entity = scene.Find(id); entity != nullptr && entity->transform) {
+        ClearPoseSmoothing(*entity->transform);
+    }
     if (Impl::Record* record = m_Impl->Find(id); record != nullptr && !record->body.IsInvalid()) {
         const Scene::WorldTransform pose = scene.GetWorldTransform(id);
         m_Impl->system.GetBodyInterface().SetPositionAndRotation(

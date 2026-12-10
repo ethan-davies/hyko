@@ -86,6 +86,9 @@ void ScriptRuntime::Impl::BuildHost() {
         return static_cast<Impl*>(user)->Instantiate(path, position);
     };
     host.loadScene = [](void* user, const char* id) { return static_cast<Impl*>(user)->LoadScene(id); };
+    host.loadSceneAsync = [](void* user, const char* id) { return static_cast<Impl*>(user)->LoadSceneAsync(id); };
+    host.sceneLoadProgress = [](void* user) { return static_cast<Impl*>(user)->SceneLoadProgress(); };
+    host.sceneLoadStatus = [](void* user) { return static_cast<Impl*>(user)->SceneLoadStatus(); };
     host.dontDestroy = [](void* user, EntityId id) { static_cast<Impl*>(user)->DontDestroy(id); };
     host.setProgressBool = [](void* user, const char* key, int value) { static_cast<Impl*>(user)->SetProgressBool(key, value); };
     host.setProgressInt = [](void* user, const char* key, int value) { static_cast<Impl*>(user)->SetProgressInt(key, value); };
@@ -608,6 +611,22 @@ std::size_t ScriptRuntime::ApplySceneSwitches(std::size_t maxLoads, glm::vec4& c
         return 0;
     }
     return m_Impl->ApplySceneSwitches(maxLoads, clearColor);
+}
+
+bool ScriptRuntime::LoadSceneAsync(const char* id) {
+    return m_Impl != nullptr && m_Impl->LoadSceneAsync(id) != 0;
+}
+
+bool ScriptRuntime::PumpAsyncSceneLoad(glm::vec4& clearColor) {
+    return m_Impl != nullptr && m_Impl->PumpAsyncSceneLoad(clearColor);
+}
+
+float ScriptRuntime::SceneLoadProgress() const {
+    return m_Impl != nullptr ? m_Impl->SceneLoadProgress() : 0.0f;
+}
+
+const char* ScriptRuntime::SceneLoadStatus() const {
+    return m_Impl != nullptr ? m_Impl->SceneLoadStatus() : "";
 }
 
 const std::vector<std::string>& ScriptRuntime::BehaviorNames() const {

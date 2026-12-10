@@ -1,6 +1,7 @@
 #include "hyko/Application.h"
 
 #include <glad/gl.h>
+#include "hyko/AssetPack.h"
 #include "hyko/AssetPath.h"
 #include "hyko/AudioEngine.h"
 #include "hyko/Font.h"
@@ -45,6 +46,7 @@ struct RuntimeConfig {
     std::string name = "Hyko Game";
     std::string windowTitle;
     std::filesystem::path startScene;
+    std::string assetPack = "game.pak";
     int width = 1280;
     int height = 720;
     bool smoke = false;
@@ -95,6 +97,12 @@ bool LoadManifest(const std::filesystem::path& root, RuntimeConfig& config) {
             config.startScene = ResolveRelative(root, doc["startScene"].get<std::string>());
         } else if (doc.contains("lastScene") && doc["lastScene"].is_string()) {
             config.startScene = ResolveRelative(root, doc["lastScene"].get<std::string>());
+        }
+        if (doc.contains("assets") && doc["assets"].is_string()) {
+            const std::string pack = doc["assets"].get<std::string>();
+            if (!pack.empty()) {
+                config.assetPack = pack;
+            }
         }
         if (doc.contains("window") && doc["window"].is_object()) {
             const json& win = doc["window"];
@@ -163,6 +171,13 @@ public:
         , m_Renderer3D(m_Resources, m_MeshShader)
         , m_Lighting2D(m_Resources)
         , m_Post(m_Resources) {
+        if (!m_Config.assetPack.empty()) {
+            const std::filesystem::path pack = m_Config.projectRoot / m_Config.assetPack;
+            std::error_code packError;
+            if (std::filesystem::is_regular_file(pack, packError) && !packError) {
+                hyko::MountAssetPack(pack);
+            }
+        }
         std::error_code error;
         const std::filesystem::path audioSettings = AudioSettingsFile(m_Config);
         if (std::filesystem::is_regular_file(audioSettings, error) && !error) {
@@ -192,7 +207,7 @@ public:
         }
 
         glm::vec4 clearColor{41.0f / 255.0f, 41.0f / 255.0f, 41.0f / 255.0f, 1.0f};
-        if (!m_Config.startScene.empty() && std::filesystem::is_regular_file(m_Config.startScene, error) && !error) {
+        if (!m_Config.startScene.empty() && hyko::FileExists(m_Config.startScene)) {
             if (!hyko::LoadScene(m_Scene, m_Config.startScene, AssetLookup(), clearColor)) {
                 hyko::Error("Failed to load start scene {}", m_Config.startScene.generic_string());
                 m_Scene.Reset({}, 1);
@@ -218,6 +233,7 @@ public:
 
 protected:
     void OnUpdate(float dt) override {
+        m_Scene.SetPoseInterpolation(-1.0f, -1.0f);
         m_Scene.AdvanceScreenTransition(dt);
         m_Audio.Update();
         const int fbW = GetWindow().FramebufferWidth();
@@ -245,12 +261,17 @@ protected:
         m_Scripts.Tick(scaledDt);
         if (m_Scripts.IsPlaying()) {
             glm::vec4 clearColor = m_ClearColor;
-            if (m_Scripts.ApplySceneSwitches(4, clearColor) > 0) {
+            const bool switched = m_Scripts.ApplySceneSwitches(4, clearColor) > 0;
+            const bool asyncSwapped = m_Scripts.PumpAsyncSceneLoad(clearColor);
+            if (switched || asyncSwapped) {
                 m_ClearColor = clearColor;
                 SetClearColor(clearColor.r, clearColor.g, clearColor.b, clearColor.a);
             }
         }
         m_Scripts.StepFixed(scaledDt, &Events());
+        const float alpha2D = m_Physics ? m_Physics->InterpolationAlpha() : 0.0f;
+        const float alpha3D = m_Physics3D ? m_Physics3D->InterpolationAlpha() : 0.0f;
+        m_Scene.SetPoseInterpolation(alpha2D, alpha3D);
         m_Scene.Update(scaledDt, m_Resources, pointer, &Actions(), &gameView, &Events(), m_Physics3D.get());
         m_Scripts.DispatchAnimationEvents();
         m_Scene.UpdateAudio(m_Audio, m_Resources, gameView);
@@ -430,6 +451,19 @@ private:
             }
             return m_Resources.LoadShader(ResolveAsset(vertex), ResolveAsset(fragment));
         };
+        services.soundFromId = [this](std::string_view id) {
+            if (id.empty()) {
+                return hyko::SoundHandle{};
+            }
+            return m_Resources.LoadSound(ResolveAsset(id));
+        };
+        services.fontFromId = [this](std::string_view id) {
+            if (id.empty()) {
+                return hyko::FontHandle{};
+            }
+            return m_Resources.LoadFont(ResolveAsset(id));
+        };
+        services.pathFromId = [this](std::string_view id) { return ResolveAsset(id); };
         services.saveSlotPath = [this](std::string_view slot) -> std::filesystem::path {
             const std::string slotName(slot);
 #if defined(_WIN32)

@@ -68,6 +68,8 @@ public:
     glm::vec3 Gravity() const;
     void SetFixedDeltaTime(float fixedDt);
     float FixedDeltaTime() const;
+    // Remainder of the fixed step, 0 at a just-finished step and 1 just before the next one.
+    float InterpolationAlpha() const;
 
     void SetVelocity(EntityId id, glm::vec3 velocity);
     glm::vec3 Velocity(EntityId id) const;
@@ -99,7 +101,7 @@ public:
     bool CharacterGrounded(EntityId id) const;
     glm::vec3 CharacterGroundNormal(EntityId id) const;
 
-    void Teleport(const Scene& scene, EntityId id);
+    void Teleport(Scene& scene, EntityId id);
     void Forget(EntityId id);
 
 private:

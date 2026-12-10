@@ -39,6 +39,9 @@ public:
         std::function<MeshHandle(std::string_view id)> meshFromId;
         std::function<TextureHandle(std::string_view id)> textureFromId;
         std::function<ShaderHandle(std::string_view vertex, std::string_view fragment)> shaderFromPaths;
+        std::function<SoundHandle(std::string_view id)> soundFromId;
+        std::function<FontHandle(std::string_view id)> fontFromId;
+        std::function<std::filesystem::path(std::string_view id)> pathFromId;
         // Maps a save slot name to a full file path.
         std::function<std::filesystem::path(std::string_view slot)> saveSlotPath;
         // Full path of the mix file used by settings menus. Empty skips save and load.
@@ -84,6 +87,15 @@ public:
     // Applies queued runtime scene switches made by scripts.
     // Returns the number of switches applied.
     std::size_t ApplySceneSwitches(std::size_t maxLoads, glm::vec4& clearColor);
+
+    // Background load. The current scene keeps running until PumpAsyncSceneLoad commits it.
+    // A second call replaces a load that has not committed. False when not playing.
+    bool LoadSceneAsync(const char* id);
+    // Uploads a few decoded assets and, when they are ready, swaps the scene.
+    // True when the scene was swapped on this call.
+    bool PumpAsyncSceneLoad(glm::vec4& clearColor);
+    float SceneLoadProgress() const;
+    const char* SceneLoadStatus() const;
 
     const std::vector<std::string>& BehaviorNames() const;
     bool HasBehavior(std::string_view name) const;

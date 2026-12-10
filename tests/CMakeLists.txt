@@ -160,6 +160,13 @@ hyko_set_warnings(transform)
 hyko_set_sanitizers(transform)
 hyko_copy_runtime_dlls(transform)
 
+add_executable(packaging src/Packaging.cpp)
+target_link_libraries(packaging PRIVATE hyko)
+target_compile_features(packaging PRIVATE cxx_std_20)
+hyko_set_warnings(packaging)
+hyko_set_sanitizers(packaging)
+hyko_copy_runtime_dlls(packaging)
+
 add_executable(debug_draw src/DebugDraw.cpp)
 target_link_libraries(debug_draw PRIVATE hyko)
 target_compile_features(debug_draw PRIVATE cxx_std_20)
@@ -190,6 +197,7 @@ set(HYKO_ENGINE_TESTS
     tilemap
     post_process
     debug_draw
+    packaging
 )
 
 foreach(hyko_test IN LISTS HYKO_ENGINE_TESTS)

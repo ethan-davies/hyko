@@ -267,6 +267,18 @@ std::optional<Project> Project::Open(const std::filesystem::path& directory) {
     if (document.contains("lastScene") && document["lastScene"].is_string()) {
         project.m_LastScene = ResolveStored(root, document["lastScene"].get<std::string>());
     }
+    if (document.contains("export") && document["export"].is_object()) {
+        const json& expo = document["export"];
+        if (expo.contains("pruneAssets") && expo["pruneAssets"].is_boolean()) {
+            project.m_PruneAssets = expo["pruneAssets"].get<bool>();
+        }
+        if (expo.contains("packAssets") && expo["packAssets"].is_boolean()) {
+            project.m_PackAssets = expo["packAssets"].get<bool>();
+        }
+        if (expo.contains("includeDirectories") && expo["includeDirectories"].is_string()) {
+            project.m_IncludeDirectories = expo["includeDirectories"].get<std::string>();
+        }
+    }
 
     if (!EnsureLayout(root)) {
         return std::nullopt;
@@ -282,10 +294,21 @@ void Project::RememberScene(const std::filesystem::path& scene) {
     Save();
 }
 
+void Project::SetExportSettings(bool pruneAssets, bool packAssets, std::string includeDirectories) {
+    m_PruneAssets = pruneAssets;
+    m_PackAssets = packAssets;
+    m_IncludeDirectories = std::move(includeDirectories);
+    Save();
+}
+
 bool Project::Save() const {
     json document = {
         {"name", m_Name},
         {"lastScene", StoredScene(m_Root, m_LastScene)},
+        {"export",
+         {{"pruneAssets", m_PruneAssets},
+          {"packAssets", m_PackAssets},
+          {"includeDirectories", m_IncludeDirectories}}},
     };
 
     const std::filesystem::path marker = m_Root / kProjectFile;

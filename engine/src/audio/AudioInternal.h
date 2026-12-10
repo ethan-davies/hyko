@@ -2,6 +2,7 @@
 
 #include "hyko/AudioEngine.h"
 
+#include "hyko/AssetPack.h"
 #include "hyko/Log.h"
 #include "hyko/Sound.h"
 
@@ -12,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <utility>
@@ -46,6 +48,9 @@ struct Voice {
     bool streaming = false;
     bool spatialized = false;
     bool bufferReady = false;
+    bool packedDecoderReady = false;
+    ma_decoder packedDecoder{};
+    std::vector<std::uint8_t> packedBytes;
 };
 
 struct BusKey {
@@ -126,6 +131,11 @@ inline void ReleaseVoice(Voice& voice) {
         return;
     }
     ma_sound_uninit(&voice.sound);
+    if (voice.packedDecoderReady) {
+        ma_decoder_uninit(&voice.packedDecoder);
+        voice.packedDecoderReady = false;
+    }
+    voice.packedBytes.clear();
     if (voice.bufferReady) {
         ma_audio_buffer_uninit(&voice.buffer);
         voice.bufferReady = false;
@@ -209,6 +219,11 @@ inline void Abandon(Voice& voice, bool soundInited) {
     if (soundInited) {
         ma_sound_uninit(&voice.sound);
     }
+    if (voice.packedDecoderReady) {
+        ma_decoder_uninit(&voice.packedDecoder);
+        voice.packedDecoderReady = false;
+    }
+    voice.packedBytes.clear();
     if (voice.bufferReady) {
         ma_audio_buffer_uninit(&voice.buffer);
         voice.bufferReady = false;
@@ -415,6 +430,40 @@ struct AudioEngineDetail {
             voice->label = path.generic_string();
         }
 
+        std::error_code diskError;
+        const bool onDisk = std::filesystem::is_regular_file(path, diskError) && !diskError;
+        if (!onDisk) {
+            if (!ReadFileBytes(path, voice->packedBytes) || voice->packedBytes.empty()) {
+                voice->label.clear();
+                voice->streaming = false;
+                Error("Failed to stream sound: {}", path.generic_string());
+                return {};
+            }
+            const ma_decoder_config config = ma_decoder_config_init(ma_format_unknown, 0, 0);
+            if (ma_decoder_init_memory(voice->packedBytes.data(), voice->packedBytes.size(), &config, &voice->packedDecoder) !=
+                MA_SUCCESS) {
+                voice->packedBytes.clear();
+                voice->label.clear();
+                voice->streaming = false;
+                Error("Failed to stream sound: {}", path.generic_string());
+                return {};
+            }
+            voice->packedDecoderReady = true;
+            if (ma_sound_init_from_data_source(
+                    &impl.engine,
+                    &voice->packedDecoder,
+                    MA_SOUND_FLAG_NO_SPATIALIZATION,
+                    &impl.musicGroup,
+                    &voice->sound) != MA_SUCCESS) {
+                ma_decoder_uninit(&voice->packedDecoder);
+                voice->packedDecoderReady = false;
+                voice->packedBytes.clear();
+                voice->label.clear();
+                voice->streaming = false;
+                Error("Failed to stream sound: {}", path.generic_string());
+                return {};
+            }
+        } else {
         const std::string file = path.string();
         const ma_uint32 flags = MA_SOUND_FLAG_STREAM | MA_SOUND_FLAG_NO_SPATIALIZATION;
         if (ma_sound_init_from_file(&impl.engine, file.c_str(), flags, &impl.musicGroup, nullptr, &voice->sound) != MA_SUCCESS) {
@@ -422,6 +471,7 @@ struct AudioEngineDetail {
             voice->streaming = false;
             Error("Failed to stream sound: {}", path.generic_string());
             return {};
+        }
         }
 
         const float target = SanitizeVolume(volume);

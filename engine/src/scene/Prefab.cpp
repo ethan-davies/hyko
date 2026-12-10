@@ -4,6 +4,7 @@
 #include "scene/PrefabInternal.h"
 #include "scene/SceneJson.h"
 
+#include "hyko/AssetPack.h"
 #include "hyko/Log.h"
 
 #include <nlohmann/json.hpp>
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <vector>
 #include <map>
 #include <set>
 #include <unordered_map>
@@ -535,14 +537,14 @@ bool PrefabJsonEqual(const json& left, const json& right) {
 }
 
 bool LoadPrefabFile(const std::filesystem::path& path, const SceneAssetLookup& assets, LoadedPrefab& out) {
-    std::ifstream in(path);
-    if (!in) {
+    std::vector<std::uint8_t> bytes;
+    if (!ReadFileBytes(path, bytes)) {
         Error("Could not open prefab {}", path.generic_string());
         return false;
     }
     json document;
     try {
-        document = json::parse(in);
+        document = json::parse(bytes.begin(), bytes.end());
     } catch (const json::exception& ex) {
         Error("Could not parse prefab {}: {}", path.generic_string(), ex.what());
         return false;
@@ -775,14 +777,14 @@ bool OverrideValueIsExternal(const PrefabOverride& over) {
 }
 
 bool PatchPrefabFile(const std::filesystem::path& path, EntityId localId, const PrefabOverride& over) {
-    std::ifstream in(path);
-    if (!in) {
+    std::vector<std::uint8_t> bytes;
+    if (!ReadFileBytes(path, bytes)) {
         Error("Could not open prefab {}", path.generic_string());
         return false;
     }
     json document;
     try {
-        document = json::parse(in);
+        document = json::parse(bytes.begin(), bytes.end());
     } catch (const json::exception& ex) {
         Error("Could not parse prefab {}: {}", path.generic_string(), ex.what());
         return false;

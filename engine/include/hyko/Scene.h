@@ -313,6 +313,9 @@ public:
     bool operator==(const Scene& other) const;
     bool operator!=(const Scene& other) const { return !(*this == other); }
 
+    // Negative alpha disables that channel. Rendering and camera follow then blend
+    // physics poses; scripts keep reading the stored transform.
+    void SetPoseInterpolation(float alpha2D, float alpha3D);
     WorldTransform GetWorldTransform(EntityId id) const;
     // Writes `world` back into the entity's local transform, accounting for its parent.
     bool SetWorldTransform(EntityId id, const glm::mat4& world);
@@ -394,6 +397,7 @@ public:
     std::vector<EntityId> SortedUiEntities() const;
 
 private:
+    TransformComponent VisualLocal(const TransformComponent& transform) const;
     void RebuildEntityIndex();
     bool CanReparent(EntityId id, EntityId newParent) const;
     bool IsInSubtree(EntityId id, EntityId root) const;
@@ -443,6 +447,9 @@ private:
         std::vector<Particle> particles;
         std::mt19937 rng{};
     };
+
+    float m_PoseAlpha2D = -1.0f;
+    float m_PoseAlpha3D = -1.0f;
 
     std::vector<Entity> m_Entities;
     std::unordered_map<EntityId, std::size_t> m_EntityIndex;

@@ -1,5 +1,6 @@
 #include "hyko/Environment.h"
 
+#include "hyko/AssetPack.h"
 #include "hyko/AssetPath.h"
 #include "hyko/Camera.h"
 #include "hyko/Log.h"
@@ -14,6 +15,7 @@
 #include "stb_image.h"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <vector>
 
@@ -396,7 +398,17 @@ void Environment::Sync(const SkyboxComponent* sky, const glm::vec3& sunDirection
         int width = 0;
         int height = 0;
         int channels = 0;
-        float* pixels = stbi_loadf(file.string().c_str(), &width, &height, &channels, 3);
+        std::vector<std::uint8_t> hdriBytes;
+        float* pixels = nullptr;
+        if (ReadFileBytes(file, hdriBytes) && !hdriBytes.empty() && hdriBytes.size() <= static_cast<std::size_t>(INT_MAX)) {
+            pixels = stbi_loadf_from_memory(
+                hdriBytes.data(),
+                static_cast<int>(hdriBytes.size()),
+                &width,
+                &height,
+                &channels,
+                3);
+        }
         if (pixels == nullptr || width <= 0 || height <= 0) {
             Error("Failed to load skybox {}", file.generic_string());
             if (pixels != nullptr) {

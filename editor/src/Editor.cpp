@@ -258,9 +258,13 @@ void Editor::Run() {
         UpdateEditorCamera();
         UpdateGizmos();
         PaintTilemap();
+        if (!m_Playing) {
+            m_Scene.SetPoseInterpolation(-1.0f, -1.0f);
+        }
         const bool stepFrame = m_Playing && m_Paused && m_StepFrame;
         m_StepFrame = false;
         if (m_Playing && (!m_Paused || stepFrame)) {
+            m_Scene.SetPoseInterpolation(-1.0f, -1.0f);
             const float simDt = stepFrame ? hyko::PhysicsWorld::kFixedDeltaTime : dt;
             m_Scene.AdvanceScreenTransition(simDt);
             int width = m_ViewportWidth;
@@ -281,13 +285,22 @@ void Editor::Run() {
             m_Scripts.Tick(scaledDt);
             if (m_Scripts.IsPlaying()) {
                 glm::vec4 clearColor = ClearColorVec();
-                if (m_Scripts.ApplySceneSwitches(4, clearColor) > 0) {
+                const bool switched = m_Scripts.ApplySceneSwitches(4, clearColor) > 0;
+                const bool asyncSwapped = m_Scripts.PumpAsyncSceneLoad(clearColor);
+                if (switched || asyncSwapped) {
                     ApplyClearColor(clearColor);
                 }
             }
             profile.scriptsMs = elapsedMs(tScriptsStart, Clock::now());
             const auto tPhysStart = Clock::now();
             m_Scripts.StepFixed(scaledDt, &m_Events);
+            if (stepFrame) {
+                m_Scene.SetPoseInterpolation(1.0f, 1.0f);
+            } else {
+                const float alpha2D = m_Physics ? m_Physics->InterpolationAlpha() : 0.0f;
+                const float alpha3D = m_Physics3D ? m_Physics3D->InterpolationAlpha() : 0.0f;
+                m_Scene.SetPoseInterpolation(alpha2D, alpha3D);
+            }
             profile.physicsMs = elapsedMs(tPhysStart, Clock::now());
             const auto tSceneStart = Clock::now();
             m_Scene.Update(scaledDt, m_Resources, pointer, &m_Actions, &gameView, &m_Events, m_Physics3D.get());
@@ -1097,6 +1110,7 @@ void Editor::StopPlay() {
     m_Physics3D.reset();
     BindScriptHost();
     m_Scene = m_PlaySnapshot;
+    m_Scene.SetPoseInterpolation(-1.0f, -1.0f);
     ApplyClearColor(m_SavedClearColor);
     m_View2DPosition = m_SavedCameraPosition;
     m_View2DSize = m_SavedCameraSize;

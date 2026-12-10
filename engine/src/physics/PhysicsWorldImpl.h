@@ -6,6 +6,8 @@
 #include "hyko/EventBus.h"
 #include "hyko/Scene.h"
 
+#include "scene/SceneDetail.h"
+
 #include <box2d/box2d.h>
 
 #include <glm/gtc/quaternion.hpp>
@@ -132,6 +134,13 @@ struct PhysicsWorld::Impl {
         float tilemapRestitution = 0.0f;
         std::uint64_t tilemapCategory = PhysicsLayer2D::World;
         std::uint64_t tilemapMask = PhysicsLayer2D::All;
+
+        // World-space body pose around the last step. Not copied onto the entity until WritePoses.
+        bool stepSampled = false;
+        glm::vec2 stepPrevPos{0.0f};
+        float stepPrevAngle = 0.0f;
+        glm::vec2 stepCurrPos{0.0f};
+        float stepCurrAngle = 0.0f;
     };
 
     struct JointRecord {
@@ -624,7 +633,49 @@ struct PhysicsWorld::Impl {
         teleports.clear();
     }
 
-    void WritePoses(Scene& scene) {
+    void NoteBodyPoses(bool advance) {
+        for (Record& record : records) {
+            if (record.type == BodyType::Static || !b2Body_IsValid(record.body)) {
+                continue;
+            }
+            const b2Transform transform = b2Body_GetTransform(record.body);
+            const glm::vec2 position(transform.p.x, transform.p.y);
+            const float angle = AngleOf(transform.q);
+            if (!advance || !record.stepSampled) {
+                record.stepPrevPos = position;
+                record.stepPrevAngle = angle;
+                record.stepCurrPos = position;
+                record.stepCurrAngle = angle;
+                record.stepSampled = true;
+                continue;
+            }
+            record.stepPrevPos = record.stepCurrPos;
+            record.stepPrevAngle = record.stepCurrAngle;
+            record.stepCurrPos = position;
+            record.stepCurrAngle = angle;
+        }
+    }
+
+    glm::mat4 PreviousWorld(const Scene& scene, EntityId id, int depth = 0) const {
+        if (id == kNullEntity || depth > 64) {
+            return glm::mat4(1.0f);
+        }
+        const Entity* entity = scene.Find(id);
+        if (entity == nullptr || !entity->transform) {
+            return glm::mat4(1.0f);
+        }
+        const glm::mat4 parent = PreviousWorld(scene, entity->parent, depth + 1);
+        const TransformComponent& transform = *entity->transform;
+        if (transform.smoothing == PoseSmoothing::Off) {
+            return parent * LocalMatrix(transform);
+        }
+        TransformComponent previous = transform;
+        previous.position = transform.previousPosition;
+        previous.rotation = transform.previousRotation;
+        return parent * LocalMatrix(previous);
+    }
+
+    void WritePoses(Scene& scene, int steps) {
         std::vector<Record*> ordered;
         ordered.reserve(records.size());
         for (Record& record : records) {
@@ -640,6 +691,9 @@ struct PhysicsWorld::Impl {
             Entity* entity = scene.Find(record->id);
             if (entity == nullptr || !entity->transform) {
                 continue;
+            }
+            if (steps > 0 && record->stepSampled) {
+                RememberPlanar(scene, *entity, record->stepPrevPos, record->stepPrevAngle);
             }
             const b2Transform transform = b2Body_GetTransform(record->body);
             const glm::vec2 worldPos(transform.p.x, transform.p.y);
@@ -657,6 +711,28 @@ struct PhysicsWorld::Impl {
             entity->transform->position.y = local.y;
             entity->transform->rotation = glm::inverse(parent.rotation) * worldQuat;
         }
+    }
+
+    void RememberPlanar(const Scene& scene, Entity& entity, glm::vec2 worldPos, float worldAngle) const {
+        const glm::quat worldQuat = glm::angleAxis(worldAngle, glm::vec3(0.0f, 0.0f, 1.0f));
+        glm::vec2 localPos = worldPos;
+        glm::quat localRot = worldQuat;
+        if (entity.parent != kNullEntity) {
+            const glm::mat4 parentWorld = PreviousWorld(scene, entity.parent);
+            if (std::abs(glm::determinant(parentWorld)) < 1.0e-8f) {
+                return;
+            }
+            const glm::vec3 local(glm::inverse(parentWorld) * glm::vec4(worldPos, 0.0f, 1.0f));
+            glm::vec3 parentPosition{0.0f};
+            glm::quat parentRotation{1.0f, 0.0f, 0.0f, 0.0f};
+            glm::vec3 parentScale{1.0f};
+            DecomposeTransform(parentWorld, parentPosition, parentRotation, parentScale);
+            localPos = glm::vec2(local.x, local.y);
+            localRot = glm::inverse(parentRotation) * worldQuat;
+        }
+        entity.transform->previousPosition = glm::vec3(localPos, entity.transform->position.z);
+        entity.transform->previousRotation = localRot;
+        entity.transform->smoothing = PoseSmoothing::Physics2D;
     }
 
     static int Depth(const Scene& scene, EntityId id) {

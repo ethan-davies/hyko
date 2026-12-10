@@ -1,5 +1,6 @@
 #include "hyko/Sound.h"
 
+#include "hyko/AssetPack.h"
 #include "hyko/Log.h"
 
 #include <miniaudio.h>
@@ -11,10 +12,14 @@
 
 namespace hyko {
 std::unique_ptr<Sound> Sound::TryLoad(const std::filesystem::path& path) {
+    std::vector<std::uint8_t> bytes;
+    if (!ReadFileBytes(path, bytes)) {
+        Error("Failed to load sound: {}", path.generic_string());
+        return nullptr;
+    }
     const ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, 0);
     ma_decoder decoder;
-    const std::string file = path.string();
-    if (ma_decoder_init_file(file.c_str(), &config, &decoder) != MA_SUCCESS) {
+    if (ma_decoder_init_memory(bytes.data(), bytes.size(), &config, &decoder) != MA_SUCCESS) {
         Error("Failed to load sound: {}", path.generic_string());
         return nullptr;
     }

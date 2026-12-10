@@ -228,6 +228,44 @@ void CheckCharacter() {
     CHECK(world.CharacterGroundNormal(player).y > 0.5f);
 }
 
+void CheckInterpolation() {
+    hyko::Scene scene;
+    hyko::Physics3DSettings settings;
+    settings.gravity = glm::vec3(0.0f);
+    scene.SetPhysics3D(settings);
+    hyko::PhysicsWorld3D world;
+
+    const hyko::EntityId body = scene.CreateEntity("Body");
+    scene.Find(body)->transform->position = glm::vec3(0.0f);
+    CHECK(scene.AddComponent(body, hyko::ComponentType::BoxCollider3D));
+    CHECK(scene.AddComponent(body, hyko::ComponentType::Rigidbody3D));
+    world.Step(scene, 1.0f / 60.0f, nullptr);
+    world.SetVelocity(body, {60.0f, 0.0f, 0.0f});
+    const glm::vec3 before = scene.Find(body)->transform->position;
+    world.Step(scene, 1.0f / 60.0f, nullptr);
+    const glm::vec3 after = scene.Find(body)->transform->position;
+    CHECK(std::abs(after.x - before.x) > 0.5f);
+    CHECK(world.InterpolationAlpha() >= 0.0f && world.InterpolationAlpha() <= 1.0f);
+
+    scene.SetPoseInterpolation(-1.0f, 0.0f);
+    const hyko::Scene::WorldTransform atStart = scene.GetWorldTransform(body);
+    scene.SetPoseInterpolation(-1.0f, 1.0f);
+    const hyko::Scene::WorldTransform atEnd = scene.GetWorldTransform(body);
+    scene.SetPoseInterpolation(-1.0f, 0.5f);
+    const hyko::Scene::WorldTransform midway = scene.GetWorldTransform(body);
+    CHECK(std::abs(atStart.position.x - before.x) < 0.05f);
+    CHECK(std::abs(atEnd.position.x - after.x) < 0.001f);
+    CHECK(std::abs(midway.position.x - (before.x + after.x) * 0.5f) < 0.05f);
+    CHECK(std::abs(scene.Find(body)->transform->position.x - after.x) < 0.001f);
+
+    scene.Find(body)->transform->position = glm::vec3(40.0f, 0.0f, 0.0f);
+    world.Teleport(scene, body);
+    scene.SetPoseInterpolation(-1.0f, 0.0f);
+    const hyko::Scene::WorldTransform teleported = scene.GetWorldTransform(body);
+    CHECK(std::abs(teleported.position.x - 40.0f) < 0.001f);
+    CHECK(std::abs(scene.Find(body)->transform->position.x - 40.0f) < 0.001f);
+}
+
 void CheckRoundTrip() {
     hyko::Scene scene;
     hyko::Physics3DSettings settings;
@@ -270,6 +308,7 @@ int main() {
     CheckContacts();
     CheckCharacter();
     CheckRoundTrip();
+    CheckInterpolation();
     if (g_Failures != 0) {
         std::cerr << g_Failures << " physics3d checks failed\n";
         return 1;

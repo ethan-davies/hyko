@@ -249,8 +249,11 @@ std::vector<EntityId> PhysicsWorld::OverlapBox(
     return ctx.entities;
 }
 
-void PhysicsWorld::Teleport(const Scene& scene, EntityId id) {
+void PhysicsWorld::Teleport(Scene& scene, EntityId id) {
     m_Impl->teleports.insert(id);
+    if (Entity* entity = scene.Find(id); entity != nullptr && entity->transform) {
+        ClearPoseSmoothing(*entity->transform);
+    }
     Impl::Record* record = m_Impl->Find(id);
     if (record == nullptr || !b2Body_IsValid(record->body) || scene.Find(id) == nullptr) {
         return;

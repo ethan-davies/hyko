@@ -2,6 +2,7 @@
 
 #include "mesh/MeshBuild.h"
 
+#include "hyko/AssetPack.h"
 #include "hyko/Log.h"
 
 #include <glad/gl.h>
@@ -679,11 +680,47 @@ void MeshData::RecalculateBounds() {
     }
 }
 
+bool FillExternalBuffers(cgltf_data* data, const std::filesystem::path& directory) {
+    for (cgltf_size index = 0; index < data->buffers_count; ++index) {
+        cgltf_buffer& buffer = data->buffers[index];
+        if (buffer.data != nullptr || buffer.uri == nullptr || buffer.uri[0] == '\0') {
+            continue;
+        }
+        std::string uri = buffer.uri;
+        cgltf_decode_uri(uri.data());
+        uri.resize(std::strlen(uri.c_str()));
+        if (uri.rfind("data:", 0) == 0) {
+            continue;
+        }
+        const std::filesystem::path relative(uri);
+        const std::filesystem::path file = relative.is_absolute() ? relative : directory / relative;
+        std::vector<std::uint8_t> bytes;
+        if (!ReadFileBytes(file, bytes)) {
+            return false;
+        }
+        void* copy = std::malloc(bytes.size() == 0 ? 1 : bytes.size());
+        if (copy == nullptr) {
+            return false;
+        }
+        if (bytes.size() < buffer.size) {
+            std::free(copy);
+            return false;
+        }
+        if (!bytes.empty()) {
+            std::memcpy(copy, bytes.data(), bytes.size());
+        }
+        buffer.data = copy;
+        buffer.data_free_method = cgltf_data_free_method_memory_free;
+    }
+    return true;
+}
+
 std::optional<MeshData> MeshData::TryLoad(const std::filesystem::path& path) {
     cgltf_options options{};
     cgltf_data* data = nullptr;
-    const std::string native = path.string();
-    if (cgltf_parse_file(&options, native.c_str(), &data) != cgltf_result_success || data == nullptr) {
+    std::vector<std::uint8_t> fileBytes;
+    if (!ReadFileBytes(path, fileBytes) ||
+        cgltf_parse(&options, fileBytes.data(), fileBytes.size(), &data) != cgltf_result_success || data == nullptr) {
         Error("Failed to parse mesh {}", path.generic_string());
         return std::nullopt;
     }
@@ -696,13 +733,18 @@ std::optional<MeshData> MeshData::TryLoad(const std::filesystem::path& path) {
         }
     } release{data};
 
+    const std::filesystem::path directory = path.parent_path();
+    if (!FillExternalBuffers(data, directory)) {
+        Error("Failed to load mesh buffers {}", path.generic_string());
+        return std::nullopt;
+    }
+    const std::string native = path.string();
     if (cgltf_load_buffers(&options, data, native.c_str()) != cgltf_result_success) {
         Error("Failed to load mesh buffers {}", path.generic_string());
         return std::nullopt;
     }
 
     MeshData mesh;
-    const std::filesystem::path directory = path.parent_path();
     const cgltf_skin* skin = ChooseSkin(data);
     bool skinned = false;
     if (skin != nullptr) {

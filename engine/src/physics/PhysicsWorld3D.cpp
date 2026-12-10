@@ -54,6 +54,10 @@ void PhysicsWorld3D::Step(Scene& scene, float dt, EventBus* events, FixedStepCal
     const float stepDt = m_Impl->fixedDeltaTime;
     m_Impl->contacts.clear();
     m_Impl->Reconcile(scene);
+    for (Impl::Record& record : m_Impl->records) {
+        record.stepSampled = false;
+    }
+    m_Impl->NoteDynamicPoses(false);
     m_Impl->accumulator += dt;
     int steps = 0;
     while (m_Impl->accumulator >= stepDt && steps < kMaxFixedSteps) {
@@ -62,6 +66,7 @@ void PhysicsWorld3D::Step(Scene& scene, float dt, EventBus* events, FixedStepCal
             m_Impl->Reconcile(scene);
         }
         m_Impl->system.Update(stepDt, 1, &m_Impl->tempAllocator, &m_Impl->jobs);
+        m_Impl->NoteDynamicPoses(true);
         m_Impl->StepCharacters(scene, stepDt);
         m_Impl->accumulator -= stepDt;
         ++steps;
@@ -69,8 +74,16 @@ void PhysicsWorld3D::Step(Scene& scene, float dt, EventBus* events, FixedStepCal
     if (steps == kMaxFixedSteps && m_Impl->accumulator > stepDt) {
         m_Impl->accumulator = stepDt;
     }
-    m_Impl->WriteBodyPoses(scene);
+    m_Impl->WriteBodyPoses(scene, steps);
     m_Impl->Publish(events);
+}
+
+float PhysicsWorld3D::InterpolationAlpha() const {
+    const float step = m_Impl->fixedDeltaTime;
+    if (!(step > 0.0f)) {
+        return 0.0f;
+    }
+    return std::clamp(m_Impl->accumulator / step, 0.0f, 1.0f);
 }
 
 const std::vector<PhysicsWorld3D::Touch>& PhysicsWorld3D::Contacts() const {

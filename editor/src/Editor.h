@@ -333,6 +333,9 @@ private:
     std::array<char, 128> m_ExportAppName{};
     std::array<char, 128> m_ExportWindowTitle{};
     int m_ExportWindowSize[2] = {1280, 720};
+    bool m_ExportPruneAssets = true;
+    bool m_ExportPackAssets = false;
+    std::array<char, 1024> m_ExportIncludeDirs{};
     std::filesystem::path m_ExportOutputParent;
     std::filesystem::path m_ExportStartScene;
     std::vector<std::filesystem::path> m_ExportScenes;

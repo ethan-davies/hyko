@@ -3,6 +3,7 @@
 #include "scene/SceneJson.h"
 #include "scene/SerializeDetail.h"
 
+#include "hyko/AssetPack.h"
 #include "hyko/Log.h"
 #include "hyko/Mesh.h"
 #include "hyko/Prefab.h"
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <vector>
 #include <unordered_set>
 #include <utility>
 
@@ -260,15 +262,15 @@ bool SaveScene(
 }
 
 bool LoadScene(Scene& scene, const std::filesystem::path& path, const SceneAssetLookup& assets, glm::vec4& clearColor) {
-    std::ifstream in(path);
-    if (!in) {
+    std::vector<std::uint8_t> bytes;
+    if (!ReadFileBytes(path, bytes)) {
         Error("Could not open scene {}", path.generic_string());
         return false;
     }
 
     json doc;
     try {
-        doc = json::parse(in);
+        doc = json::parse(bytes.begin(), bytes.end());
     } catch (const json::exception& ex) {
         Error("Could not parse scene {}: {}", path.generic_string(), ex.what());
         return false;

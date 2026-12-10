@@ -1,5 +1,6 @@
 #include "hyko/SpriteAsset.h"
 
+#include "hyko/AssetPack.h"
 #include "hyko/Log.h"
 
 #include <nlohmann/json.hpp>
@@ -11,12 +12,22 @@
 
 #include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cstring>
 #include <fstream>
 #include <utility>
+#include <vector>
 
 namespace hyko {
 namespace {
+
+unsigned char* LoadRgba(const std::filesystem::path& path, int* width, int* height, int* channels) {
+    std::vector<std::uint8_t> bytes;
+    if (!ReadFileBytes(path, bytes) || bytes.empty() || bytes.size() > static_cast<std::size_t>(INT_MAX)) {
+        return nullptr;
+    }
+    return stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), width, height, channels, 4);
+}
 
 constexpr int kMaxImageSize = 4096;
 constexpr int kMaxFrameSize = kMaxImageSize;
@@ -214,7 +225,7 @@ std::unique_ptr<SpriteAsset> SpriteAsset::TryLoad(const std::filesystem::path& p
     int width = 0;
     int height = 0;
     int channels = 0;
-    unsigned char* pixels = stbi_load(imagePath.string().c_str(), &width, &height, &channels, 4);
+    unsigned char* pixels = LoadRgba(imagePath, &width, &height, &channels);
     stbi_set_flip_vertically_on_load(1);
     if (pixels == nullptr || width <= 0 || height <= 0 || width > kMaxImageSize || height > kMaxImageSize) {
         const char* reason = stbi_failure_reason();
@@ -562,7 +573,7 @@ bool SpriteAsset::ImportImage(const std::filesystem::path& png, int frameWidth, 
     int width = 0;
     int height = 0;
     int channels = 0;
-    unsigned char* pixels = stbi_load(png.string().c_str(), &width, &height, &channels, 4);
+    unsigned char* pixels = LoadRgba(png, &width, &height, &channels);
     stbi_set_flip_vertically_on_load(1);
     if (pixels == nullptr || width <= 0 || height <= 0) {
         const char* reason = stbi_failure_reason();

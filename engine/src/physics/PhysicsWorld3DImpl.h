@@ -2,6 +2,10 @@
 
 #include "physics/JoltUtil.h"
 
+#include "scene/SceneDetail.h"
+
+#include <algorithm>
+
 namespace hyko {
 
 struct PhysicsWorld3D::Impl {
@@ -18,6 +22,12 @@ struct PhysicsWorld3D::Impl {
         std::optional<ConvexHullCollider3DComponent> hull;
         std::optional<MeshCollider3DComponent> mesh;
         std::optional<Rigidbody3DComponent> rigid;
+
+        bool stepSampled = false;
+        glm::vec3 stepPrevPos{0.0f};
+        glm::quat stepPrevRot{1.0f, 0.0f, 0.0f, 0.0f};
+        glm::vec3 stepCurrPos{0.0f};
+        glm::quat stepCurrRot{1.0f, 0.0f, 0.0f, 0.0f};
     };
 
     struct JointRecord {
@@ -790,17 +800,99 @@ struct PhysicsWorld3D::Impl {
         contacts.push_back(touch);
     }
 
-    void WriteBodyPoses(Scene& scene) {
+    void NoteDynamicPoses(bool advance) {
         JPH::BodyInterface& bodies = system.GetBodyInterface();
         for (Record& record : records) {
             if (record.type != BodyType::Dynamic || record.body.IsInvalid()) {
                 continue;
             }
-            Entity* entity = scene.Find(record.id);
+            const JPH::RMat44 world = bodies.GetWorldTransform(record.body);
+            const glm::vec3 position = FromJolt(JPH::Vec3(world.GetTranslation()));
+            const glm::quat rotation = FromJolt(world.GetQuaternion());
+            if (!advance || !record.stepSampled) {
+                record.stepPrevPos = position;
+                record.stepPrevRot = rotation;
+                record.stepCurrPos = position;
+                record.stepCurrRot = rotation;
+                record.stepSampled = true;
+                continue;
+            }
+            record.stepPrevPos = record.stepCurrPos;
+            record.stepPrevRot = record.stepCurrRot;
+            record.stepCurrPos = position;
+            record.stepCurrRot = rotation;
+        }
+    }
+
+    glm::mat4 PreviousWorld(const Scene& scene, EntityId id, int depth = 0) const {
+        if (id == kNullEntity || depth > 64) {
+            return glm::mat4(1.0f);
+        }
+        const Entity* entity = scene.Find(id);
+        if (entity == nullptr || !entity->transform) {
+            return glm::mat4(1.0f);
+        }
+        const glm::mat4 parent = PreviousWorld(scene, entity->parent, depth + 1);
+        const TransformComponent& transform = *entity->transform;
+        if (transform.smoothing == PoseSmoothing::Off) {
+            return parent * LocalMatrix(transform);
+        }
+        TransformComponent previous = transform;
+        previous.position = transform.previousPosition;
+        previous.rotation = transform.previousRotation;
+        return parent * LocalMatrix(previous);
+    }
+
+    void RememberWorld(const Scene& scene, Entity& entity, const glm::vec3& worldPos, const glm::quat& worldRot) const {
+        glm::vec3 localPos = worldPos;
+        glm::quat localRot = worldRot;
+        if (entity.parent != kNullEntity) {
+            const glm::mat4 parentWorld = PreviousWorld(scene, entity.parent);
+            if (std::abs(glm::determinant(parentWorld)) < 1.0e-8f) {
+                return;
+            }
+            const glm::mat4 world = glm::translate(glm::mat4(1.0f), worldPos) * glm::mat4_cast(worldRot) *
+                glm::scale(glm::mat4(1.0f), entity.transform->scale);
+            glm::vec3 scale{1.0f};
+            DecomposeTransform(glm::inverse(parentWorld) * world, localPos, localRot, scale);
+        }
+        entity.transform->previousPosition = localPos;
+        entity.transform->previousRotation = localRot;
+        entity.transform->smoothing = PoseSmoothing::Physics3D;
+    }
+
+    static int Depth(const Scene& scene, EntityId id) {
+        int depth = 0;
+        const Entity* entity = scene.Find(id);
+        while (entity != nullptr && entity->parent != kNullEntity && depth < 64) {
+            ++depth;
+            entity = scene.Find(entity->parent);
+        }
+        return depth;
+    }
+
+    void WriteBodyPoses(Scene& scene, int steps) {
+        JPH::BodyInterface& bodies = system.GetBodyInterface();
+        std::vector<Record*> ordered;
+        ordered.reserve(records.size());
+        for (Record& record : records) {
+            if (record.type != BodyType::Dynamic || record.body.IsInvalid()) {
+                continue;
+            }
+            ordered.push_back(&record);
+        }
+        std::sort(ordered.begin(), ordered.end(), [&](const Record* a, const Record* b) {
+            return Depth(scene, a->id) < Depth(scene, b->id);
+        });
+        for (Record* record : ordered) {
+            Entity* entity = scene.Find(record->id);
             if (entity == nullptr || !entity->transform) {
                 continue;
             }
-            const JPH::RMat44 world = bodies.GetWorldTransform(record.body);
+            if (steps > 0 && record->stepSampled) {
+                RememberWorld(scene, *entity, record->stepPrevPos, record->stepPrevRot);
+            }
+            const JPH::RMat44 world = bodies.GetWorldTransform(record->body);
             const glm::vec3 position = FromJolt(JPH::Vec3(world.GetTranslation()));
             const glm::quat rotation = FromJolt(world.GetQuaternion());
             if (entity->parent == kNullEntity) {
@@ -808,10 +900,10 @@ struct PhysicsWorld3D::Impl {
                 entity->transform->rotation = rotation;
                 continue;
             }
-            const Scene::WorldTransform current = scene.GetWorldTransform(record.id);
+            const Scene::WorldTransform current = scene.GetWorldTransform(record->id);
             const glm::mat4 matrix = glm::translate(glm::mat4(1.0f), position) * glm::mat4_cast(rotation) *
                 glm::scale(glm::mat4(1.0f), current.scale);
-            scene.SetWorldTransform(record.id, matrix);
+            scene.SetWorldTransform(record->id, matrix);
         }
     }
 
@@ -864,12 +956,16 @@ struct PhysicsWorld3D::Impl {
             record.groundNormal = FromJolt(record.character->GetGroundNormal());
             const glm::vec3 position = FromJolt(JPH::Vec3(record.character->GetPosition()));
             const glm::quat rotation = FromJolt(record.character->GetRotation());
+            Entity* mutableEntity = scene.Find(record.id);
+            if (mutableEntity == nullptr || !mutableEntity->transform) {
+                continue;
+            }
+            mutableEntity->transform->previousPosition = mutableEntity->transform->position;
+            mutableEntity->transform->previousRotation = mutableEntity->transform->rotation;
+            mutableEntity->transform->smoothing = PoseSmoothing::Physics3D;
             if (entity->parent == kNullEntity) {
-                Entity* mutableEntity = scene.Find(record.id);
-                if (mutableEntity != nullptr && mutableEntity->transform) {
-                    mutableEntity->transform->position = position;
-                    mutableEntity->transform->rotation = rotation;
-                }
+                mutableEntity->transform->position = position;
+                mutableEntity->transform->rotation = rotation;
             } else {
                 const glm::mat4 matrix = glm::translate(glm::mat4(1.0f), position) * glm::mat4_cast(rotation) *
                     glm::scale(glm::mat4(1.0f), pose.scale);
