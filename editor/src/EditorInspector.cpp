@@ -2619,7 +2619,7 @@ void Editor::DrawViewportSettings() {
     }
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + 180.0f, viewport->Pos.y + 120.0f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(340.0f, 310.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(360.0f, 640.0f), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Viewport & Debug###HykoViewportSettings", &m_ShowViewportSettings, ImGuiWindowFlags_NoDocking)) {
         ImGui::End();
         return;
@@ -2681,6 +2681,74 @@ void Editor::DrawViewportSettings() {
     lightingChanged |= ImGui::Checkbox("Enable 2D Shadows", &lighting.enableShadows);
     if (lightingChanged) {
         m_Scene.SetLighting2D(lighting);
+    }
+
+    ImGui::SeparatorText("Post Processing");
+    hyko::PostProcessSettings post = m_Scene.PostProcess();
+    bool postChanged = false;
+    postChanged |= ImGui::Checkbox("Bloom", &post.bloom);
+    postChanged |= ImGui::DragFloat("Bloom Threshold", &post.bloomThreshold, 0.01f, 0.0f, 8.0f);
+    postChanged |= ImGui::DragFloat("Bloom Knee", &post.bloomKnee, 0.01f, 0.0f, 1.0f);
+    postChanged |= ImGui::DragFloat("Bloom Intensity", &post.bloomIntensity, 0.01f, 0.0f, 8.0f);
+    postChanged |= ImGui::DragFloat("Bloom Radius", &post.bloomRadius, 0.01f, 0.0f, 8.0f);
+    postChanged |= ImGui::Checkbox("ACES Tone Mapping", &post.aces);
+    postChanged |= ImGui::DragFloat("Exposure", &post.exposure, 0.01f, 0.0f, 8.0f);
+    postChanged |= ImGui::DragFloat("Contrast", &post.contrast, 0.01f, 0.0f, 4.0f);
+    postChanged |= ImGui::DragFloat("Saturation", &post.saturation, 0.01f, 0.0f, 4.0f);
+    postChanged |= ImGui::DragFloat("Vignette", &post.vignetteIntensity, 0.01f, 0.0f, 1.0f);
+    postChanged |= ImGui::DragFloat("Vignette Smoothness", &post.vignetteSmoothness, 0.01f, 0.0f, 1.0f);
+    postChanged |= ImGui::Checkbox("FXAA", &post.fxaa);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Skipped while pixel-art upscale is above 1.");
+    }
+    postChanged |= ImGui::SliderInt("Pixel Scale", &post.pixelScale, 1, 8);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("1 is full resolution. Higher values render smaller and nearest-upscale with black bars.");
+    }
+    ImGui::TextUnformatted("Color LUT");
+    if (EditText("##post-lut", post.lutPath, 512)) {
+        post.lut = post.lutPath.empty() ? hyko::TextureHandle{} : m_Resources.LoadTexture(ResolveAsset(post.lutPath));
+        postChanged = true;
+    }
+    if (ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kAssetPayload)) {
+            const char* text = static_cast<const char*>(payload->Data);
+            if (text != nullptr) {
+                post.lutPath = MakeAssetId(std::filesystem::path(text));
+                post.lut = post.lutPath.empty() ? hyko::TextureHandle{} : m_Resources.LoadTexture(ResolveAsset(post.lutPath));
+                postChanged = true;
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Horizontal strip LUT. Height is N and width is N*N, usually 16.");
+    }
+    postChanged |= ImGui::ColorEdit3("Transition Color", &post.transitionColor.x);
+    postChanged |= ImGui::DragFloat2("Wipe Direction", &post.wipeDirection.x, 0.01f, -1.0f, 1.0f);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("(1, 0) covers left to right. (0, 1) covers from the bottom.");
+    }
+    postChanged |= ImGui::DragFloat("Wipe Softness", &post.wipeSoftness, 0.01f, 0.0f, 1.0f);
+    if (postChanged) {
+        m_Scene.SetPostProcess(post);
+    }
+
+    if (m_Playing) {
+        ImGui::BeginDisabled();
+    }
+    const char* transitionNames[] = {"None", "Fade", "Wipe"};
+    int transitionKind = static_cast<int>(m_Scene.ScreenTransition().kind);
+    if (transitionKind < 0 || transitionKind > 2) {
+        transitionKind = 0;
+    }
+    bool previewChanged = ImGui::Combo("Transition", &transitionKind, transitionNames, IM_ARRAYSIZE(transitionNames));
+    float cover = m_Scene.ScreenTransition().progress;
+    previewChanged |= ImGui::SliderFloat("Cover", &cover, 0.0f, 1.0f);
+    if (m_Playing) {
+        ImGui::EndDisabled();
+    } else if (previewChanged || postChanged) {
+        m_Scene.SetScreenTransitionPreview(static_cast<hyko::ScreenTransitionKind>(transitionKind), cover);
     }
     ImGui::End();
 }

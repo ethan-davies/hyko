@@ -635,6 +635,11 @@ struct HykoHost {
     void (*setCharacterVelocity3D)(void* user, EntityId id, const HykoVec3* velocity) = nullptr;
     int (*characterGrounded3D)(void* user, EntityId id) = nullptr;
     int (*characterGroundNormal3D)(void* user, EntityId id, HykoVec3* out) = nullptr;
+    // Screen fades. Appended so older hosts leave these null.
+    void (*fadeOut)(void* user, float seconds, const HykoVec3* color) = nullptr;
+    void (*fadeIn)(void* user, float seconds, const HykoVec3* color) = nullptr;
+    void (*wipeOut)(void* user, float seconds, const HykoVec2* direction, const HykoVec3* color) = nullptr;
+    void (*wipeIn)(void* user, float seconds, const HykoVec2* direction, const HykoVec3* color) = nullptr;
 };
 
 struct HykoContact2D {
@@ -1000,6 +1005,13 @@ public:
     float TimeScale() const;
     // Values below 0, and non-finite values, become 0. 0 pauses scaled time. 1 is normal speed.
     void SetTimeScale(float scale) const;
+    // Cover the screen. Progress moves with unscaled time, including during hit-stop.
+    void FadeOut(float seconds, Vec3 color) const;
+    // Reveal the screen. Starts covered and clears over `seconds`.
+    void FadeIn(float seconds, Vec3 color) const;
+    // `direction` is screen space. (1, 0) covers left to right. (0, 1) covers from the bottom.
+    void WipeOut(float seconds, Vec2 direction, Vec3 color) const;
+    void WipeIn(float seconds, Vec2 direction, Vec3 color) const;
 
     bool Exists(EntityId id) const;
     void SetActive(EntityId id, bool active) const;
@@ -2099,6 +2111,36 @@ inline float Context::TimeScale() const {
 inline void Context::SetTimeScale(float scale) const {
     if (m_Host != nullptr && m_Host->setTimeScale != nullptr) {
         m_Host->setTimeScale(m_Host->user, scale);
+    }
+}
+
+inline void Context::FadeOut(float seconds, Vec3 color) const {
+    if (m_Host != nullptr && m_Host->fadeOut != nullptr) {
+        const HykoVec3 raw{color.x, color.y, color.z};
+        m_Host->fadeOut(m_Host->user, seconds, &raw);
+    }
+}
+
+inline void Context::FadeIn(float seconds, Vec3 color) const {
+    if (m_Host != nullptr && m_Host->fadeIn != nullptr) {
+        const HykoVec3 raw{color.x, color.y, color.z};
+        m_Host->fadeIn(m_Host->user, seconds, &raw);
+    }
+}
+
+inline void Context::WipeOut(float seconds, Vec2 direction, Vec3 color) const {
+    if (m_Host != nullptr && m_Host->wipeOut != nullptr) {
+        const HykoVec2 rawDirection{direction.x, direction.y};
+        const HykoVec3 rawColor{color.x, color.y, color.z};
+        m_Host->wipeOut(m_Host->user, seconds, &rawDirection, &rawColor);
+    }
+}
+
+inline void Context::WipeIn(float seconds, Vec2 direction, Vec3 color) const {
+    if (m_Host != nullptr && m_Host->wipeIn != nullptr) {
+        const HykoVec2 rawDirection{direction.x, direction.y};
+        const HykoVec3 rawColor{color.x, color.y, color.z};
+        m_Host->wipeIn(m_Host->user, seconds, &rawDirection, &rawColor);
     }
 }
 

@@ -222,6 +222,26 @@ public:
     void SetPhysics3D(const Physics3DSettings& settings) { m_Physics3D = settings; }
     const Lighting2DSettings& Lighting2D() const { return m_Lighting2D; }
     void SetLighting2D(const Lighting2DSettings& settings) { m_Lighting2D = settings; }
+    const PostProcessSettings& PostProcess() const { return m_PostProcess; }
+    void SetPostProcess(PostProcessSettings settings);
+    const ScreenTransitionPlayback& ScreenTransition() const { return m_ScreenTransition; }
+    // `covering` moves from clear to covered. A non-positive duration jumps to the end state.
+    void PlayScreenTransition(
+        ScreenTransitionKind kind,
+        float seconds,
+        bool covering,
+        const glm::vec3& color,
+        const glm::vec2& direction,
+        float softness);
+    void FadeOut(float seconds, const glm::vec3& color);
+    void FadeIn(float seconds, const glm::vec3& color);
+    void WipeOut(float seconds, const glm::vec2& direction, const glm::vec3& color);
+    void WipeIn(float seconds, const glm::vec2& direction, const glm::vec3& color);
+    // Stops playback and shows `kind` at `progress`. Uses the authored transition color and wipe.
+    void SetScreenTransitionPreview(ScreenTransitionKind kind, float progress);
+    void ClearScreenTransition();
+    // Advances a playing fade or wipe. `unscaledDt` ignores time scale.
+    void AdvanceScreenTransition(float unscaledDt);
     // Adds trauma in [0, 1] to `cameraEntity` (or the primary camera when kNullEntity).
     bool AddCameraShake(EntityId cameraEntity, float trauma);
     bool AddLayer(const std::string& name);
@@ -358,6 +378,8 @@ private:
     Physics2DSettings m_Physics2D;
     Physics3DSettings m_Physics3D;
     Lighting2DSettings m_Lighting2D;
+    PostProcessSettings m_PostProcess;
+    ScreenTransitionPlayback m_ScreenTransition;
     EntityId m_NextId = 1;
     ViewportPointer m_Pointer;
     EntityId m_UiFocus = kNullEntity;

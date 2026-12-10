@@ -93,7 +93,8 @@ Editor::Editor(bool smoke)
     , m_Renderer3D(
           m_Resources,
           m_Resources.LoadShader(hyko::AssetPath("shaders/mesh.vert"), hyko::AssetPath("shaders/mesh.frag")))
-    , m_Lighting2D(m_Resources) {
+    , m_Lighting2D(m_Resources)
+    , m_Post(m_Resources) {
     m_GridShader = m_Resources.LoadShader(hyko::AssetPath("shaders/grid.vert"), hyko::AssetPath("shaders/grid.frag"));
     glGenVertexArrays(1, &m_GridVao);
     m_Window.SetEventBus(&m_Events);
@@ -261,13 +262,19 @@ void Editor::Run() {
         m_StepFrame = false;
         if (m_Playing && (!m_Paused || stepFrame)) {
             const float simDt = stepFrame ? hyko::PhysicsWorld::kFixedDeltaTime : dt;
-            const hyko::ViewportPointer pointer = PlayPointer();
+            m_Scene.AdvanceScreenTransition(simDt);
             int width = m_ViewportWidth;
             int height = m_ViewportHeight;
             if (width <= 0 || height <= 0) {
                 width = m_Framebuffer.Width();
                 height = m_Framebuffer.Height();
             }
+            if (width > 0 && height > 0) {
+                m_Post.Resize(width, height, m_Scene.PostProcess());
+                width = m_Post.SceneWidth();
+                height = m_Post.SceneHeight();
+            }
+            const hyko::ViewportPointer pointer = PlayPointer();
             const hyko::Camera gameView = GameCamera(width, height);
             const float scaledDt = m_Scripts.ScaleDelta(simDt);
             const auto tScriptsStart = Clock::now();
@@ -326,13 +333,19 @@ void Editor::RenderScene() {
         m_Framebuffer.Resize(m_ViewportWidth, m_ViewportHeight);
     }
 
-    const int width = m_Framebuffer.Width();
-    const int height = m_Framebuffer.Height();
+    const int viewWidth = m_Framebuffer.Width();
+    const int viewHeight = m_Framebuffer.Height();
+    if (viewWidth <= 0 || viewHeight <= 0) {
+        return;
+    }
+    m_Post.Resize(viewWidth, viewHeight, m_Scene.PostProcess());
+    const int width = m_Post.SceneWidth();
+    const int height = m_Post.SceneHeight();
     if (width <= 0 || height <= 0) {
         return;
     }
 
-    m_Framebuffer.Bind();
+    m_Post.SceneTarget().Bind();
     glDisable(GL_SCISSOR_TEST);
     glViewport(0, 0, width, height);
     glClearColor(m_ClearColor[0], m_ClearColor[1], m_ClearColor[2], m_ClearColor[3]);
@@ -411,6 +424,9 @@ void Editor::RenderScene() {
     }
 
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    m_Framebuffer.Bind();
+    m_Post.Apply(m_Scene.PostProcess());
+    m_Post.DrawTransition(m_Scene.ScreenTransition());
     m_Framebuffer.Unbind();
 }
 
@@ -887,6 +903,10 @@ hyko::ViewportPointer Editor::PlayPointer() const {
         width = m_Framebuffer.Width();
         height = m_Framebuffer.Height();
     }
+    if (m_Scene.PostProcess().pixelScale > 1 && m_Post.SceneWidth() > 0 && m_Post.SceneHeight() > 0) {
+        width = m_Post.SceneWidth();
+        height = m_Post.SceneHeight();
+    }
     const std::vector<hyko::CameraPass> passes = m_Scene.CameraPasses(width, height);
     const hyko::CameraPass* view = nullptr;
     for (const hyko::CameraPass& pass : passes) {
@@ -899,9 +919,21 @@ hyko::ViewportPointer Editor::PlayPointer() const {
         view = &passes.front();
     }
     const ImVec2 mouse = ImGui::GetMousePos();
-    const glm::vec2 framebufferMouse(
+    glm::vec2 framebufferMouse(
         (mouse.x - m_ViewportMin.x) / viewW * static_cast<float>(width),
         (mouse.y - m_ViewportMin.y) / viewH * static_cast<float>(height));
+    if (m_Scene.PostProcess().pixelScale > 1) {
+        glm::vec2 sceneLocal(0.0f);
+        glm::vec2 scenePixels(0.0f);
+        if (!PixelSceneCursor(sceneLocal, scenePixels)) {
+            pointer.left = m_Window.GetInput().IsMouseButtonPressed(hyko::MouseButton::Left);
+            pointer.right = m_Window.GetInput().IsMouseButtonPressed(hyko::MouseButton::Right);
+            pointer.middle = m_Window.GetInput().IsMouseButtonPressed(hyko::MouseButton::Middle);
+            pointer.scrollY = m_PlayScrollY;
+            return pointer;
+        }
+        framebufferMouse = sceneLocal;
+    }
     if (view != nullptr) {
         pointer.over = view->Contains(height, framebufferMouse);
         if (pointer.over) {
@@ -915,8 +947,17 @@ hyko::ViewportPointer Editor::PlayPointer() const {
     pointer.scrollY = m_PlayScrollY;
     if (pointer.over) {
         const ImGuiIO& io = ImGui::GetIO();
-        const float scaleX = static_cast<float>(width) / viewW;
-        const float scaleY = static_cast<float>(height) / viewH;
+        float scaleX = static_cast<float>(width) / viewW;
+        float scaleY = static_cast<float>(height) / viewH;
+        if (m_Scene.PostProcess().pixelScale > 1) {
+            glm::vec2 origin(0.0f);
+            glm::vec2 present(0.0f);
+            PresentWidgetRect(origin, present);
+            if (present.x > 0.0f && present.y > 0.0f) {
+                scaleX = static_cast<float>(m_Post.SceneWidth()) / present.x;
+                scaleY = static_cast<float>(m_Post.SceneHeight()) / present.y;
+            }
+        }
         pointer.mouseDelta = glm::vec2(io.MouseDelta.x * scaleX, io.MouseDelta.y * scaleY);
     }
     return pointer;

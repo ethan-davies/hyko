@@ -4,9 +4,16 @@
 
 namespace hyko {
 
+enum class FramebufferFormat {
+    RGBA8,
+    RGBA16F,
+};
+
 class Framebuffer {
 public:
     Framebuffer(int width, int height);
+    // `nearest` selects point sampling. Color-only targets omit the depth buffer.
+    Framebuffer(int width, int height, FramebufferFormat format, bool depth = true, bool nearest = false);
     ~Framebuffer();
 
     Framebuffer(const Framebuffer&) = delete;
@@ -17,6 +24,7 @@ public:
     void Unbind() const;
     void BlitToScreen(int dstWidth, int dstHeight) const;
 
+    std::uint32_t Id() const { return m_Fbo; }
     std::uint32_t ColorTexture() const { return m_Color; }
     int Width() const { return m_Width; }
     int Height() const { return m_Height; }
@@ -30,6 +38,9 @@ private:
     std::uint32_t m_Depth = 0;
     int m_Width = 0;
     int m_Height = 0;
+    FramebufferFormat m_Format = FramebufferFormat::RGBA8;
+    bool m_DepthEnabled = true;
+    bool m_Nearest = false;
 };
 
 }  // namespace hyko

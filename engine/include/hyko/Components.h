@@ -816,6 +816,59 @@ struct Lighting2DSettings {
     friend bool operator==(const Lighting2DSettings&, const Lighting2DSettings&) = default;
 };
 
+// Authored look of the post-processing stack. Playback of a fade or wipe is separate
+// and is not saved with the scene.
+struct PostProcessSettings {
+    bool bloom = false;
+    float bloomThreshold = 1.0f;
+    float bloomKnee = 0.5f;
+    float bloomIntensity = 0.5f;
+    float bloomRadius = 1.0f;
+
+    bool aces = false;
+    float exposure = 1.0f;
+    float contrast = 1.0f;
+    float saturation = 1.0f;
+
+    std::string lutPath;
+    TextureHandle lut;
+
+    float vignetteIntensity = 0.0f;
+    float vignetteSmoothness = 0.4f;
+
+    bool fxaa = false;
+    // 1 draws at the viewport resolution. 2+ renders lower and nearest-upscales.
+    int pixelScale = 1;
+
+    glm::vec3 transitionColor{0.0f, 0.0f, 0.0f};
+    // Screen-space wipe. (1, 0) covers from the left. (0, 1) covers from the bottom.
+    glm::vec2 wipeDirection{1.0f, 0.0f};
+    float wipeSoftness = 0.05f;
+
+    friend bool operator==(const PostProcessSettings&, const PostProcessSettings&) = default;
+};
+
+enum class ScreenTransitionKind {
+    None,
+    Fade,
+    Wipe,
+};
+
+// Runtime cover animation. `progress` is 0 when the scene is clear and 1 when it is covered.
+// Equality of a scene ignores this so a running fade does not dirty the document.
+struct ScreenTransitionPlayback {
+    ScreenTransitionKind kind = ScreenTransitionKind::None;
+    float progress = 0.0f;
+    float duration = 0.0f;
+    float elapsed = 0.0f;
+    bool playing = false;
+    // True moves progress from 0 to 1. False moves it from 1 to 0.
+    bool covering = true;
+    glm::vec3 color{0.0f, 0.0f, 0.0f};
+    glm::vec2 direction{1.0f, 0.0f};
+    float softness = 0.05f;
+};
+
 enum class Light2DType {
     Point,
     Spot,

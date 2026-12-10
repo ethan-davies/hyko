@@ -7,6 +7,7 @@
 #include "hyko/Log.h"
 #include "hyko/Camera.h"
 #include "hyko/Lighting2D.h"
+#include "hyko/PostProcessStack.h"
 #include "hyko/PhysicsWorld.h"
 #include "hyko/PhysicsWorld3D.h"
 #include "hyko/Prefab.h"
@@ -23,6 +24,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -158,7 +160,8 @@ public:
               hyko::AssetPath("shaders/mesh.vert"),
               hyko::AssetPath("shaders/mesh.frag")))
         , m_Renderer3D(m_Resources, m_MeshShader)
-        , m_Lighting2D(m_Resources) {
+        , m_Lighting2D(m_Resources)
+        , m_Post(m_Resources) {
         std::error_code error;
         const std::filesystem::path audioSettings = AudioSettingsFile(m_Config);
         if (std::filesystem::is_regular_file(audioSettings, error) && !error) {
@@ -214,10 +217,16 @@ public:
 
 protected:
     void OnUpdate(float dt) override {
+        m_Scene.AdvanceScreenTransition(dt);
         m_Audio.Update();
         const int fbW = GetWindow().FramebufferWidth();
         const int fbH = GetWindow().FramebufferHeight();
-        const std::vector<hyko::CameraPass> passes = m_Scene.CameraPasses(fbW, fbH);
+        if (fbW > 0 && fbH > 0) {
+            m_Post.Resize(fbW, fbH, m_Scene.PostProcess());
+        }
+        const int cameraWidth = std::max(m_Post.SceneWidth(), 1);
+        const int cameraHeight = std::max(m_Post.SceneHeight(), 1);
+        const std::vector<hyko::CameraPass> passes = m_Scene.CameraPasses(cameraWidth, cameraHeight);
         const hyko::CameraPass* gamePass = nullptr;
         for (const hyko::CameraPass& pass : passes) {
             if (pass.drawUi) {
@@ -229,7 +238,7 @@ protected:
             gamePass = &passes.front();
         }
         const hyko::Camera gameView = gamePass != nullptr ? gamePass->camera : hyko::Camera{};
-        const hyko::ViewportPointer pointer = CurrentPointer(gamePass, fbW, fbH);
+        const hyko::ViewportPointer pointer = CurrentPointer(gamePass, cameraWidth, cameraHeight);
 
         const float scaledDt = m_Scripts.ScaleDelta(dt);
         m_Scripts.Tick(scaledDt);
@@ -251,7 +260,22 @@ protected:
         if (fbW <= 0 || fbH <= 0) {
             return;
         }
-        const std::vector<hyko::CameraPass> passes = m_Scene.CameraPasses(fbW, fbH);
+        GLint destination = 0;
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &destination);
+        m_Post.Resize(fbW, fbH, m_Scene.PostProcess());
+        const int sceneW = m_Post.SceneWidth();
+        const int sceneH = m_Post.SceneHeight();
+        if (sceneW <= 0 || sceneH <= 0) {
+            return;
+        }
+
+        m_Post.SceneTarget().Bind();
+        glDisable(GL_SCISSOR_TEST);
+        glViewport(0, 0, sceneW, sceneH);
+        glClearColor(m_ClearColor.r, m_ClearColor.g, m_ClearColor.b, m_ClearColor.a);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+
+        const std::vector<hyko::CameraPass> passes = m_Scene.CameraPasses(sceneW, sceneH);
         glEnable(GL_SCISSOR_TEST);
         bool resetStats = true;
         const float shaderTime = static_cast<float>(hyko::Window::GetTime());
@@ -282,7 +306,10 @@ protected:
             }
         }
         glDisable(GL_SCISSOR_TEST);
+        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(destination));
         glViewport(0, 0, fbW, fbH);
+        m_Post.Apply(m_Scene.PostProcess());
+        m_Post.DrawTransition(m_Scene.ScreenTransition());
 
         if (m_Config.smoke) {
             ++m_Frames;
@@ -420,18 +447,31 @@ private:
         (void)scrollX;
 
         const glm::vec2 mouse(static_cast<float>(mouseX), static_cast<float>(mouseY));
-        const bool insideWindow = mouseX >= 0.0 && mouseY >= 0.0 && mouseX <= static_cast<double>(framebufferWidth) &&
-            mouseY <= static_cast<double>(framebufferHeight);
-        pointer.over = insideWindow && pass->Contains(framebufferHeight, mouse);
+        const int windowHeight = GetWindow().FramebufferHeight();
+        float sceneX = mouse.x;
+        float sceneY = mouse.y;
+        const bool inside = m_Post.SceneWidth() > 0 && m_Post.MapToScene(mouse.x, mouse.y, windowHeight, sceneX, sceneY);
+        const glm::vec2 cursor(sceneX, sceneY);
+        pointer.over = inside && pass->Contains(framebufferHeight, cursor);
         if (pointer.over) {
-            pass->ScreenToWorld(framebufferHeight, mouse, pointer.world);
+            pass->ScreenToWorld(framebufferHeight, cursor, pointer.world);
         }
         pointer.left = input.IsMouseButtonPressed(hyko::MouseButton::Left);
         pointer.right = input.IsMouseButtonPressed(hyko::MouseButton::Right);
         pointer.middle = input.IsMouseButtonPressed(hyko::MouseButton::Middle);
         pointer.scrollY = static_cast<float>(scrollY);
         if (pointer.over && m_HasPointer) {
-            pointer.mouseDelta = glm::vec2(static_cast<float>(mouseX) - m_LastPointer.x, static_cast<float>(mouseY) - m_LastPointer.y);
+            glm::vec2 delta(static_cast<float>(mouseX) - m_LastPointer.x, static_cast<float>(mouseY) - m_LastPointer.y);
+            int presentX = 0;
+            int presentY = 0;
+            int presentWidth = 0;
+            int presentHeight = 0;
+            m_Post.PresentRect(presentX, presentY, presentWidth, presentHeight);
+            if (presentWidth > 0 && presentHeight > 0) {
+                delta.x *= static_cast<float>(framebufferWidth) / static_cast<float>(presentWidth);
+                delta.y *= static_cast<float>(framebufferHeight) / static_cast<float>(presentHeight);
+            }
+            pointer.mouseDelta = delta;
         }
         m_HasPointer = pointer.over;
         if (pointer.over) {
@@ -447,6 +487,7 @@ private:
     hyko::ShaderHandle m_MeshShader;
     hyko::Renderer3D m_Renderer3D;
     hyko::Lighting2D m_Lighting2D;
+    hyko::PostProcessStack m_Post;
     hyko::AudioEngine m_Audio;
     std::unique_ptr<hyko::Font> m_Font;
     std::unique_ptr<hyko::PhysicsWorld> m_Physics;

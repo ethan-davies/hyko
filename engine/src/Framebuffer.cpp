@@ -8,7 +8,13 @@
 
 namespace hyko {
 
-Framebuffer::Framebuffer(int width, int height) {
+Framebuffer::Framebuffer(int width, int height)
+    : Framebuffer(width, height, FramebufferFormat::RGBA8, true, false) {}
+
+Framebuffer::Framebuffer(int width, int height, FramebufferFormat format, bool depth, bool nearest)
+    : m_Format(format)
+    , m_DepthEnabled(depth)
+    , m_Nearest(nearest) {
     glGenFramebuffers(1, &m_Fbo);
     try {
         if (width > 0 && height > 0) {
@@ -73,17 +79,32 @@ void Framebuffer::BlitToScreen(int dstWidth, int dstHeight) const {
 void Framebuffer::Attach(int width, int height) {
     glBindFramebuffer(GL_FRAMEBUFFER, m_Fbo);
 
+    const bool hdr = m_Format == FramebufferFormat::RGBA16F;
+    const GLint filter = m_Nearest ? GL_NEAREST : GL_LINEAR;
     glGenTextures(1, &m_Color);
     glBindTexture(GL_TEXTURE_2D, m_Color);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexImage2D(
+        GL_TEXTURE_2D,
+        0,
+        hdr ? GL_RGBA16F : GL_RGBA8,
+        width,
+        height,
+        0,
+        GL_RGBA,
+        hdr ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE,
+        nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_Color, 0);
 
-    glGenRenderbuffers(1, &m_Depth);
-    glBindRenderbuffer(GL_RENDERBUFFER, m_Depth);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, m_Depth);
+    if (m_DepthEnabled) {
+        glGenRenderbuffers(1, &m_Depth);
+        glBindRenderbuffer(GL_RENDERBUFFER, m_Depth);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, m_Depth);
+    }
 
     const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     glBindTexture(GL_TEXTURE_2D, 0);

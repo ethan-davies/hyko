@@ -180,6 +180,16 @@ Formatted with `std::format` and printed to the Editor Console:
 
 The editor viewport toolbar can **Pause** play mode and **Step** a single `1/60` s frame. Editor pause freezes the whole simulation, including UI. `SetTimeScale(0)` does not: scripts still receive `OnUpdate` and can animate from `UnscaledDeltaTime()`.
 
+### Screen transitions
+These cover the presented image, including HUD. Progress moves with unscaled time, so a fade continues during hit-stop. Editor pause still freezes it.
+
+- `void FadeOut(float seconds, Vec3 color)` — starts clear and covers the screen.
+- `void FadeIn(float seconds, Vec3 color)` — starts covered and reveals the screen.
+- `void WipeOut(float seconds, Vec2 direction, Vec3 color)` — `direction` is screen space. `(1, 0)` covers left to right. `(0, 1)` covers from the bottom.
+- `void WipeIn(float seconds, Vec2 direction, Vec3 color)` — the reverse wipe.
+
+A running transition survives a scene change. Opening a scene in the editor clears it. Softness and the default wipe direction come from the scene's post-processing settings.
+
 ### Entity & Hierarchy
 - `EntityId Entity()` — the entity this behavior is attached to.
 - `EntityId Create(std::string_view name, EntityId parent = kNullEntity)` — creates a new entity.

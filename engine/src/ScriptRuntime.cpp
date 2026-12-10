@@ -452,6 +452,10 @@ struct ScriptRuntime::Impl {
     float UnscaledDeltaTime() const { return unscaledDt; }
     float TimeScale() const { return timeScale; }
     void SetTimeScale(float scale);
+    void FadeOut(float seconds, const HykoVec3* color);
+    void FadeIn(float seconds, const HykoVec3* color);
+    void WipeOut(float seconds, const HykoVec2* direction, const HykoVec3* color);
+    void WipeIn(float seconds, const HykoVec2* direction, const HykoVec3* color);
 
     int EntityExists(EntityId id) const;
     bool IsEntityActive(EntityId id) const;
@@ -844,6 +848,18 @@ void ScriptRuntime::Impl::BuildHost() {
     host.characterGrounded3D = [](void* user, EntityId id) { return static_cast<const Impl*>(user)->CharacterGrounded3D(id); };
     host.characterGroundNormal3D = [](void* user, EntityId id, HykoVec3* out) {
         return static_cast<const Impl*>(user)->CharacterGroundNormal3D(id, out);
+    };
+    host.fadeOut = [](void* user, float seconds, const HykoVec3* color) {
+        static_cast<Impl*>(user)->FadeOut(seconds, color);
+    };
+    host.fadeIn = [](void* user, float seconds, const HykoVec3* color) {
+        static_cast<Impl*>(user)->FadeIn(seconds, color);
+    };
+    host.wipeOut = [](void* user, float seconds, const HykoVec2* direction, const HykoVec3* color) {
+        static_cast<Impl*>(user)->WipeOut(seconds, direction, color);
+    };
+    host.wipeIn = [](void* user, float seconds, const HykoVec2* direction, const HykoVec3* color) {
+        static_cast<Impl*>(user)->WipeIn(seconds, direction, color);
     };
 }
 
@@ -1711,6 +1727,52 @@ void ScriptRuntime::Impl::SetTimeScale(float scale) {
         scale = 0.0f;
     }
     timeScale = scale;
+}
+
+namespace {
+
+glm::vec3 TransitionColor(const HykoVec3* color) {
+    if (color == nullptr) {
+        return glm::vec3(0.0f);
+    }
+    return glm::vec3(color->x, color->y, color->z);
+}
+
+glm::vec2 TransitionDirection(const HykoVec2* direction) {
+    if (direction == nullptr) {
+        return glm::vec2(1.0f, 0.0f);
+    }
+    return glm::vec2(direction->x, direction->y);
+}
+
+}  // namespace
+
+void ScriptRuntime::Impl::FadeOut(float seconds, const HykoVec3* color) {
+    if (services.scene == nullptr) {
+        return;
+    }
+    services.scene->FadeOut(seconds, TransitionColor(color));
+}
+
+void ScriptRuntime::Impl::FadeIn(float seconds, const HykoVec3* color) {
+    if (services.scene == nullptr) {
+        return;
+    }
+    services.scene->FadeIn(seconds, TransitionColor(color));
+}
+
+void ScriptRuntime::Impl::WipeOut(float seconds, const HykoVec2* direction, const HykoVec3* color) {
+    if (services.scene == nullptr) {
+        return;
+    }
+    services.scene->WipeOut(seconds, TransitionDirection(direction), TransitionColor(color));
+}
+
+void ScriptRuntime::Impl::WipeIn(float seconds, const HykoVec2* direction, const HykoVec3* color) {
+    if (services.scene == nullptr) {
+        return;
+    }
+    services.scene->WipeIn(seconds, TransitionDirection(direction), TransitionColor(color));
 }
 
 void ScriptRuntime::Impl::FixedTick(float fixedDt) {

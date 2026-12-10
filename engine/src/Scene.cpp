@@ -959,6 +959,7 @@ void Scene::ReplaceKeepingPersistent(Scene incoming) {
     m_Entities = std::move(result);
     RebuildEntityIndex();
     m_Layers = std::move(layers);
+    m_PostProcess = incoming.m_PostProcess;
     m_NextId = nextId;
     if (m_NextId == kNullEntity) {
         m_NextId = 1;
@@ -1220,7 +1221,8 @@ bool SameEntity(const Entity& a, const Entity& b) {
 
 bool Scene::operator==(const Scene& other) const {
     if (m_NextId != other.m_NextId || m_Entities.size() != other.m_Entities.size() || m_Layers != other.m_Layers ||
-        m_Physics2D != other.m_Physics2D || m_Physics3D != other.m_Physics3D || m_Lighting2D != other.m_Lighting2D) {
+        m_Physics2D != other.m_Physics2D || m_Physics3D != other.m_Physics3D || m_Lighting2D != other.m_Lighting2D ||
+        m_PostProcess != other.m_PostProcess) {
         return false;
     }
     for (std::size_t index = 0; index < m_Entities.size(); ++index) {
@@ -1229,6 +1231,137 @@ bool Scene::operator==(const Scene& other) const {
         }
     }
     return true;
+}
+
+namespace {
+
+float FiniteOr(float value, float fallback) {
+    return std::isfinite(value) ? value : fallback;
+}
+
+glm::vec3 FiniteColor(const glm::vec3& color) {
+    if (!std::isfinite(color.x) || !std::isfinite(color.y) || !std::isfinite(color.z)) {
+        return glm::vec3(0.0f);
+    }
+    return color;
+}
+
+glm::vec2 FiniteDirection(const glm::vec2& direction) {
+    if (!std::isfinite(direction.x) || !std::isfinite(direction.y)) {
+        return glm::vec2(1.0f, 0.0f);
+    }
+    if (direction.x * direction.x + direction.y * direction.y < 1.0e-8f) {
+        return glm::vec2(1.0f, 0.0f);
+    }
+    return direction;
+}
+
+}  // namespace
+
+void Scene::SetPostProcess(PostProcessSettings settings) {
+    settings.bloomThreshold = std::max(0.0f, FiniteOr(settings.bloomThreshold, 1.0f));
+    settings.bloomKnee = std::clamp(FiniteOr(settings.bloomKnee, 0.5f), 0.0f, 1.0f);
+    settings.bloomIntensity = std::max(0.0f, FiniteOr(settings.bloomIntensity, 0.5f));
+    settings.bloomRadius = std::max(0.0f, FiniteOr(settings.bloomRadius, 1.0f));
+    settings.exposure = std::max(0.0f, FiniteOr(settings.exposure, 1.0f));
+    settings.contrast = std::max(0.0f, FiniteOr(settings.contrast, 1.0f));
+    settings.saturation = std::max(0.0f, FiniteOr(settings.saturation, 1.0f));
+    settings.vignetteIntensity = std::clamp(FiniteOr(settings.vignetteIntensity, 0.0f), 0.0f, 1.0f);
+    settings.vignetteSmoothness = std::clamp(FiniteOr(settings.vignetteSmoothness, 0.4f), 0.0f, 1.0f);
+    settings.pixelScale = std::clamp(settings.pixelScale, 1, 8);
+    settings.transitionColor = FiniteColor(settings.transitionColor);
+    settings.wipeDirection = FiniteDirection(settings.wipeDirection);
+    settings.wipeSoftness = std::clamp(FiniteOr(settings.wipeSoftness, 0.05f), 0.0f, 1.0f);
+    m_PostProcess = std::move(settings);
+}
+
+void Scene::PlayScreenTransition(
+    ScreenTransitionKind kind,
+    float seconds,
+    bool covering,
+    const glm::vec3& color,
+    const glm::vec2& direction,
+    float softness) {
+    if (kind == ScreenTransitionKind::None) {
+        ClearScreenTransition();
+        return;
+    }
+    if (!(seconds >= 0.0f) || !std::isfinite(seconds)) {
+        seconds = 0.0f;
+    }
+    m_ScreenTransition.kind = kind;
+    m_ScreenTransition.duration = seconds;
+    m_ScreenTransition.elapsed = 0.0f;
+    m_ScreenTransition.playing = seconds > 0.0f;
+    m_ScreenTransition.covering = covering;
+    m_ScreenTransition.color = FiniteColor(color);
+    m_ScreenTransition.direction = FiniteDirection(direction);
+    m_ScreenTransition.softness = std::clamp(FiniteOr(softness, 0.05f), 0.0f, 1.0f);
+    if (m_ScreenTransition.playing) {
+        m_ScreenTransition.progress = covering ? 0.0f : 1.0f;
+    } else {
+        m_ScreenTransition.progress = covering ? 1.0f : 0.0f;
+    }
+}
+
+void Scene::FadeOut(float seconds, const glm::vec3& color) {
+    PlayScreenTransition(
+        ScreenTransitionKind::Fade,
+        seconds,
+        true,
+        color,
+        m_PostProcess.wipeDirection,
+        m_PostProcess.wipeSoftness);
+}
+
+void Scene::FadeIn(float seconds, const glm::vec3& color) {
+    PlayScreenTransition(
+        ScreenTransitionKind::Fade,
+        seconds,
+        false,
+        color,
+        m_PostProcess.wipeDirection,
+        m_PostProcess.wipeSoftness);
+}
+
+void Scene::WipeOut(float seconds, const glm::vec2& direction, const glm::vec3& color) {
+    PlayScreenTransition(ScreenTransitionKind::Wipe, seconds, true, color, direction, m_PostProcess.wipeSoftness);
+}
+
+void Scene::WipeIn(float seconds, const glm::vec2& direction, const glm::vec3& color) {
+    PlayScreenTransition(ScreenTransitionKind::Wipe, seconds, false, color, direction, m_PostProcess.wipeSoftness);
+}
+
+void Scene::SetScreenTransitionPreview(ScreenTransitionKind kind, float progress) {
+    m_ScreenTransition.playing = false;
+    m_ScreenTransition.kind = kind;
+    m_ScreenTransition.duration = 0.0f;
+    m_ScreenTransition.elapsed = 0.0f;
+    m_ScreenTransition.covering = true;
+    m_ScreenTransition.progress = std::clamp(FiniteOr(progress, 0.0f), 0.0f, 1.0f);
+    m_ScreenTransition.color = m_PostProcess.transitionColor;
+    m_ScreenTransition.direction = m_PostProcess.wipeDirection;
+    m_ScreenTransition.softness = m_PostProcess.wipeSoftness;
+}
+
+void Scene::ClearScreenTransition() {
+    m_ScreenTransition = {};
+}
+
+void Scene::AdvanceScreenTransition(float unscaledDt) {
+    if (!m_ScreenTransition.playing) {
+        return;
+    }
+    if (!(unscaledDt > 0.0f) || !std::isfinite(unscaledDt)) {
+        return;
+    }
+    const float duration = std::max(m_ScreenTransition.duration, 1.0e-4f);
+    m_ScreenTransition.elapsed = std::min(m_ScreenTransition.elapsed + unscaledDt, duration);
+    const float t = std::clamp(m_ScreenTransition.elapsed / duration, 0.0f, 1.0f);
+    m_ScreenTransition.progress = m_ScreenTransition.covering ? t : (1.0f - t);
+    if (t >= 1.0f) {
+        m_ScreenTransition.playing = false;
+    }
 }
 
 Entity* Scene::Find(EntityId id) {

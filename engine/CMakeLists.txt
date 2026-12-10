@@ -24,6 +24,7 @@ add_library(hyko STATIC
     src/Mesh.cpp
     src/PhysicsWorld.cpp
     src/PhysicsWorld3D.cpp
+    src/PostProcessStack.cpp
     src/Progress.cpp
     src/Renderer2D.cpp
     src/Renderer3D.cpp

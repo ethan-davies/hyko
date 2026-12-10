@@ -21,6 +21,7 @@
 #include "hyko/PhysicsWorld.h"
 #include "hyko/PhysicsWorld3D.h"
 #include "hyko/Lighting2D.h"
+#include "hyko/PostProcessStack.h"
 #include "hyko/Renderer2D.h"
 #include "hyko/Renderer3D.h"
 #include "hyko/ResourceManager.h"
@@ -185,6 +186,10 @@ private:
     bool MouseInViewport() const;
     bool TileEraseActive() const;
     bool MouseWorld(glm::vec2& out) const;
+    // False when pixel-art upscale is off, or the cursor is in the letterbox.
+    bool PixelSceneCursor(glm::vec2& localTopLeft, glm::vec2& scenePixels) const;
+    // Full viewport, or the integer present rect when pixel-art upscale is on.
+    void PresentWidgetRect(glm::vec2& origin, glm::vec2& size) const;
     glm::vec2 WorldToViewport(const glm::vec2& world) const;
     glm::vec2 WorldToViewport(const glm::vec3& world) const;
     GizmoLayout BuildGizmoLayout() const;
@@ -227,6 +232,7 @@ private:
     hyko::Renderer2D m_Renderer;
     hyko::Renderer3D m_Renderer3D;
     hyko::Lighting2D m_Lighting2D;
+    hyko::PostProcessStack m_Post;
     hyko::Scene m_Scene;
     hyko::ScriptRuntime m_Scripts;
     std::unique_ptr<hyko::PhysicsWorld> m_Physics;

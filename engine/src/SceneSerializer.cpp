@@ -2509,6 +2509,28 @@ bool SaveScene(
     lighting2d["ambientIntensity"] = scene.Lighting2D().ambientIntensity;
     lighting2d["enableShadows"] = scene.Lighting2D().enableShadows;
     doc["lighting2d"] = std::move(lighting2d);
+    const PostProcessSettings& post = scene.PostProcess();
+    json postProcess;
+    postProcess["bloom"] = post.bloom;
+    postProcess["bloomThreshold"] = post.bloomThreshold;
+    postProcess["bloomKnee"] = post.bloomKnee;
+    postProcess["bloomIntensity"] = post.bloomIntensity;
+    postProcess["bloomRadius"] = post.bloomRadius;
+    postProcess["aces"] = post.aces;
+    postProcess["exposure"] = post.exposure;
+    postProcess["contrast"] = post.contrast;
+    postProcess["saturation"] = post.saturation;
+    if (!post.lutPath.empty()) {
+        postProcess["lut"] = post.lutPath;
+    }
+    postProcess["vignetteIntensity"] = post.vignetteIntensity;
+    postProcess["vignetteSmoothness"] = post.vignetteSmoothness;
+    postProcess["fxaa"] = post.fxaa;
+    postProcess["pixelScale"] = post.pixelScale;
+    postProcess["transitionColor"] = WriteVec3(post.transitionColor);
+    postProcess["wipeDirection"] = WriteVec2(post.wipeDirection);
+    postProcess["wipeSoftness"] = post.wipeSoftness;
+    doc["postProcess"] = std::move(postProcess);
     doc["layers"] = std::move(layers);
     doc["entities"] = std::move(entities);
 
@@ -2677,6 +2699,64 @@ bool LoadScene(Scene& scene, const std::filesystem::path& path, const SceneAsset
             }
         }
         scene.SetLighting2D(lighting2d);
+        PostProcessSettings post;
+        if (doc.contains("postProcess") && doc.at("postProcess").is_object()) {
+            const json& node = doc.at("postProcess");
+            if (node.contains("bloom") && node.at("bloom").is_boolean()) {
+                post.bloom = node.at("bloom").get<bool>();
+            }
+            if (node.contains("bloomThreshold") && node.at("bloomThreshold").is_number()) {
+                post.bloomThreshold = node.at("bloomThreshold").get<float>();
+            }
+            if (node.contains("bloomKnee") && node.at("bloomKnee").is_number()) {
+                post.bloomKnee = node.at("bloomKnee").get<float>();
+            }
+            if (node.contains("bloomIntensity") && node.at("bloomIntensity").is_number()) {
+                post.bloomIntensity = node.at("bloomIntensity").get<float>();
+            }
+            if (node.contains("bloomRadius") && node.at("bloomRadius").is_number()) {
+                post.bloomRadius = node.at("bloomRadius").get<float>();
+            }
+            if (node.contains("aces") && node.at("aces").is_boolean()) {
+                post.aces = node.at("aces").get<bool>();
+            }
+            if (node.contains("exposure") && node.at("exposure").is_number()) {
+                post.exposure = node.at("exposure").get<float>();
+            }
+            if (node.contains("contrast") && node.at("contrast").is_number()) {
+                post.contrast = node.at("contrast").get<float>();
+            }
+            if (node.contains("saturation") && node.at("saturation").is_number()) {
+                post.saturation = node.at("saturation").get<float>();
+            }
+            post.lutPath = ReadString(node, "lut");
+            if (!post.lutPath.empty() && assets.textureFromId) {
+                post.lut = assets.textureFromId(post.lutPath);
+            }
+            if (node.contains("vignetteIntensity") && node.at("vignetteIntensity").is_number()) {
+                post.vignetteIntensity = node.at("vignetteIntensity").get<float>();
+            }
+            if (node.contains("vignetteSmoothness") && node.at("vignetteSmoothness").is_number()) {
+                post.vignetteSmoothness = node.at("vignetteSmoothness").get<float>();
+            }
+            if (node.contains("fxaa") && node.at("fxaa").is_boolean()) {
+                post.fxaa = node.at("fxaa").get<bool>();
+            }
+            if (node.contains("pixelScale") && node.at("pixelScale").is_number()) {
+                post.pixelScale = node.at("pixelScale").get<int>();
+            }
+            if (node.contains("transitionColor")) {
+                ReadVec3(node.at("transitionColor"), post.transitionColor, 0.0f);
+            }
+            if (node.contains("wipeDirection")) {
+                ReadVec2(node.at("wipeDirection"), post.wipeDirection);
+            }
+            if (node.contains("wipeSoftness") && node.at("wipeSoftness").is_number()) {
+                post.wipeSoftness = node.at("wipeSoftness").get<float>();
+            }
+        }
+        scene.SetPostProcess(std::move(post));
+        scene.ClearScreenTransition();
         return true;
     } catch (const json::exception& ex) {
         Error("Could not read scene {}: {}", path.generic_string(), ex.what());

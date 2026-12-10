@@ -139,6 +139,13 @@ hyko_set_warnings(shading)
 hyko_set_sanitizers(shading)
 hyko_copy_runtime_dlls(shading)
 
+add_executable(post_process src/PostProcess.cpp)
+target_link_libraries(post_process PRIVATE hyko)
+target_compile_features(post_process PRIVATE cxx_std_20)
+hyko_set_warnings(post_process)
+hyko_set_sanitizers(post_process)
+hyko_copy_runtime_dlls(post_process)
+
 add_executable(tilemap src/Tilemap.cpp)
 target_link_libraries(tilemap PRIVATE hyko)
 target_compile_features(tilemap PRIVATE cxx_std_20)
@@ -174,6 +181,7 @@ set(HYKO_ENGINE_TESTS
     lighting3d
     shading
     tilemap
+    post_process
 )
 
 foreach(hyko_test IN LISTS HYKO_ENGINE_TESTS)

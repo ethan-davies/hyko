@@ -75,8 +75,10 @@ glm::vec2 Editor::WorldToViewport(const glm::vec2& world) const {
 }
 
 glm::vec2 Editor::WorldToViewport(const glm::vec3& world) const {
-    const glm::vec2 size(m_ViewportMax.x - m_ViewportMin.x, m_ViewportMax.y - m_ViewportMin.y);
-    return m_ViewportMin + m_Camera.WorldToScreen(world, size);
+    glm::vec2 origin(0.0f);
+    glm::vec2 size(0.0f);
+    PresentWidgetRect(origin, size);
+    return origin + m_Camera.WorldToScreen(world, size);
 }
 
 namespace {
@@ -860,8 +862,14 @@ hyko::EntityId Editor::PickEntity3D() const {
         return hyko::kNullEntity;
     }
     const ImVec2 mouse = ImGui::GetMousePos();
-    const glm::vec2 local(mouse.x - m_ViewportMin.x, mouse.y - m_ViewportMin.y);
-    const hyko::Ray ray = m_Camera.ScreenPointToRay(local, glm::vec2(viewW, viewH));
+    glm::vec2 local(mouse.x - m_ViewportMin.x, mouse.y - m_ViewportMin.y);
+    glm::vec2 viewport(viewW, viewH);
+    if (m_Scene.PostProcess().pixelScale > 1) {
+        if (!PixelSceneCursor(local, viewport)) {
+            return hyko::kNullEntity;
+        }
+    }
+    const hyko::Ray ray = m_Camera.ScreenPointToRay(local, viewport);
 
     hyko::EntityId hit = hyko::kNullEntity;
     float best = 1.0e9f;
@@ -967,12 +975,15 @@ void Editor::DrawGizmo3D() {
         return;
     }
 
+    glm::vec2 gizmoOrigin(0.0f);
+    glm::vec2 gizmoSize(viewW, viewH);
+    PresentWidgetRect(gizmoOrigin, gizmoSize);
     ImGuizmo::SetDrawlist(ImGui::GetWindowDrawList());
     ImGui::GetWindowDrawList()->PushClipRect(
-        ImVec2(m_ViewportMin.x, m_ViewportMin.y),
-        ImVec2(m_ViewportMax.x, m_ViewportMax.y),
+        ImVec2(gizmoOrigin.x, gizmoOrigin.y),
+        ImVec2(gizmoOrigin.x + gizmoSize.x, gizmoOrigin.y + gizmoSize.y),
         true);
-    ImGuizmo::SetRect(m_ViewportMin.x, m_ViewportMin.y, viewW, viewH);
+    ImGuizmo::SetRect(gizmoOrigin.x, gizmoOrigin.y, gizmoSize.x, gizmoSize.y);
     ImGuizmo::SetOrthographic(false);
 
     hyko::Entity* entity = m_Scene.Find(m_Selected);

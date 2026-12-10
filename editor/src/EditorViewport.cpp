@@ -293,17 +293,35 @@ void Editor::UpdateEditorCamera() {
     if (m_ViewportMode == ViewportMode::View2D) {
         m_Orbiting = false;
         m_Flying = false;
-        SyncEditorCamera(static_cast<int>(viewW), static_cast<int>(viewH));
+        int cameraWidth = static_cast<int>(viewW);
+        int cameraHeight = static_cast<int>(viewH);
+        float panWidth = viewW;
+        float panHeight = viewH;
+        glm::vec2 zoomLocal(mouse.x - m_ViewportMin.x, mouse.y - m_ViewportMin.y);
+        glm::vec2 zoomSize(viewW, viewH);
+        bool zoomInside = true;
+        if (m_Scene.PostProcess().pixelScale > 1 && m_Post.SceneWidth() > 0 && m_Framebuffer.Width() > 0 && viewW > 0.0f) {
+            cameraWidth = m_Post.SceneWidth();
+            cameraHeight = m_Post.SceneHeight();
+            glm::vec2 presentOrigin(0.0f);
+            glm::vec2 presentSize(viewW, viewH);
+            PresentWidgetRect(presentOrigin, presentSize);
+            panWidth = presentSize.x;
+            panHeight = presentSize.y;
+            zoomSize = glm::vec2(static_cast<float>(cameraWidth), static_cast<float>(cameraHeight));
+            zoomInside = PixelSceneCursor(zoomLocal, zoomSize);
+        }
+        SyncEditorCamera(cameraWidth, cameraHeight);
         const bool panDown = ImGui::IsMouseDown(ImGuiMouseButton_Middle) ||
             (ImGui::IsMouseDown(ImGuiMouseButton_Right) && !TileEraseActive());
         if (sized && (overImage || m_Panning)) {
-            if (panDown && m_Panning) {
-                const glm::vec2 scale = m_Camera.PixelsToWorld(viewW, viewH);
+            if (panDown && m_Panning && panWidth > 0.0f && panHeight > 0.0f) {
+                const glm::vec2 scale = m_Camera.PixelsToWorld(panWidth, panHeight);
                 m_Camera.Pan(glm::vec2(-dx * scale.x, dy * scale.y));
             }
-            if (overImage && scrollY != 0.0) {
-                const glm::vec2 local(mouse.x - m_ViewportMin.x, mouse.y - m_ViewportMin.y);
-                const glm::vec2 size(viewW, viewH);
+            if (overImage && zoomInside && scrollY != 0.0) {
+                const glm::vec2 local = zoomLocal;
+                const glm::vec2 size = zoomSize;
                 glm::vec2 before(0.0f);
                 glm::vec2 after(0.0f);
                 if (m_Camera.ScreenToWorld(local, size, before)) {
@@ -403,8 +421,13 @@ void Editor::UpdateEditorCamera() {
 
         m_Orbiting = !m_Flying && alt && left && (m_Orbiting || overImage);
         m_Panning = !m_Flying && middle && (m_Panning || overImage);
-        SyncEditorCamera(m_Framebuffer.Width() > 0 ? m_Framebuffer.Width() : static_cast<int>(viewW),
-            m_Framebuffer.Height() > 0 ? m_Framebuffer.Height() : static_cast<int>(viewH));
+        int cameraWidth = m_Framebuffer.Width() > 0 ? m_Framebuffer.Width() : static_cast<int>(viewW);
+        int cameraHeight = m_Framebuffer.Height() > 0 ? m_Framebuffer.Height() : static_cast<int>(viewH);
+        if (m_Scene.PostProcess().pixelScale > 1 && m_Post.SceneWidth() > 0 && m_Post.SceneHeight() > 0) {
+            cameraWidth = m_Post.SceneWidth();
+            cameraHeight = m_Post.SceneHeight();
+        }
+        SyncEditorCamera(cameraWidth, cameraHeight);
     }
 
     m_LastMouseX = mouse.x;
@@ -888,9 +911,68 @@ bool Editor::MouseWorld(glm::vec2& out) const {
     if (viewW <= 0.0f || viewH <= 0.0f) {
         return false;
     }
+    if (m_Scene.PostProcess().pixelScale > 1) {
+        glm::vec2 local(0.0f);
+        glm::vec2 scenePixels(0.0f);
+        if (!PixelSceneCursor(local, scenePixels)) {
+            return false;
+        }
+        return m_Camera.ScreenToWorld(local, scenePixels, out);
+    }
     const ImVec2 mouse = ImGui::GetMousePos();
     const glm::vec2 local(mouse.x - m_ViewportMin.x, mouse.y - m_ViewportMin.y);
     return m_Camera.ScreenToWorld(local, glm::vec2(viewW, viewH), out);
+}
+
+bool Editor::PixelSceneCursor(glm::vec2& localTopLeft, glm::vec2& scenePixels) const {
+    if (m_Scene.PostProcess().pixelScale <= 1 || m_Post.SceneWidth() <= 0 || m_Post.SceneHeight() <= 0) {
+        return false;
+    }
+    const float viewW = m_ViewportMax.x - m_ViewportMin.x;
+    const float viewH = m_ViewportMax.y - m_ViewportMin.y;
+    const int framebufferWidth = m_Framebuffer.Width();
+    const int framebufferHeight = m_Framebuffer.Height();
+    if (viewW <= 0.0f || viewH <= 0.0f || framebufferWidth <= 0 || framebufferHeight <= 0) {
+        return false;
+    }
+    const ImVec2 mouse = ImGui::GetMousePos();
+    const float framebufferX = (mouse.x - m_ViewportMin.x) / viewW * static_cast<float>(framebufferWidth);
+    const float framebufferY = (mouse.y - m_ViewportMin.y) / viewH * static_cast<float>(framebufferHeight);
+    float sceneX = 0.0f;
+    float sceneY = 0.0f;
+    scenePixels = glm::vec2(static_cast<float>(m_Post.SceneWidth()), static_cast<float>(m_Post.SceneHeight()));
+    if (!m_Post.MapToScene(framebufferX, framebufferY, framebufferHeight, sceneX, sceneY)) {
+        localTopLeft = glm::vec2(0.0f);
+        return false;
+    }
+    localTopLeft = glm::vec2(sceneX, sceneY);
+    return true;
+}
+
+void Editor::PresentWidgetRect(glm::vec2& origin, glm::vec2& size) const {
+    origin = m_ViewportMin;
+    size = glm::vec2(m_ViewportMax.x - m_ViewportMin.x, m_ViewportMax.y - m_ViewportMin.y);
+    if (m_Scene.PostProcess().pixelScale <= 1 || size.x <= 0.0f || size.y <= 0.0f) {
+        return;
+    }
+    const int framebufferWidth = m_Framebuffer.Width();
+    const int framebufferHeight = m_Framebuffer.Height();
+    if (framebufferWidth <= 0 || framebufferHeight <= 0) {
+        return;
+    }
+    int presentX = 0;
+    int presentY = 0;
+    int presentWidth = 0;
+    int presentHeight = 0;
+    m_Post.PresentRect(presentX, presentY, presentWidth, presentHeight);
+    if (presentWidth <= 0 || presentHeight <= 0) {
+        return;
+    }
+    const float scaleX = size.x / static_cast<float>(framebufferWidth);
+    const float scaleY = size.y / static_cast<float>(framebufferHeight);
+    origin.x += static_cast<float>(presentX) * scaleX;
+    origin.y += (static_cast<float>(framebufferHeight) - static_cast<float>(presentY + presentHeight)) * scaleY;
+    size = glm::vec2(static_cast<float>(presentWidth) * scaleX, static_cast<float>(presentHeight) * scaleY);
 }
 
 void Editor::DrawGroundGrid() {
@@ -898,8 +980,12 @@ void Editor::DrawGroundGrid() {
     if (shader == nullptr || !shader->IsValid() || m_GridVao == 0) {
         return;
     }
-    const int width = m_Framebuffer.Width();
-    const int height = m_Framebuffer.Height();
+    int width = m_Post.SceneWidth();
+    int height = m_Post.SceneHeight();
+    if (width <= 0 || height <= 0) {
+        width = m_Framebuffer.Width();
+        height = m_Framebuffer.Height();
+    }
     if (width <= 0 || height <= 0) {
         return;
     }
