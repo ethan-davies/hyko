@@ -21,6 +21,9 @@ struct Ray {
 class Camera {
 public:
     void SetViewport(int width, int height);
+    // `x` and `y` are the viewport origin in framebuffer pixels, bottom-left.
+    // `framebufferHeight` converts top-left pointer pixels into this viewport.
+    void SetViewportRect(int x, int y, int width, int height, int framebufferHeight);
     // Sets X and Y and leaves Z at 0, matching the previous 2D camera.
     void SetPosition(const glm::vec2& position);
     void SetPosition(const glm::vec3& position);
@@ -51,6 +54,18 @@ public:
     float FarClip() const { return m_Far; }
     float HalfWidth() const { return m_HalfHeight * m_Aspect; }
     float Aspect() const { return m_Aspect; }
+    int ViewportX() const { return m_ViewportX; }
+    int ViewportY() const { return m_ViewportY; }
+    int ViewportWidth() const { return m_ViewportWidth; }
+    int ViewportHeight() const { return m_ViewportHeight; }
+    int FramebufferHeight() const { return m_FramebufferHeight; }
+
+    void SetUiScale(UiScaleMode mode) { m_UiScale = mode; }
+    void SetUiReference(glm::ivec2 reference) { m_UiReference = reference; }
+    void SetUiMatch(float match) { m_UiMatch = match; }
+    UiScaleMode UiScale() const { return m_UiScale; }
+    glm::ivec2 UiReference() const { return m_UiReference; }
+    float UiMatch() const { return m_UiMatch; }
 
     glm::vec3 Right() const;
     glm::vec3 Up() const;
@@ -89,6 +104,14 @@ private:
     float m_Near = CameraComponent::kOrthoNear;
     float m_Far = CameraComponent::kOrthoFar;
     float m_Aspect = 1.0f;
+    int m_ViewportX = 0;
+    int m_ViewportY = 0;
+    int m_ViewportWidth = 0;
+    int m_ViewportHeight = 0;
+    int m_FramebufferHeight = 0;
+    UiScaleMode m_UiScale = UiScaleMode::World;
+    glm::ivec2 m_UiReference{1920, 1080};
+    float m_UiMatch = 0.5f;
 };
 
 }  // namespace hyko

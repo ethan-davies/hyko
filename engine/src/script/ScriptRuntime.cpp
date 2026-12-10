@@ -410,6 +410,10 @@ void ScriptRuntime::Impl::BuildHost() {
     host.setScriptField = [](void* user, EntityId id, const char* behavior, const char* field, const HykoValue* value) {
         return static_cast<Impl*>(user)->SetScriptField(id, behavior, field, value);
     };
+    host.uiChecked = [](void* user, EntityId id) { return static_cast<Impl*>(user)->UiChecked(id); };
+    host.setUiChecked = [](void* user, EntityId id, int checked) { static_cast<Impl*>(user)->SetUiChecked(id, checked); };
+    host.getUiScroll = [](void* user, EntityId id, HykoVec2* out) { static_cast<Impl*>(user)->GetUiScroll(id, out); };
+    host.setUiScroll = [](void* user, EntityId id, const HykoVec2* value) { static_cast<Impl*>(user)->SetUiScroll(id, value); };
 }
 
 

@@ -130,7 +130,8 @@ bool SameOptional(const std::optional<CameraComponent>& a, const std::optional<C
     }
     return a->projection == b->projection && a->orthographicSize == b->orthographicSize &&
         a->fovYDegrees == b->fovYDegrees && a->nearClip == b->nearClip && a->farClip == b->farClip &&
-        a->rectMin == b->rectMin && a->rectMax == b->rectMax && a->primary == b->primary;
+        a->rectMin == b->rectMin && a->rectMax == b->rectMax && a->primary == b->primary &&
+        a->uiScale == b->uiScale && a->uiReference == b->uiReference && a->uiMatch == b->uiMatch;
 }
 
 bool SameEntity(const Entity& a, const Entity& b) {

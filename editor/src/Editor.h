@@ -159,7 +159,7 @@ private:
     void DropPrefab(const std::filesystem::path& path, const glm::vec2& world);
     void EnsurePrimaryCamera();
     hyko::Camera GameCamera(int width, int height) const;
-    hyko::ViewportPointer PlayPointer() const;
+    hyko::ViewportPointer PlayPointer();
 
     void UpdateEditorCamera();
     void UpdateGizmos();

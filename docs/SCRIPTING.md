@@ -306,13 +306,15 @@ For convenience in 2D scripts, `Velocity`, `SetVelocity`, `ApplyForce`, `ApplyIm
 - `void BurstParticles(EntityId id, int count)` — spawns `count` particles immediately, even when stopped or the rate is `0`.
 
 ### In-Game UI
-- `bool UiClicked(EntityId id)` — true on the frame a button widget was clicked or submitted.
+- `bool UiClicked(EntityId id)` — true on the frame a button or toggle was clicked, a text field was submitted with Enter, or a slider drag was released.
 - `bool UiHovered(EntityId id)`
 - `bool UiFocused(EntityId id)`
-- `std::string UiText(EntityId id)` / `void SetUiText(EntityId id, std::string_view text)`
-- `float UiValue(EntityId id)` / `void SetUiValue(EntityId id, float value)` — bar fill (`0..1`).
+- `std::string UiText(EntityId id)` / `void SetUiText(EntityId id, std::string_view text)` — labels, buttons, and text fields. Setting the text of the focused field moves the caret to the end.
+- `float UiValue(EntityId id)` / `void SetUiValue(EntityId id, float value)` — bar fill (`0..1`), slider value (`min..max`), or `0`/`1` for a toggle.
+- `bool UiChecked(EntityId id)` / `void SetUiChecked(EntityId id, bool checked)` — toggle checkbox.
+- `Vec2 UiScroll(EntityId id)` / `void SetUiScroll(EntityId id, Vec2 scroll)` — scroll view offset. Positive Y reveals content below the top of the view.
 - `void SetUiColor(EntityId id, Color color)` — panel/button/bar background color.
-- `void SetUiFill(EntityId id, Color color)` — bar fill color.
+- `void SetUiFill(EntityId id, Color color)` — bar, slider, and toggle fill color.
 
 ### World text
 - `std::string Text(EntityId id)` / `void SetText(EntityId id, std::string_view text)` — the string on a world-space text component. Does nothing when that component is missing. Spawn a prefab that already has the component for floating numbers and speech.

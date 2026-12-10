@@ -658,6 +658,24 @@ void Editor::DrawInspectorRender(hyko::Entity* entity) {
                 DragInputFloat("rect-max-x", "Rect max X", &camera.rectMax.x, 0.01f, 0.0f, 1.0f, "%.2f");
                 DragInputFloat("rect-max-y", "Rect max Y", &camera.rectMax.y, 0.01f, 0.0f, 1.0f, "%.2f");
                 camera.ClampViewportRect();
+                const char* uiScales[] = {"World units", "Screen pixels"};
+                int uiScale = static_cast<int>(camera.uiScale);
+                if (ImGui::Combo("UI scale", &uiScale, uiScales, 2)) {
+                    camera.uiScale = static_cast<hyko::UiScaleMode>(uiScale);
+                }
+                if (camera.uiScale == hyko::UiScaleMode::Screen) {
+                    int refX = camera.uiReference.x;
+                    int refY = camera.uiReference.y;
+                    if (ImGui::DragInt("Reference width", &refX, 1.0f, 1, 16384)) {
+                        camera.uiReference.x = std::max(refX, 1);
+                    }
+                    if (ImGui::DragInt("Reference height", &refY, 1.0f, 1, 16384)) {
+                        camera.uiReference.y = std::max(refY, 1);
+                    }
+                    DragInputFloat("ui-match", "Match width", &camera.uiMatch, 0.01f, 0.0f, 1.0f, "%.2f");
+                    camera.uiMatch = std::clamp(camera.uiMatch, 0.0f, 1.0f);
+                    ImGui::TextDisabled("0 matches height, 1 matches width.");
+                }
                 bool primary = camera.primary;
                 if (ImGui::Checkbox("Primary", &primary)) {
                     if (primary) {

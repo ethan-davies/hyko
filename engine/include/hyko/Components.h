@@ -370,7 +370,31 @@ enum class UiWidget {
     Button,
     Bar,
     Image,
+    Slider,
+    Toggle,
+    TextInput,
+    ScrollView,
+    HorizontalLayout,
+    VerticalLayout,
+    GridLayout,
 };
+
+enum class UiScaleMode {
+    World,
+    Screen,
+};
+
+inline bool IsUiLayout(UiWidget kind) {
+    return kind == UiWidget::HorizontalLayout || kind == UiWidget::VerticalLayout || kind == UiWidget::GridLayout;
+}
+
+inline bool IsUiFocusable(UiWidget kind) {
+    return kind == UiWidget::Button || kind == UiWidget::Slider || kind == UiWidget::Toggle || kind == UiWidget::TextInput;
+}
+
+inline bool IsUiContainer(UiWidget kind) {
+    return kind == UiWidget::Panel || kind == UiWidget::ScrollView || IsUiLayout(kind);
+}
 
 // Anchored to the parent UI widget (if any) or the active camera view.
 // (0, 0) is bottom-left and (1, 1) is top-right. When anchorMin == anchorMax,
@@ -403,8 +427,23 @@ struct UiComponent {
     glm::vec4 outlineColor{0.0f, 0.0f, 0.0f, 1.0f};
     glm::vec2 shadowOffset{0.0f, 0.0f};
     glm::vec4 shadowColor{0.0f, 0.0f, 0.0f, 0.0f};
-    // Bar fill, clamped to 0..1 when drawn.
+    // Bar fill, clamped to 0..1 when drawn. Slider value lies between minValue and maxValue.
     float value = 1.0f;
+    float minValue = 0.0f;
+    float maxValue = 1.0f;
+    bool checked = false;
+    std::string placeholder;
+    int maxChars = 128;
+    // Scroll view. A zero axis of contentSize matches the view on that axis.
+    glm::vec2 contentSize{0.0f, 0.0f};
+    glm::vec2 scroll{0.0f, 0.0f};
+    // Layout containers. Direct children use `size` and ignore anchors.
+    float spacing = 0.0f;
+    glm::vec2 padding{0.0f, 0.0f};
+    int columns = 3;
+    // 9-slice borders in source pixels: left, right, bottom, top.
+    bool nineSlice = false;
+    glm::vec4 slice{0.0f, 0.0f, 0.0f, 0.0f};
     // Optional sprite for Image widgets or textured Panel/Button backgrounds.
     std::string spritePath;
     SpriteHandle asset;
@@ -424,7 +463,11 @@ struct UiComponent {
             text == other.text && textSize == other.textSize && textColor == other.textColor &&
             textAlign == other.textAlign && fontPath == other.fontPath && font == other.font &&
             outline == other.outline && outlineColor == other.outlineColor && shadowOffset == other.shadowOffset &&
-            shadowColor == other.shadowColor && value == other.value && spritePath == other.spritePath &&
+            shadowColor == other.shadowColor && value == other.value && minValue == other.minValue &&
+            maxValue == other.maxValue && checked == other.checked && placeholder == other.placeholder &&
+            maxChars == other.maxChars && contentSize == other.contentSize && scroll == other.scroll &&
+            spacing == other.spacing && padding == other.padding && columns == other.columns &&
+            nineSlice == other.nineSlice && slice == other.slice && spritePath == other.spritePath &&
             asset == other.asset && frame == other.frame && blend == other.blend && shader == other.shader;
     }
 };
@@ -733,6 +776,12 @@ struct CameraComponent {
     glm::vec2 rectMin{0.0f, 0.0f};
     glm::vec2 rectMax{1.0f, 1.0f};
     bool primary = false;
+    // Screen mode lays UI out in reference pixels on this camera's viewport.
+    // World mode keeps anchors in world units on the camera's XY view.
+    UiScaleMode uiScale = UiScaleMode::World;
+    glm::ivec2 uiReference{1920, 1080};
+    // 0 matches the reference height, 1 matches the width.
+    float uiMatch = 0.5f;
 
     void ClampViewportRect() {
         rectMin.x = std::clamp(rectMin.x, 0.0f, 1.0f);

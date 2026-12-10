@@ -9,6 +9,7 @@
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -121,6 +122,13 @@ struct ViewportPointer {
     // Framebuffer pixels since the previous sample. Zero when the cursor is not over the view.
     // Y grows downward.
     glm::vec2 mouseDelta{0.0f, 0.0f};
+    // Framebuffer pixels, top-left origin. Valid while `over` is true.
+    glm::vec2 pixels{0.0f, 0.0f};
+    // UTF-8 inserted this frame. Backspace and arrows are level state; the scene edges them.
+    std::string typed;
+    bool keyBackspace = false;
+    bool keyLeft = false;
+    bool keyRight = false;
 };
 
 struct Entity {
@@ -376,6 +384,8 @@ public:
         const Font& font,
         const Camera& view,
         const ResourceManager* resources = nullptr) const;
+    // Replaces the widget string. A focused text field moves its caret to the end.
+    void SetUiText(EntityId id, std::string_view text);
     // Resolved world-space rectangle for a UI entity, honoring parent UI bounds if any.
     Aabb UiEntityRect(EntityId id, const Camera& view) const;
     // False when the entity has no UI component or any UI ancestor is hidden.
@@ -445,12 +455,18 @@ private:
     EntityId m_NextId = 1;
     ViewportPointer m_Pointer;
     EntityId m_UiFocus = kNullEntity;
+    EntityId m_UiDrag = kNullEntity;
+    int m_UiCaret = 0;
     bool m_UiHoldLeft = false;
     bool m_UiHoldRight = false;
     bool m_UiHoldUp = false;
     bool m_UiHoldDown = false;
     bool m_UiHoldSubmit = false;
     bool m_UiHoldClick = false;
+    bool m_UiPointerLeft = false;
+    bool m_UiHoldBackspace = false;
+    bool m_UiHoldTextLeft = false;
+    bool m_UiHoldTextRight = false;
 
     std::unordered_map<EntityId, ParticlePool> m_ParticlePools;
     std::unordered_map<EntityId, VoiceHandle> m_AudioVoices;
@@ -460,5 +476,28 @@ private:
 // Widget rectangle in world space for `view` or within explicit `parentBounds`.
 Aabb UiRectInBounds(const UiComponent& widget, const Aabb& parentBounds);
 Aabb UiRect(const UiComponent& widget, const Camera& view);
+
+// World mode returns `game`. Screen mode returns an orthographic camera over the
+// reference canvas, so a widget's size stays in reference pixels.
+Camera MakeUiCamera(const Camera& game);
+
+// One piece of a 9-slice. A non-positive size means that piece was squeezed out.
+struct UiSliceQuad {
+    glm::vec2 center{0.0f};
+    glm::vec2 size{0.0f};
+    glm::vec2 uvMin{0.0f};
+    glm::vec2 uvMax{1.0f};
+};
+
+// `slicePixels` is left, right, bottom, top. `pixelsPerUnit` converts those pixels
+// into the same units as `bounds`. Quads are row-major from the bottom-left.
+std::array<UiSliceQuad, 9> BuildNineSlice(
+    const Aabb& bounds,
+    const glm::vec4& slicePixels,
+    float pixelsPerUnit,
+    float frameWidth,
+    float frameHeight,
+    const glm::vec2& uvMin,
+    const glm::vec2& uvMax);
 
 }  // namespace hyko

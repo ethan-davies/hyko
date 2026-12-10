@@ -249,10 +249,7 @@ void ScriptRuntime::Impl::SetUiText(EntityId id, const char* text) {
     if (services.scene == nullptr) {
         return;
     }
-    Entity* entity = services.scene->Find(id);
-    if (entity != nullptr && entity->ui) {
-        entity->ui->text = text != nullptr ? text : "";
-    }
+    services.scene->SetUiText(id, text != nullptr ? text : "");
 }
 
 void ScriptRuntime::Impl::SetText(EntityId id, const char* text) {
@@ -333,9 +330,15 @@ void ScriptRuntime::Impl::SetUiValue(EntityId id, float value) {
         return;
     }
     Entity* entity = services.scene->Find(id);
-    if (entity != nullptr && entity->ui) {
-        entity->ui->value = value;
+    if (entity == nullptr || !entity->ui) {
+        return;
     }
+    if (entity->ui->kind == UiWidget::Toggle) {
+        entity->ui->checked = value >= 0.5f;
+        entity->ui->value = entity->ui->checked ? 1.0f : 0.0f;
+        return;
+    }
+    entity->ui->value = value;
 }
 
 const char* ScriptRuntime::Impl::GetUiText(EntityId id) {
@@ -354,7 +357,57 @@ float ScriptRuntime::Impl::GetUiValue(EntityId id) const {
         return 0.0f;
     }
     const Entity* entity = services.scene->Find(id);
-    return entity != nullptr && entity->ui ? entity->ui->value : 0.0f;
+    if (entity == nullptr || !entity->ui) {
+        return 0.0f;
+    }
+    if (entity->ui->kind == UiWidget::Toggle) {
+        return entity->ui->checked ? 1.0f : 0.0f;
+    }
+    return entity->ui->value;
+}
+
+int ScriptRuntime::Impl::UiChecked(EntityId id) const {
+    if (services.scene == nullptr) {
+        return 0;
+    }
+    const Entity* entity = services.scene->Find(id);
+    return entity != nullptr && entity->ui && entity->ui->checked ? 1 : 0;
+}
+
+void ScriptRuntime::Impl::SetUiChecked(EntityId id, int checked) {
+    if (services.scene == nullptr) {
+        return;
+    }
+    Entity* entity = services.scene->Find(id);
+    if (entity != nullptr && entity->ui) {
+        entity->ui->checked = checked != 0;
+    }
+}
+
+void ScriptRuntime::Impl::GetUiScroll(EntityId id, HykoVec2* out) const {
+    if (out == nullptr) {
+        return;
+    }
+    out->x = 0.0f;
+    out->y = 0.0f;
+    if (services.scene == nullptr) {
+        return;
+    }
+    const Entity* entity = services.scene->Find(id);
+    if (entity != nullptr && entity->ui) {
+        out->x = entity->ui->scroll.x;
+        out->y = entity->ui->scroll.y;
+    }
+}
+
+void ScriptRuntime::Impl::SetUiScroll(EntityId id, const HykoVec2* value) {
+    if (services.scene == nullptr || value == nullptr) {
+        return;
+    }
+    Entity* entity = services.scene->Find(id);
+    if (entity != nullptr && entity->ui) {
+        entity->ui->scroll = glm::vec2(value->x, value->y);
+    }
 }
 
 int ScriptRuntime::Impl::UiHovered(EntityId id) const {

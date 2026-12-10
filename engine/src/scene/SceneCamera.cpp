@@ -241,6 +241,7 @@ std::vector<CameraPass> Scene::CameraPasses(int framebufferWidth, int framebuffe
         }
         Ranked item;
         item.pass.camera.Configure(*entity.camera, camPos, camRot, pixels.width, pixels.height);
+        item.pass.camera.SetViewportRect(pixels.x, pixels.y, pixels.width, pixels.height, framebufferHeight);
         item.pass.id = entity.id;
         item.pass.x = pixels.x;
         item.pass.y = pixels.y;

@@ -26,6 +26,20 @@ const char* WidgetName(UiWidget kind) {
         return "bar";
     case UiWidget::Image:
         return "image";
+    case UiWidget::Slider:
+        return "slider";
+    case UiWidget::Toggle:
+        return "toggle";
+    case UiWidget::TextInput:
+        return "textInput";
+    case UiWidget::ScrollView:
+        return "scrollView";
+    case UiWidget::HorizontalLayout:
+        return "horizontal";
+    case UiWidget::VerticalLayout:
+        return "vertical";
+    case UiWidget::GridLayout:
+        return "grid";
     case UiWidget::Panel:
         break;
     }
@@ -48,6 +62,27 @@ UiWidget ReadWidget(const json& value) {
     }
     if (name == "image") {
         return UiWidget::Image;
+    }
+    if (name == "slider") {
+        return UiWidget::Slider;
+    }
+    if (name == "toggle") {
+        return UiWidget::Toggle;
+    }
+    if (name == "textInput") {
+        return UiWidget::TextInput;
+    }
+    if (name == "scrollView") {
+        return UiWidget::ScrollView;
+    }
+    if (name == "horizontal") {
+        return UiWidget::HorizontalLayout;
+    }
+    if (name == "vertical") {
+        return UiWidget::VerticalLayout;
+    }
+    if (name == "grid") {
+        return UiWidget::GridLayout;
     }
     return UiWidget::Panel;
 }
@@ -109,6 +144,40 @@ json WriteUi(const UiComponent& widget) {
         node["shadowColor"] = WriteVec4(widget.shadowColor);
     }
     node["value"] = widget.value;
+    if (widget.minValue != 0.0f) {
+        node["minValue"] = widget.minValue;
+    }
+    if (widget.maxValue != 1.0f) {
+        node["maxValue"] = widget.maxValue;
+    }
+    if (widget.checked) {
+        node["checked"] = true;
+    }
+    if (!widget.placeholder.empty()) {
+        node["placeholder"] = widget.placeholder;
+    }
+    if (widget.maxChars != 128) {
+        node["maxChars"] = widget.maxChars;
+    }
+    if (widget.contentSize != glm::vec2(0.0f)) {
+        node["contentSize"] = WriteVec2(widget.contentSize);
+    }
+    if (widget.scroll != glm::vec2(0.0f)) {
+        node["scroll"] = WriteVec2(widget.scroll);
+    }
+    if (widget.spacing != 0.0f) {
+        node["spacing"] = widget.spacing;
+    }
+    if (widget.padding != glm::vec2(0.0f)) {
+        node["padding"] = WriteVec2(widget.padding);
+    }
+    if (widget.columns != 3) {
+        node["columns"] = widget.columns;
+    }
+    if (widget.nineSlice) {
+        node["nineSlice"] = true;
+        node["slice"] = WriteVec4(widget.slice);
+    }
     if (!widget.spritePath.empty()) {
         node["sprite"] = widget.spritePath;
         node["frame"] = widget.frame;
@@ -186,6 +255,40 @@ UiComponent ReadUi(const json& node, const SceneAssetLookup& assets, const std::
     }
     if (node.contains("value") && node.at("value").is_number()) {
         widget.value = node.at("value").get<float>();
+    }
+    if (node.contains("minValue") && node.at("minValue").is_number()) {
+        widget.minValue = node.at("minValue").get<float>();
+    }
+    if (node.contains("maxValue") && node.at("maxValue").is_number()) {
+        widget.maxValue = node.at("maxValue").get<float>();
+    }
+    if (node.contains("checked") && node.at("checked").is_boolean()) {
+        widget.checked = node.at("checked").get<bool>();
+    }
+    widget.placeholder = ReadString(node, "placeholder");
+    if (node.contains("maxChars") && node.at("maxChars").is_number_integer()) {
+        widget.maxChars = std::max(node.at("maxChars").get<int>(), 0);
+    }
+    if (node.contains("contentSize")) {
+        ReadVec2(node.at("contentSize"), widget.contentSize);
+    }
+    if (node.contains("scroll")) {
+        ReadVec2(node.at("scroll"), widget.scroll);
+    }
+    if (node.contains("spacing") && node.at("spacing").is_number()) {
+        widget.spacing = node.at("spacing").get<float>();
+    }
+    if (node.contains("padding")) {
+        ReadVec2(node.at("padding"), widget.padding);
+    }
+    if (node.contains("columns") && node.at("columns").is_number_integer()) {
+        widget.columns = std::max(node.at("columns").get<int>(), 1);
+    }
+    if (node.contains("nineSlice") && node.at("nineSlice").is_boolean()) {
+        widget.nineSlice = node.at("nineSlice").get<bool>();
+    }
+    if (node.contains("slice")) {
+        ReadVec4(node.at("slice"), widget.slice);
     }
     widget.spritePath = ReadString(node, "sprite");
     if (!widget.spritePath.empty()) {

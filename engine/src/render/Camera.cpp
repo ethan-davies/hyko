@@ -65,9 +65,18 @@ ViewportPixels CameraComponent::PixelRect(int framebufferWidth, int framebufferH
 }
 
 void Camera::SetViewport(int width, int height) {
+    SetViewportRect(0, 0, width, height, height);
+}
+
+void Camera::SetViewportRect(int x, int y, int width, int height, int framebufferHeight) {
     if (width <= 0 || height <= 0) {
         return;
     }
+    m_ViewportX = x;
+    m_ViewportY = y;
+    m_ViewportWidth = width;
+    m_ViewportHeight = height;
+    m_FramebufferHeight = std::max(framebufferHeight, height);
     m_Aspect = static_cast<float>(width) / static_cast<float>(height);
 }
 
@@ -127,6 +136,9 @@ void Camera::Configure(
     const float farClip = SanitizeFar(component.projection, component.nearClip, component.farClip);
     m_Near = nearClip;
     m_Far = farClip;
+    m_UiScale = component.uiScale;
+    m_UiReference = component.uiReference;
+    m_UiMatch = component.uiMatch;
 }
 
 void Camera::Pan(const glm::vec2& worldDelta) {

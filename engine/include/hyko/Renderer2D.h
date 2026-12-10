@@ -111,6 +111,10 @@ public:
         int points = 5,
         float innerRatio = 0.42f);
     void End();
+    // Pixel clip in the active camera, intersected with the scissor captured at Begin.
+    // Flushes before the scissor changes. Push and pop must be balanced before End.
+    void PushClip(const Aabb& bounds);
+    void PopClip();
 
     // Counts since the last Begin that reset them.
     const Statistics& Stats() const { return m_Stats; }
@@ -149,6 +153,14 @@ private:
     void SubmitLocalQuad(const glm::vec2 local[4], const glm::mat4& transform, const glm::vec4& color);
     void Flush();
     void ResetBatch();
+    void ApplyClip();
+    struct ScissorRect {
+        int x = 0;
+        int y = 0;
+        int width = 0;
+        int height = 0;
+    };
+    ScissorRect BoundsToScissor(const Aabb& bounds) const;
     int FindTextureSlot(const Texture& texture);
     const Shader* ActiveProgram() const;
 
@@ -174,6 +186,9 @@ private:
     float m_Time = 0.0f;
     std::optional<Aabb> m_CullBounds;
     Statistics m_Stats;
+    bool m_ScissorWasEnabled = false;
+    int m_BaseScissor[4] = {0, 0, 0, 0};
+    std::vector<ScissorRect> m_ClipStack;
 };
 
 }  // namespace hyko

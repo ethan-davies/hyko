@@ -570,10 +570,13 @@ inline void DrawUiEditor(
         openUiEditor();
     }
     ImGui::Spacing();
-    const char* kinds[] = {"Panel", "Label", "Button", "Bar", "Image"};
+    const char* kinds[] = {
+        "Panel", "Label", "Button", "Bar", "Image",
+        "Slider", "Toggle", "Text Input", "Scroll View",
+        "Horizontal Layout", "Vertical Layout", "Grid Layout"};
     int kind = static_cast<int>(widget.kind);
     ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::Combo("##kind", &kind, kinds, 5)) {
+    if (ImGui::Combo("##kind", &kind, kinds, 12)) {
         widget.kind = static_cast<hyko::UiWidget>(kind);
     }
     ImGui::Checkbox("Visible", &widget.visible);
@@ -597,7 +600,7 @@ inline void DrawUiEditor(
     if (ImGui::ColorEdit4("Color", color, ImGuiColorEditFlags_AlphaBar)) {
         widget.color = glm::vec4(color[0], color[1], color[2], color[3]);
     }
-    if (widget.kind == hyko::UiWidget::Button) {
+    if (hyko::IsUiFocusable(widget.kind)) {
         float hover[4] = {widget.hoverColor.r, widget.hoverColor.g, widget.hoverColor.b, widget.hoverColor.a};
         if (ImGui::ColorEdit4("Hover Color", hover, ImGuiColorEditFlags_AlphaBar)) {
             widget.hoverColor = glm::vec4(hover[0], hover[1], hover[2], hover[3]);
@@ -612,6 +615,29 @@ inline void DrawUiEditor(
                 widget.borderColor = glm::vec4(border[0], border[1], border[2], border[3]);
             }
         }
+    }
+    if (hyko::IsUiLayout(widget.kind)) {
+        ImGui::TextDisabled("Direct children use Size and ignore anchors.");
+        DragInputFloat("layout-spacing", "Spacing", &widget.spacing, 0.01f, 0.0f, 20.0f, "%.2f");
+        widget.spacing = std::max(widget.spacing, 0.0f);
+        ImGui::TextUnformatted("Padding");
+        DragAxes("layout-padding", &widget.padding.x, 0.01f, 0.0f, 20.0f);
+        widget.padding = glm::max(widget.padding, glm::vec2(0.0f));
+        if (widget.kind == hyko::UiWidget::GridLayout) {
+            ImGui::DragInt("Columns", &widget.columns, 0.1f, 1, 32);
+            widget.columns = std::max(widget.columns, 1);
+        }
+    }
+    if (widget.kind == hyko::UiWidget::ScrollView) {
+        ImGui::TextUnformatted("Content size");
+        DragAxes("content-size", &widget.contentSize.x, 0.05f, 0.0f, 0.0f);
+        widget.contentSize = glm::max(widget.contentSize, glm::vec2(0.0f));
+        ImGui::TextUnformatted("Scroll");
+        DragAxes("scroll", &widget.scroll.x, 0.05f, 0.0f, 0.0f);
+        widget.scroll = glm::max(widget.scroll, glm::vec2(0.0f));
+    }
+    if (widget.kind == hyko::UiWidget::Toggle) {
+        ImGui::Checkbox("Checked", &widget.checked);
     }
     if (widget.kind == hyko::UiWidget::Image || widget.kind == hyko::UiWidget::Panel || widget.kind == hyko::UiWidget::Button) {
         ImGui::TextDisabled("Sprite: %s", widget.spritePath.empty() ? "(none)" : widget.spritePath.c_str());
@@ -631,16 +657,39 @@ inline void DrawUiEditor(
                     ImGui::SliderInt("Frame##ui-frame", &widget.frame, 0, maxFrame);
                 }
             }
+            ImGui::Checkbox("9-Slice", &widget.nineSlice);
+            if (widget.nineSlice) {
+                ImGui::TextUnformatted("Slice L R B T");
+                DragAxes("slice-x", &widget.slice.x, 0.1f, 0.0f, 4096.0f);
+                DragAxes("slice-y", &widget.slice.z, 0.1f, 0.0f, 4096.0f);
+                widget.slice = glm::max(widget.slice, glm::vec4(0.0f));
+            }
         }
     }
-    if (widget.kind == hyko::UiWidget::Bar) {
+    if (widget.kind == hyko::UiWidget::Bar || widget.kind == hyko::UiWidget::Slider || widget.kind == hyko::UiWidget::Toggle) {
         float fill[4] = {widget.fill.r, widget.fill.g, widget.fill.b, widget.fill.a};
         if (ImGui::ColorEdit4("Fill", fill, ImGuiColorEditFlags_AlphaBar)) {
             widget.fill = glm::vec4(fill[0], fill[1], fill[2], fill[3]);
         }
-        DragInputFloat("value", "Value", &widget.value, 0.01f, 0.0f, 1.0f, "%.2f");
+        if (widget.kind == hyko::UiWidget::Slider) {
+            DragInputFloat("min-value", "Min", &widget.minValue, 0.01f, -100000.0f, 100000.0f, "%.2f");
+            DragInputFloat("max-value", "Max", &widget.maxValue, 0.01f, -100000.0f, 100000.0f, "%.2f");
+            const float lo = std::min(widget.minValue, widget.maxValue);
+            const float hi = std::max(widget.minValue, widget.maxValue);
+            widget.value = std::clamp(widget.value, lo, hi);
+            DragInputFloat("value", "Value", &widget.value, 0.01f, lo, hi, "%.2f");
+        } else if (widget.kind == hyko::UiWidget::Bar) {
+            DragInputFloat("value", "Value", &widget.value, 0.01f, 0.0f, 1.0f, "%.2f");
+        }
     }
-    if (widget.kind == hyko::UiWidget::Label || widget.kind == hyko::UiWidget::Button || widget.kind == hyko::UiWidget::Bar) {
+    if (widget.kind == hyko::UiWidget::TextInput) {
+        ImGui::TextUnformatted("Placeholder");
+        EditText("##ui-placeholder", widget.placeholder, 128);
+        ImGui::DragInt("Max Characters", &widget.maxChars, 0.2f, 0, 4096);
+        widget.maxChars = std::max(widget.maxChars, 0);
+    }
+    if (widget.kind == hyko::UiWidget::Label || widget.kind == hyko::UiWidget::Button || widget.kind == hyko::UiWidget::Bar ||
+        widget.kind == hyko::UiWidget::Toggle || widget.kind == hyko::UiWidget::TextInput || widget.kind == hyko::UiWidget::Slider) {
         ImGui::TextUnformatted("Text");
         EditText("##ui-text", widget.text, 128);
         DragInputFloat("text-size", "Text size", &widget.textSize, 0.01f, 0.05f, 8.0f, "%.2f");

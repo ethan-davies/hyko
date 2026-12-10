@@ -151,6 +151,21 @@ void Renderer2D::Begin(const Camera& camera, bool resetStats, float timeSeconds)
         samplers[slot] = slot;
     }
     shader->SetIntArray("u_Textures", samplers, kMaxTextureSlots);
+
+    GLboolean scissor = GL_FALSE;
+    glGetBooleanv(GL_SCISSOR_TEST, &scissor);
+    m_ScissorWasEnabled = scissor == GL_TRUE;
+    if (m_ScissorWasEnabled) {
+        glGetIntegerv(GL_SCISSOR_BOX, m_BaseScissor);
+    } else {
+        GLint viewport[4] = {0, 0, 0, 0};
+        glGetIntegerv(GL_VIEWPORT, viewport);
+        m_BaseScissor[0] = viewport[0];
+        m_BaseScissor[1] = viewport[1];
+        m_BaseScissor[2] = viewport[2];
+        m_BaseScissor[3] = viewport[3];
+    }
+    m_ClipStack.clear();
 }
 
 void Renderer2D::DrawQuad(const glm::mat4& transform, const glm::vec4& tint, const Texture* texture) {
@@ -522,6 +537,8 @@ void Renderer2D::End() {
     if (m_BatchActive) {
         Flush();
     }
+    m_ClipStack.clear();
+    ApplyClip();
     if (m_DepthTest) {
         m_DepthTest = false;
         glDisable(GL_DEPTH_TEST);
@@ -553,6 +570,73 @@ const Shader* Renderer2D::ActiveProgram() const {
         return m_Custom;
     }
     return m_Resources.Get(m_Shader);
+}
+
+Renderer2D::ScissorRect Renderer2D::BoundsToScissor(const Aabb& bounds) const {
+    ScissorRect scissor;
+    scissor.x = m_BaseScissor[0];
+    scissor.y = m_BaseScissor[1];
+    scissor.width = m_BaseScissor[2];
+    scissor.height = m_BaseScissor[3];
+    const int vpW = m_Camera.ViewportWidth();
+    const int vpH = m_Camera.ViewportHeight();
+    if (!m_HasCamera || vpW <= 0 || vpH <= 0) {
+        return scissor;
+    }
+    const glm::vec2 pixels(static_cast<float>(vpW), static_cast<float>(vpH));
+    const glm::vec2 a = m_Camera.WorldToScreen(bounds.min, pixels);
+    const glm::vec2 b = m_Camera.WorldToScreen(bounds.max, pixels);
+    const float left = std::min(a.x, b.x);
+    const float right = std::max(a.x, b.x);
+    const float top = std::min(a.y, b.y);
+    const float bottom = std::max(a.y, b.y);
+    scissor.x = m_Camera.ViewportX() + static_cast<int>(std::floor(left));
+    scissor.y = m_Camera.ViewportY() + static_cast<int>(std::floor(static_cast<float>(vpH) - bottom));
+    scissor.width = std::max(0, static_cast<int>(std::ceil(right)) - static_cast<int>(std::floor(left)));
+    scissor.height = std::max(0, static_cast<int>(std::ceil(bottom)) - static_cast<int>(std::floor(top)));
+    return scissor;
+}
+
+void Renderer2D::ApplyClip() {
+    if (m_ClipStack.empty()) {
+        if (m_ScissorWasEnabled) {
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(m_BaseScissor[0], m_BaseScissor[1], m_BaseScissor[2], m_BaseScissor[3]);
+        } else {
+            glDisable(GL_SCISSOR_TEST);
+        }
+        return;
+    }
+    int x0 = m_BaseScissor[0];
+    int y0 = m_BaseScissor[1];
+    int x1 = m_BaseScissor[0] + m_BaseScissor[2];
+    int y1 = m_BaseScissor[1] + m_BaseScissor[3];
+    for (const ScissorRect& clip : m_ClipStack) {
+        x0 = std::max(x0, clip.x);
+        y0 = std::max(y0, clip.y);
+        x1 = std::min(x1, clip.x + clip.width);
+        y1 = std::min(y1, clip.y + clip.height);
+    }
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0));
+}
+
+void Renderer2D::PushClip(const Aabb& bounds) {
+    if (m_BatchActive) {
+        Flush();
+    }
+    m_ClipStack.push_back(BoundsToScissor(bounds));
+    ApplyClip();
+}
+
+void Renderer2D::PopClip() {
+    if (m_BatchActive) {
+        Flush();
+    }
+    if (!m_ClipStack.empty()) {
+        m_ClipStack.pop_back();
+    }
+    ApplyClip();
 }
 
 void Renderer2D::Flush() {

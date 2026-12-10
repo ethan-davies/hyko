@@ -38,6 +38,20 @@ const char* KindBadge(hyko::UiWidget kind) {
         return "[=]";
     case hyko::UiWidget::Image:
         return "[I]";
+    case hyko::UiWidget::Slider:
+        return "[S]";
+    case hyko::UiWidget::Toggle:
+        return "[X]";
+    case hyko::UiWidget::TextInput:
+        return "[E]";
+    case hyko::UiWidget::ScrollView:
+        return "[V]";
+    case hyko::UiWidget::HorizontalLayout:
+        return "[H]";
+    case hyko::UiWidget::VerticalLayout:
+        return "[Y]";
+    case hyko::UiWidget::GridLayout:
+        return "[G]";
     }
     return "[?]";
 }
@@ -54,6 +68,20 @@ const char* KindDefaultName(hyko::UiWidget kind) {
         return "Bar";
     case hyko::UiWidget::Image:
         return "Image";
+    case hyko::UiWidget::Slider:
+        return "Slider";
+    case hyko::UiWidget::Toggle:
+        return "Toggle";
+    case hyko::UiWidget::TextInput:
+        return "Text Input";
+    case hyko::UiWidget::ScrollView:
+        return "Scroll View";
+    case hyko::UiWidget::HorizontalLayout:
+        return "Horizontal Layout";
+    case hyko::UiWidget::VerticalLayout:
+        return "Vertical Layout";
+    case hyko::UiWidget::GridLayout:
+        return "Grid Layout";
     }
     return "Widget";
 }
@@ -375,7 +403,7 @@ hyko::Aabb UiEditor::ParentBoundsFor(
 hyko::EntityId UiEditor::CreateWidget(hyko::Scene& scene, hyko::UiWidget kind, hyko::EntityId selected) {
     hyko::EntityId parent = hyko::kNullEntity;
     if (const hyko::Entity* sel = scene.Find(selected); sel != nullptr && sel->ui) {
-        if (sel->ui->kind == hyko::UiWidget::Panel) {
+        if (hyko::IsUiContainer(sel->ui->kind)) {
             parent = sel->id;
         } else {
             parent = sel->parent;
@@ -419,6 +447,43 @@ hyko::EntityId UiEditor::CreateWidget(hyko::Scene& scene, hyko::UiWidget kind, h
         case hyko::UiWidget::Image:
             ui.size = {3.0f, 3.0f};
             ui.color = {1.0f, 1.0f, 1.0f, 1.0f};
+            break;
+        case hyko::UiWidget::Slider:
+            ui.size = {5.0f, 0.7f};
+            ui.color = {0.12f, 0.14f, 0.17f, 0.92f};
+            ui.fill = {0.28f, 0.76f, 0.42f, 1.0f};
+            ui.value = 0.5f;
+            ui.minValue = 0.0f;
+            ui.maxValue = 1.0f;
+            break;
+        case hyko::UiWidget::Toggle:
+            ui.size = {4.0f, 0.8f};
+            ui.color = {0.16f, 0.18f, 0.22f, 0.96f};
+            ui.fill = {0.35f, 0.75f, 0.40f, 1.0f};
+            ui.text = "Toggle";
+            ui.textAlign = hyko::TextAlign::Left;
+            break;
+        case hyko::UiWidget::TextInput:
+            ui.size = {5.0f, 1.0f};
+            ui.color = {0.10f, 0.11f, 0.14f, 0.96f};
+            ui.textAlign = hyko::TextAlign::Left;
+            ui.placeholder = "Type here";
+            ui.maxChars = 128;
+            break;
+        case hyko::UiWidget::ScrollView:
+            ui.size = {6.0f, 4.0f};
+            ui.color = {0.12f, 0.13f, 0.16f, 0.92f};
+            ui.contentSize = {6.0f, 8.0f};
+            ui.fill = {0.55f, 0.62f, 0.75f, 0.9f};
+            break;
+        case hyko::UiWidget::HorizontalLayout:
+        case hyko::UiWidget::VerticalLayout:
+        case hyko::UiWidget::GridLayout:
+            ui.size = {8.0f, 4.0f};
+            ui.color = {0.14f, 0.16f, 0.20f, 0.55f};
+            ui.spacing = 0.2f;
+            ui.padding = {0.2f, 0.2f};
+            ui.columns = 3;
             break;
         }
     }
@@ -487,14 +552,17 @@ void UiEditor::RenderCanvas(Context& ctx, const hyko::Camera& view) {
         ctx.scene.RenderMeshes(ctx.renderer3D, ctx.resources);
         ctx.renderer3D.End();
     }
-    ctx.renderer.Begin(view, false, shaderTime);
     if (m_ShowSceneBackdrop) {
+        ctx.renderer.Begin(view, false, shaderTime);
         ctx.scene.Render(ctx.renderer, ctx.resources, ctx.hiddenLayers, ctx.font);
+        ctx.renderer.End();
     }
     if (ctx.font != nullptr) {
-        ctx.scene.RenderUi(ctx.renderer, *ctx.font, view, &ctx.resources);
+        const hyko::Camera uiView = hyko::MakeUiCamera(view);
+        ctx.renderer.Begin(uiView, false, shaderTime);
+        ctx.scene.RenderUi(ctx.renderer, *ctx.font, uiView, &ctx.resources);
+        ctx.renderer.End();
     }
-    ctx.renderer.End();
     m_Framebuffer.Unbind();
 }
 
@@ -523,6 +591,34 @@ void UiEditor::DrawToolbar(Context& ctx) {
     ImGui::SameLine();
     if (ImGui::SmallButton("+ Image")) {
         ctx.selected = CreateWidget(ctx.scene, hyko::UiWidget::Image, ctx.selected);
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("+ Slider")) {
+        ctx.selected = CreateWidget(ctx.scene, hyko::UiWidget::Slider, ctx.selected);
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("+ Toggle")) {
+        ctx.selected = CreateWidget(ctx.scene, hyko::UiWidget::Toggle, ctx.selected);
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("+ Field")) {
+        ctx.selected = CreateWidget(ctx.scene, hyko::UiWidget::TextInput, ctx.selected);
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("+ Scroll")) {
+        ctx.selected = CreateWidget(ctx.scene, hyko::UiWidget::ScrollView, ctx.selected);
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("+ Row")) {
+        ctx.selected = CreateWidget(ctx.scene, hyko::UiWidget::HorizontalLayout, ctx.selected);
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("+ Column")) {
+        ctx.selected = CreateWidget(ctx.scene, hyko::UiWidget::VerticalLayout, ctx.selected);
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("+ Grid")) {
+        ctx.selected = CreateWidget(ctx.scene, hyko::UiWidget::GridLayout, ctx.selected);
     }
 
     if (ctx.playing) {
@@ -660,6 +756,34 @@ void UiEditor::DrawHierarchyNode(Context& ctx, hyko::EntityId id) {
             }
             if (ImGui::MenuItem("Image")) {
                 ctx.selected = CreateWidget(ctx.scene, hyko::UiWidget::Image, id);
+                ctx.scene.Reparent(ctx.selected, id);
+            }
+            if (ImGui::MenuItem("Slider")) {
+                ctx.selected = CreateWidget(ctx.scene, hyko::UiWidget::Slider, id);
+                ctx.scene.Reparent(ctx.selected, id);
+            }
+            if (ImGui::MenuItem("Toggle")) {
+                ctx.selected = CreateWidget(ctx.scene, hyko::UiWidget::Toggle, id);
+                ctx.scene.Reparent(ctx.selected, id);
+            }
+            if (ImGui::MenuItem("Text Input")) {
+                ctx.selected = CreateWidget(ctx.scene, hyko::UiWidget::TextInput, id);
+                ctx.scene.Reparent(ctx.selected, id);
+            }
+            if (ImGui::MenuItem("Scroll View")) {
+                ctx.selected = CreateWidget(ctx.scene, hyko::UiWidget::ScrollView, id);
+                ctx.scene.Reparent(ctx.selected, id);
+            }
+            if (ImGui::MenuItem("Horizontal Layout")) {
+                ctx.selected = CreateWidget(ctx.scene, hyko::UiWidget::HorizontalLayout, id);
+                ctx.scene.Reparent(ctx.selected, id);
+            }
+            if (ImGui::MenuItem("Vertical Layout")) {
+                ctx.selected = CreateWidget(ctx.scene, hyko::UiWidget::VerticalLayout, id);
+                ctx.scene.Reparent(ctx.selected, id);
+            }
+            if (ImGui::MenuItem("Grid Layout")) {
+                ctx.selected = CreateWidget(ctx.scene, hyko::UiWidget::GridLayout, id);
                 ctx.scene.Reparent(ctx.selected, id);
             }
             ImGui::EndMenu();
@@ -1206,10 +1330,13 @@ void UiEditor::DrawInspectorPane(Context& ctx, const hyko::Camera& view) {
         }
     }
 
-    const char* kinds[] = {"Panel", "Label", "Button", "Bar", "Image"};
+    const char* kinds[] = {
+        "Panel", "Label", "Button", "Bar", "Image",
+        "Slider", "Toggle", "Text Input", "Scroll View",
+        "Horizontal Layout", "Vertical Layout", "Grid Layout"};
     int kind = static_cast<int>(widget.kind);
-    ImGui::SetNextItemWidth(115.0f);
-    if (ImGui::Combo("##kind", &kind, kinds, 5)) {
+    ImGui::SetNextItemWidth(150.0f);
+    if (ImGui::Combo("##kind", &kind, kinds, 12)) {
         widget.kind = static_cast<hyko::UiWidget>(kind);
     }
     ImGui::SameLine();
@@ -1279,7 +1406,7 @@ void UiEditor::DrawInspectorPane(Context& ctx, const hyko::Camera& view) {
     if (ImGui::ColorEdit4(widget.kind == hyko::UiWidget::Label ? "Text Color" : "Color", color, ImGuiColorEditFlags_AlphaBar)) {
         widget.color = glm::vec4(color[0], color[1], color[2], color[3]);
     }
-    if (widget.kind == hyko::UiWidget::Button) {
+    if (hyko::IsUiFocusable(widget.kind)) {
         float hover[4] = {widget.hoverColor.r, widget.hoverColor.g, widget.hoverColor.b, widget.hoverColor.a};
         if (ImGui::ColorEdit4("Hover", hover, ImGuiColorEditFlags_AlphaBar)) {
             widget.hoverColor = glm::vec4(hover[0], hover[1], hover[2], hover[3]);
@@ -1299,6 +1426,29 @@ void UiEditor::DrawInspectorPane(Context& ctx, const hyko::Camera& view) {
                 widget.borderColor = glm::vec4(border[0], border[1], border[2], border[3]);
             }
         }
+    }
+
+    if (hyko::IsUiLayout(widget.kind)) {
+        ImGui::SeparatorText("Layout");
+        ImGui::TextDisabled("Direct children use Size and ignore anchors.");
+        ImGui::DragFloat("Spacing", &widget.spacing, 0.01f, 0.0f, 20.0f, "%.2f");
+        widget.spacing = std::max(widget.spacing, 0.0f);
+        ImGui::DragFloat2("Padding", &widget.padding.x, 0.01f, 0.0f, 20.0f, "%.2f");
+        widget.padding = glm::max(widget.padding, glm::vec2(0.0f));
+        if (widget.kind == hyko::UiWidget::GridLayout) {
+            ImGui::DragInt("Columns", &widget.columns, 0.1f, 1, 32);
+            widget.columns = std::max(widget.columns, 1);
+        }
+    }
+    if (widget.kind == hyko::UiWidget::ScrollView) {
+        ImGui::SeparatorText("Scroll");
+        ImGui::DragFloat2("Content", &widget.contentSize.x, 0.05f, 0.0f, 1000.0f, "%.2f");
+        widget.contentSize = glm::max(widget.contentSize, glm::vec2(0.0f));
+        ImGui::DragFloat2("Scroll", &widget.scroll.x, 0.05f, 0.0f, 1000.0f, "%.2f");
+        widget.scroll = glm::max(widget.scroll, glm::vec2(0.0f));
+    }
+    if (widget.kind == hyko::UiWidget::Toggle) {
+        ImGui::Checkbox("Checked", &widget.checked);
     }
 
     // Sprite picker for Image / Panel / Button
@@ -1321,21 +1471,42 @@ void UiEditor::DrawInspectorPane(Context& ctx, const hyko::Camera& view) {
                     ImGui::SliderInt("Frame", &widget.frame, 0, maxFrame);
                 }
             }
+            ImGui::Checkbox("9-Slice", &widget.nineSlice);
+            if (widget.nineSlice) {
+                ImGui::DragFloat4("Slice L R B T", &widget.slice.x, 0.1f, 0.0f, 4096.0f, "%.0f");
+                widget.slice = glm::max(widget.slice, glm::vec4(0.0f));
+            }
         }
     }
 
     // Bar
-    if (widget.kind == hyko::UiWidget::Bar) {
-        ImGui::SeparatorText("Bar");
+    if (widget.kind == hyko::UiWidget::Bar || widget.kind == hyko::UiWidget::Slider || widget.kind == hyko::UiWidget::Toggle) {
+        ImGui::SeparatorText(widget.kind == hyko::UiWidget::Slider ? "Slider" : widget.kind == hyko::UiWidget::Toggle ? "Toggle" : "Bar");
         float fill[4] = {widget.fill.r, widget.fill.g, widget.fill.b, widget.fill.a};
         if (ImGui::ColorEdit4("Fill", fill, ImGuiColorEditFlags_AlphaBar)) {
             widget.fill = glm::vec4(fill[0], fill[1], fill[2], fill[3]);
         }
-        ImGui::SliderFloat("Value", &widget.value, 0.0f, 1.0f, "%.2f");
+        if (widget.kind == hyko::UiWidget::Slider) {
+            ImGui::DragFloat("Min", &widget.minValue, 0.01f, -100000.0f, 100000.0f, "%.2f");
+            ImGui::DragFloat("Max", &widget.maxValue, 0.01f, -100000.0f, 100000.0f, "%.2f");
+            const float lo = std::min(widget.minValue, widget.maxValue);
+            const float hi = std::max(widget.minValue, widget.maxValue);
+            widget.value = std::clamp(widget.value, lo, hi);
+            ImGui::SliderFloat("Value", &widget.value, lo, hi, "%.2f");
+        } else if (widget.kind == hyko::UiWidget::Bar) {
+            ImGui::SliderFloat("Value", &widget.value, 0.0f, 1.0f, "%.2f");
+        }
+    }
+    if (widget.kind == hyko::UiWidget::TextInput) {
+        ImGui::SeparatorText("Text Input");
+        EditString("##placeholder", widget.placeholder, 128);
+        ImGui::DragInt("Max Characters", &widget.maxChars, 0.2f, 0, 4096);
+        widget.maxChars = std::max(widget.maxChars, 0);
     }
 
     // Text
-    if (widget.kind == hyko::UiWidget::Label || widget.kind == hyko::UiWidget::Button || widget.kind == hyko::UiWidget::Bar) {
+    if (widget.kind == hyko::UiWidget::Label || widget.kind == hyko::UiWidget::Button || widget.kind == hyko::UiWidget::Bar ||
+        widget.kind == hyko::UiWidget::Toggle || widget.kind == hyko::UiWidget::TextInput || widget.kind == hyko::UiWidget::Slider) {
         ImGui::SeparatorText("Text");
         EditString("##text", widget.text, 128);
         ImGui::SetNextItemWidth(100.0f);
@@ -1451,6 +1622,7 @@ void UiEditor::Draw(Context& ctx) {
     m_Focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 
     const hyko::Camera previewCam = BuildPreviewCamera(ctx.gameCamera);
+    const hyko::Camera uiCam = hyko::MakeUiCamera(previewCam);
     RenderCanvas(ctx, previewCam);
 
     DrawToolbar(ctx);
@@ -1458,11 +1630,11 @@ void UiEditor::Draw(Context& ctx) {
 
     DrawHierarchyPane(ctx);
     ImGui::SameLine();
-    DrawCanvasPane(ctx, previewCam);
+    DrawCanvasPane(ctx, uiCam);
     ImGui::SameLine();
-    DrawInspectorPane(ctx, previewCam);
+    DrawInspectorPane(ctx, uiCam);
 
-    HandleCanvasShortcuts(ctx, previewCam);
+    HandleCanvasShortcuts(ctx, uiCam);
 
     ImGui::End();
 }

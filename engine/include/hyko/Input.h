@@ -263,10 +263,13 @@ public:
     void GetMousePosition(double& x, double& y) const;
     // Wheel movement since the last consume. Scroll up is a positive y.
     void ConsumeScroll(double& x, double& y);
+    // UTF-8 typed since the last consume, including key repeat from the char callback.
+    std::string ConsumeText();
     InputSnapshot Capture() const;
 
     // GLFW callbacks. Game code uses Capture, actions, and the event bus.
     void OnScroll(double xoffset, double yoffset);
+    void OnChar(unsigned int codepoint);
     void OnKey(int key, int action, int mods);
     void OnMouseButton(int button, int action, int mods);
     void OnFocus(int focused);
@@ -282,6 +285,7 @@ private:
     EventBus* m_Events = nullptr;
     double m_ScrollX = 0.0;
     double m_ScrollY = 0.0;
+    std::string m_Typed;
     double m_LastMouseX = 0.0;
     double m_LastMouseY = 0.0;
     bool m_HasMouse = false;

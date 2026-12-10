@@ -688,6 +688,10 @@ struct ScriptRuntime::Impl {
     void SetUiVisible(EntityId id, int visible);
     int UiVisible(EntityId id) const;
     void SetUiTextColor(EntityId id, const HykoColor* color);
+    int UiChecked(EntityId id) const;
+    void SetUiChecked(EntityId id, int checked);
+    void GetUiScroll(EntityId id, HykoVec2* out) const;
+    void SetUiScroll(EntityId id, const HykoVec2* value);
 
     float Time() const { return elapsedTime; }
     float DeltaTime() const { return lastDt; }

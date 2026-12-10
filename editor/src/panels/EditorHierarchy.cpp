@@ -620,7 +620,10 @@ void Editor::DrawCreateEntityMenu(hyko::EntityId parent) {
     }
 
     const bool showOther = matches("Sprite") || matches("Particle Emitter") || matches("Tilemap") ||
-        matches("UI Panel") || matches("UI Label") || matches("UI Button");
+        matches("UI Panel") || matches("UI Label") || matches("UI Button") || matches("UI Bar") ||
+        matches("UI Image") || matches("UI Slider") || matches("UI Toggle") || matches("UI Text Input") ||
+        matches("UI Scroll View") || matches("UI Horizontal Layout") || matches("UI Vertical Layout") ||
+        matches("UI Grid Layout");
     if (showOther) {
         if (anyShown) {
             ImGui::Separator();
@@ -682,6 +685,82 @@ void Editor::DrawCreateEntityMenu(hyko::EntityId parent) {
                 entity->ui->kind = hyko::UiWidget::Image;
                 entity->ui->size = {3.0f, 3.0f};
                 entity->ui->color = {1.0f, 1.0f, 1.0f, 1.0f};
+            }
+            m_Selected = id;
+        });
+        entry("UI Slider", [&] {
+            const hyko::EntityId id = m_Scene.CreateEntity(NextEntityName("Slider"), parent);
+            m_Scene.AddComponent(id, hyko::ComponentType::Ui);
+            if (hyko::Entity* entity = m_Scene.Find(id); entity != nullptr && entity->ui) {
+                entity->ui->kind = hyko::UiWidget::Slider;
+                entity->ui->size = {5.0f, 0.7f};
+                entity->ui->value = 0.5f;
+            }
+            m_Selected = id;
+        });
+        entry("UI Toggle", [&] {
+            const hyko::EntityId id = m_Scene.CreateEntity(NextEntityName("Toggle"), parent);
+            m_Scene.AddComponent(id, hyko::ComponentType::Ui);
+            if (hyko::Entity* entity = m_Scene.Find(id); entity != nullptr && entity->ui) {
+                entity->ui->kind = hyko::UiWidget::Toggle;
+                entity->ui->size = {4.0f, 0.8f};
+                entity->ui->text = "Toggle";
+                entity->ui->textAlign = hyko::TextAlign::Left;
+            }
+            m_Selected = id;
+        });
+        entry("UI Text Input", [&] {
+            const hyko::EntityId id = m_Scene.CreateEntity(NextEntityName("Text Input"), parent);
+            m_Scene.AddComponent(id, hyko::ComponentType::Ui);
+            if (hyko::Entity* entity = m_Scene.Find(id); entity != nullptr && entity->ui) {
+                entity->ui->kind = hyko::UiWidget::TextInput;
+                entity->ui->size = {5.0f, 1.0f};
+                entity->ui->textAlign = hyko::TextAlign::Left;
+                entity->ui->placeholder = "Type here";
+            }
+            m_Selected = id;
+        });
+        entry("UI Scroll View", [&] {
+            const hyko::EntityId id = m_Scene.CreateEntity(NextEntityName("Scroll View"), parent);
+            m_Scene.AddComponent(id, hyko::ComponentType::Ui);
+            if (hyko::Entity* entity = m_Scene.Find(id); entity != nullptr && entity->ui) {
+                entity->ui->kind = hyko::UiWidget::ScrollView;
+                entity->ui->size = {6.0f, 4.0f};
+                entity->ui->contentSize = {6.0f, 8.0f};
+            }
+            m_Selected = id;
+        });
+        entry("UI Horizontal Layout", [&] {
+            const hyko::EntityId id = m_Scene.CreateEntity(NextEntityName("Horizontal Layout"), parent);
+            m_Scene.AddComponent(id, hyko::ComponentType::Ui);
+            if (hyko::Entity* entity = m_Scene.Find(id); entity != nullptr && entity->ui) {
+                entity->ui->kind = hyko::UiWidget::HorizontalLayout;
+                entity->ui->size = {8.0f, 2.0f};
+                entity->ui->spacing = 0.2f;
+                entity->ui->padding = {0.2f, 0.2f};
+            }
+            m_Selected = id;
+        });
+        entry("UI Vertical Layout", [&] {
+            const hyko::EntityId id = m_Scene.CreateEntity(NextEntityName("Vertical Layout"), parent);
+            m_Scene.AddComponent(id, hyko::ComponentType::Ui);
+            if (hyko::Entity* entity = m_Scene.Find(id); entity != nullptr && entity->ui) {
+                entity->ui->kind = hyko::UiWidget::VerticalLayout;
+                entity->ui->size = {4.0f, 6.0f};
+                entity->ui->spacing = 0.2f;
+                entity->ui->padding = {0.2f, 0.2f};
+            }
+            m_Selected = id;
+        });
+        entry("UI Grid Layout", [&] {
+            const hyko::EntityId id = m_Scene.CreateEntity(NextEntityName("Grid Layout"), parent);
+            m_Scene.AddComponent(id, hyko::ComponentType::Ui);
+            if (hyko::Entity* entity = m_Scene.Find(id); entity != nullptr && entity->ui) {
+                entity->ui->kind = hyko::UiWidget::GridLayout;
+                entity->ui->size = {6.0f, 4.0f};
+                entity->ui->spacing = 0.2f;
+                entity->ui->padding = {0.2f, 0.2f};
+                entity->ui->columns = 3;
             }
             m_Selected = id;
         });

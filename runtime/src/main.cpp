@@ -305,8 +305,9 @@ protected:
             m_DebugRenderer.Draw(m_Scripts.DebugOverlay(), pass.camera.ViewProjection());
             const hyko::Font* uiFont = m_Resources.Get(m_Font);
             if (pass.drawUi && uiFont != nullptr) {
-                m_Renderer.Begin(pass.camera, false, shaderTime);
-                m_Scene.RenderUi(m_Renderer, *uiFont, pass.camera, &m_Resources);
+                const hyko::Camera uiView = hyko::MakeUiCamera(pass.camera);
+                m_Renderer.Begin(uiView, false, shaderTime);
+                m_Scene.RenderUi(m_Renderer, *uiFont, uiView, &m_Resources);
                 m_Renderer.End();
             }
         }
@@ -464,6 +465,7 @@ private:
         float sceneY = mouse.y;
         const bool inside = m_Post.SceneWidth() > 0 && m_Post.MapToScene(mouse.x, mouse.y, windowHeight, sceneX, sceneY);
         const glm::vec2 cursor(sceneX, sceneY);
+        pointer.pixels = cursor;
         pointer.over = inside && pass->Contains(framebufferHeight, cursor);
         if (pointer.over) {
             pass->ScreenToWorld(framebufferHeight, cursor, pointer.world);
@@ -471,6 +473,14 @@ private:
         pointer.left = input.IsMouseButtonPressed(hyko::MouseButton::Left);
         pointer.right = input.IsMouseButtonPressed(hyko::MouseButton::Right);
         pointer.middle = input.IsMouseButtonPressed(hyko::MouseButton::Middle);
+        pointer.typed = input.ConsumeText();
+        if (!pointer.over) {
+            pointer.typed.clear();
+        } else {
+            pointer.keyBackspace = input.IsKeyPressed(hyko::Key::Backspace);
+            pointer.keyLeft = input.IsKeyPressed(hyko::Key::Left);
+            pointer.keyRight = input.IsKeyPressed(hyko::Key::Right);
+        }
         pointer.scrollY = static_cast<float>(scrollY);
         if (pointer.over && m_HasPointer) {
             glm::vec2 delta(static_cast<float>(mouseX) - m_LastPointer.x, static_cast<float>(mouseY) - m_LastPointer.y);

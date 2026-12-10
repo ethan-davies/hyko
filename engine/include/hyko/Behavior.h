@@ -760,6 +760,11 @@ struct HykoHost {
     // Reflected fields on another behavior. Appended so older hosts leave these null.
     int (*getScriptField)(void* user, EntityId id, const char* behavior, const char* field, HykoValue* out) = nullptr;
     int (*setScriptField)(void* user, EntityId id, const char* behavior, const char* field, const HykoValue* value) = nullptr;
+    // Toggle and scroll view. Appended so older hosts leave these null.
+    int (*uiChecked)(void* user, EntityId id) = nullptr;
+    void (*setUiChecked)(void* user, EntityId id, int checked) = nullptr;
+    void (*getUiScroll)(void* user, EntityId id, HykoVec2* out) = nullptr;
+    void (*setUiScroll)(void* user, EntityId id, const HykoVec2* value) = nullptr;
 };
 
 struct HykoContact2D {
@@ -1123,6 +1128,10 @@ public:
     void SetUiVisible(EntityId id, bool visible) const;
     bool UiVisible(EntityId id) const;
     void SetUiTextColor(EntityId id, Color color) const;
+    bool UiChecked(EntityId id) const;
+    void SetUiChecked(EntityId id, bool checked) const;
+    Vec2 UiScroll(EntityId id) const;
+    void SetUiScroll(EntityId id, Vec2 scroll) const;
 
     float Time() const;
     float DeltaTime() const;
@@ -2758,6 +2767,38 @@ inline bool Context::UiVisible(EntityId id) const {
         return false;
     }
     return m_Host->uiVisible(m_Host->user, id) != 0;
+}
+
+inline bool Context::UiChecked(EntityId id) const {
+    if (m_Host == nullptr || m_Host->uiChecked == nullptr) {
+        return false;
+    }
+    return m_Host->uiChecked(m_Host->user, id) != 0;
+}
+
+inline void Context::SetUiChecked(EntityId id, bool checked) const {
+    if (m_Host != nullptr && m_Host->setUiChecked != nullptr) {
+        m_Host->setUiChecked(m_Host->user, id, checked ? 1 : 0);
+    }
+}
+
+inline Vec2 Context::UiScroll(EntityId id) const {
+    Vec2 value;
+    if (m_Host == nullptr || m_Host->getUiScroll == nullptr) {
+        return value;
+    }
+    HykoVec2 raw{};
+    m_Host->getUiScroll(m_Host->user, id, &raw);
+    value.x = raw.x;
+    value.y = raw.y;
+    return value;
+}
+
+inline void Context::SetUiScroll(EntityId id, Vec2 scroll) const {
+    if (m_Host != nullptr && m_Host->setUiScroll != nullptr) {
+        const HykoVec2 raw{scroll.x, scroll.y};
+        m_Host->setUiScroll(m_Host->user, id, &raw);
+    }
 }
 
 inline void Context::SetUiTextColor(EntityId id, Color color) const {

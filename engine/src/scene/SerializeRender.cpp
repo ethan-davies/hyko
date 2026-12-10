@@ -171,6 +171,13 @@ void WriteRenderEntity(json& node, const Entity& entity, const SceneAssetLookup&
         camera["rectMin"] = WriteVec2(entity.camera->rectMin);
         camera["rectMax"] = WriteVec2(entity.camera->rectMax);
         camera["primary"] = entity.camera->primary;
+        const bool defaultUi = entity.camera->uiScale == UiScaleMode::World &&
+            entity.camera->uiReference == glm::ivec2(1920, 1080) && entity.camera->uiMatch == 0.5f;
+        if (!defaultUi) {
+            camera["uiScale"] = entity.camera->uiScale == UiScaleMode::Screen ? "screen" : "world";
+            camera["uiReference"] = json::array({entity.camera->uiReference.x, entity.camera->uiReference.y});
+            camera["uiMatch"] = entity.camera->uiMatch;
+        }
         node["camera"] = std::move(camera);
     }
 
@@ -370,6 +377,17 @@ void ReadRenderEntity(const json& node, const SceneAssetLookup& assets, int vers
         camera.ClampViewportRect();
         if (value.contains("primary") && value.at("primary").is_boolean()) {
             camera.primary = value.at("primary").get<bool>();
+        }
+        if (ReadString(value, "uiScale") == "screen") {
+            camera.uiScale = UiScaleMode::Screen;
+        }
+        if (value.contains("uiReference") && value.at("uiReference").is_array() && value.at("uiReference").size() >= 2 &&
+            value.at("uiReference").at(0).is_number_integer() && value.at("uiReference").at(1).is_number_integer()) {
+            camera.uiReference.x = std::max(value.at("uiReference").at(0).get<int>(), 1);
+            camera.uiReference.y = std::max(value.at("uiReference").at(1).get<int>(), 1);
+        }
+        if (value.contains("uiMatch") && value.at("uiMatch").is_number()) {
+            camera.uiMatch = std::clamp(value.at("uiMatch").get<float>(), 0.0f, 1.0f);
         }
         entity.camera = camera;
     }

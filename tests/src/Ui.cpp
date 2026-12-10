@@ -6,6 +6,7 @@
 #include "hyko/ResourceManager.h"
 #include "hyko/Scene.h"
 
+#include <array>
 #include <cmath>
 #include <iostream>
 
@@ -175,6 +176,237 @@ void CheckStretchAndParentLayout() {
     CHECK(!scene.IsUiVisible(child));
 }
 
+hyko::EntityId AddWidget(hyko::Scene& scene, const char* name, hyko::UiWidget kind, const glm::vec2& size, hyko::EntityId parent = hyko::kNullEntity) {
+    const hyko::EntityId id = scene.CreateEntity(name, parent);
+    CHECK(scene.AddComponent(id, hyko::ComponentType::Ui));
+    hyko::UiComponent& widget = *scene.Find(id)->ui;
+    widget.kind = kind;
+    widget.size = size;
+    return id;
+}
+
+void CheckHorizontalLayout() {
+    hyko::Scene scene;
+    const hyko::Camera camera = View();
+    const hyko::EntityId row = AddWidget(scene, "Row", hyko::UiWidget::HorizontalLayout, {10.0f, 2.0f});
+    scene.Find(row)->ui->spacing = 1.0f;
+    const hyko::EntityId first = AddWidget(scene, "A", hyko::UiWidget::Button, {2.0f, 1.0f}, row);
+    const hyko::EntityId second = AddWidget(scene, "B", hyko::UiWidget::Button, {3.0f, 1.0f}, row);
+    scene.Find(first)->ui->anchorMin = {0.0f, 0.0f};
+    scene.Find(first)->ui->anchorMax = {0.0f, 0.0f};
+    scene.Find(first)->ui->offset = {9.0f, 9.0f};
+
+    const hyko::Aabb a = scene.UiEntityRect(first, camera);
+    const hyko::Aabb b = scene.UiEntityRect(second, camera);
+    CHECK(std::abs(a.min.x - (-5.0f)) < 0.01f);
+    CHECK(std::abs(a.max.x - (-3.0f)) < 0.01f);
+    CHECK(std::abs(a.min.y - 0.0f) < 0.01f);
+    CHECK(std::abs(a.max.y - 1.0f) < 0.01f);
+    CHECK(std::abs(b.min.x - (-2.0f)) < 0.01f);
+    CHECK(std::abs(b.max.x - 1.0f) < 0.01f);
+    CHECK(std::abs(b.max.y - 1.0f) < 0.01f);
+}
+
+void CheckGridLayout() {
+    hyko::Scene scene;
+    const hyko::Camera camera = View();
+    const hyko::EntityId grid = AddWidget(scene, "Grid", hyko::UiWidget::GridLayout, {6.0f, 6.0f});
+    scene.Find(grid)->ui->columns = 2;
+    scene.Find(grid)->ui->spacing = 0.0f;
+    const hyko::EntityId a = AddWidget(scene, "A", hyko::UiWidget::Image, {1.0f, 1.0f}, grid);
+    const hyko::EntityId b = AddWidget(scene, "B", hyko::UiWidget::Image, {1.0f, 2.0f}, grid);
+    const hyko::EntityId c = AddWidget(scene, "C", hyko::UiWidget::Image, {1.0f, 1.0f}, grid);
+
+    const hyko::Aabb first = scene.UiEntityRect(a, camera);
+    const hyko::Aabb second = scene.UiEntityRect(b, camera);
+    const hyko::Aabb third = scene.UiEntityRect(c, camera);
+    CHECK(std::abs(first.min.x - (-3.0f)) < 0.01f);
+    CHECK(std::abs(first.max.y - 3.0f) < 0.01f);
+    CHECK(std::abs(second.min.x - (-2.0f)) < 0.01f);
+    CHECK(std::abs(second.min.y - 1.0f) < 0.01f);
+    CHECK(std::abs(third.min.x - (-3.0f)) < 0.01f);
+    CHECK(std::abs(third.max.y - 1.0f) < 0.01f);
+    CHECK(std::abs(third.min.y - 0.0f) < 0.01f);
+}
+
+void CheckSliderDrag() {
+    hyko::ResourceManager resources;
+    hyko::Scene scene;
+    hyko::EventBus bus;
+    int clicks = 0;
+    hyko::Subscription subscription = bus.Subscribe<hyko::UiClickEvent>([&](const hyko::UiClickEvent&) { clicks += 1; });
+    const hyko::Camera camera = View();
+    const hyko::EntityId slider = AddWidget(scene, "Slider", hyko::UiWidget::Slider, {4.0f, 1.0f});
+    scene.Find(slider)->ui->minValue = 0.0f;
+    scene.Find(slider)->ui->maxValue = 10.0f;
+    scene.Find(slider)->ui->value = 0.0f;
+
+    hyko::ViewportPointer pointer;
+    pointer.over = true;
+    pointer.left = true;
+    pointer.world = {2.0f, 0.0f};
+    scene.Update(0.016f, resources, pointer, nullptr, &camera, &bus);
+    CHECK(std::abs(scene.Find(slider)->ui->value - 10.0f) < 0.01f);
+    CHECK(!scene.Find(slider)->ui->clicked);
+
+    pointer.left = false;
+    scene.Update(0.016f, resources, pointer, nullptr, &camera, &bus);
+    CHECK(scene.Find(slider)->ui->clicked);
+    bus.Dispatch();
+    CHECK(clicks == 1);
+}
+
+void CheckToggle() {
+    hyko::ResourceManager resources;
+    hyko::Scene scene;
+    hyko::ActionMap actions;
+    CHECK(actions.Load(hyko::AssetPath("input.json")));
+    hyko::EventBus bus;
+    const hyko::Camera camera = View();
+    const hyko::EntityId toggle = AddWidget(scene, "Toggle", hyko::UiWidget::Toggle, {2.0f, 1.0f});
+
+    hyko::InputSnapshot click;
+    click.mouse[static_cast<std::size_t>(hyko::MouseButton::Left)] = true;
+    actions.Update(click, bus);
+    hyko::ViewportPointer pointer;
+    pointer.over = true;
+    pointer.world = {0.0f, 0.0f};
+    scene.Update(0.016f, resources, pointer, &actions, &camera, &bus);
+    CHECK(scene.Find(toggle)->ui->checked);
+    CHECK(scene.Find(toggle)->ui->clicked);
+
+    actions.Update({}, bus);
+    scene.Update(0.016f, resources, pointer, &actions, &camera, &bus);
+    pointer.over = true;
+    actions.Update(click, bus);
+    scene.Update(0.016f, resources, pointer, &actions, &camera, &bus);
+    CHECK(!scene.Find(toggle)->ui->checked);
+}
+
+void CheckTextInput() {
+    hyko::ResourceManager resources;
+    hyko::Scene scene;
+    const hyko::Camera camera = View();
+    const hyko::EntityId field = AddWidget(scene, "Field", hyko::UiWidget::TextInput, {4.0f, 1.0f});
+    scene.Find(field)->ui->maxChars = 8;
+
+    hyko::ViewportPointer pointer;
+    pointer.over = true;
+    pointer.left = true;
+    pointer.world = {0.0f, 0.0f};
+    scene.Update(0.016f, resources, pointer, nullptr, &camera, nullptr);
+    CHECK(scene.Find(field)->ui->focused);
+
+    pointer.left = false;
+    pointer.typed = "Hi";
+    scene.Update(0.016f, resources, pointer, nullptr, &camera, nullptr);
+    CHECK(scene.Find(field)->ui->text == "Hi");
+
+    pointer.typed.clear();
+    pointer.keyBackspace = true;
+    scene.Update(0.016f, resources, pointer, nullptr, &camera, nullptr);
+    CHECK(scene.Find(field)->ui->text == "H");
+
+    pointer.keyBackspace = false;
+    pointer.typed = "abcdefg";
+    scene.Update(0.016f, resources, pointer, nullptr, &camera, nullptr);
+    CHECK(scene.Find(field)->ui->text == "Habcdefg");
+}
+
+void CheckScrollHit() {
+    hyko::ResourceManager resources;
+    hyko::Scene scene;
+    const hyko::Camera camera = View();
+    const hyko::EntityId view = AddWidget(scene, "Scroll", hyko::UiWidget::ScrollView, {4.0f, 2.0f});
+    scene.Find(view)->ui->contentSize = {4.0f, 6.0f};
+    const hyko::EntityId child = AddWidget(scene, "Child", hyko::UiWidget::Button, {1.0f, 1.0f}, view);
+    hyko::UiComponent& button = *scene.Find(child)->ui;
+    button.anchorMin = {0.5f, 0.0f};
+    button.anchorMax = {0.5f, 0.0f};
+    button.pivot = {0.5f, 0.0f};
+    button.offset = {0.0f, 0.0f};
+
+    const hyko::Aabb hidden = scene.UiEntityRect(child, camera);
+    CHECK(hidden.max.y < -1.0f);
+
+    hyko::ViewportPointer pointer;
+    pointer.over = true;
+    pointer.left = true;
+    pointer.world = {0.0f, -0.5f};
+    scene.Update(0.016f, resources, pointer, nullptr, &camera, nullptr);
+    CHECK(!scene.Find(child)->ui->clicked);
+
+    pointer.left = false;
+    scene.Update(0.016f, resources, pointer, nullptr, &camera, nullptr);
+    scene.Find(view)->ui->scroll.y = 4.0f;
+    const hyko::Aabb shown = scene.UiEntityRect(child, camera);
+    CHECK(shown.min.y >= -1.01f);
+    CHECK(shown.max.y <= 1.01f);
+
+    pointer.left = true;
+    pointer.world = {0.0f, (shown.min.y + shown.max.y) * 0.5f};
+    scene.Update(0.016f, resources, pointer, nullptr, &camera, nullptr);
+    CHECK(scene.Find(child)->ui->clicked);
+}
+
+void CheckNineSlice() {
+    hyko::Aabb bounds;
+    bounds.min = {0.0f, 0.0f};
+    bounds.max = {100.0f, 40.0f};
+    const std::array<hyko::UiSliceQuad, 9> quads = hyko::BuildNineSlice(
+        bounds,
+        glm::vec4(10.0f, 10.0f, 8.0f, 8.0f),
+        1.0f,
+        100.0f,
+        40.0f,
+        glm::vec2(0.0f),
+        glm::vec2(1.0f));
+    CHECK(std::abs(quads[0].size.x - 10.0f) < 0.01f);
+    CHECK(std::abs(quads[0].size.y - 8.0f) < 0.01f);
+    CHECK(std::abs(quads[4].size.x - 80.0f) < 0.01f);
+    CHECK(std::abs(quads[4].size.y - 24.0f) < 0.01f);
+    CHECK(std::abs(quads[8].size.x - 10.0f) < 0.01f);
+    CHECK(std::abs(quads[0].uvMax.x - 0.1f) < 0.01f);
+    CHECK(std::abs(quads[0].uvMax.y - 0.2f) < 0.01f);
+
+    bounds.max = {10.0f, 10.0f};
+    const std::array<hyko::UiSliceQuad, 9> squeezed = hyko::BuildNineSlice(
+        bounds,
+        glm::vec4(8.0f, 8.0f, 8.0f, 8.0f),
+        1.0f,
+        32.0f,
+        32.0f,
+        glm::vec2(0.0f),
+        glm::vec2(1.0f));
+    CHECK(std::abs(squeezed[0].size.x - 5.0f) < 0.01f);
+    CHECK(std::abs(squeezed[1].size.x) < 0.01f);
+    CHECK(std::abs(squeezed[0].size.y - 5.0f) < 0.01f);
+}
+
+void CheckScreenScale() {
+    hyko::Scene scene;
+    hyko::Camera camera;
+    camera.SetViewport(200, 100);
+    camera.SetProjection(hyko::ProjectionMode::Perspective);
+    camera.SetPosition(glm::vec3(0.0f, 0.0f, 5.0f));
+    camera.SetFovYDegrees(60.0f);
+    camera.SetClipPlanes(0.1f, 100.0f);
+    camera.SetUiScale(hyko::UiScaleMode::Screen);
+    camera.SetUiReference(glm::ivec2(200, 100));
+    camera.SetUiMatch(0.5f);
+
+    const hyko::EntityId widget = AddWidget(scene, "Hud", hyko::UiWidget::Panel, {20.0f, 10.0f});
+    const hyko::Aabb rect = scene.UiEntityRect(widget, camera);
+    CHECK(std::abs(rect.min.x - 90.0f) < 0.01f);
+    CHECK(std::abs(rect.max.x - 110.0f) < 0.01f);
+    CHECK(std::abs(rect.min.y - 45.0f) < 0.01f);
+    CHECK(std::abs(rect.max.y - 55.0f) < 0.01f);
+
+    const hyko::Aabb world = camera.ViewBoundsXY();
+    CHECK(std::abs((world.min.x + world.max.x) * 0.5f) < 1.0f);
+    CHECK(rect.min.x > world.max.x);
+}
+
 void CheckZOrderHitTesting() {
     hyko::ResourceManager resources;
     hyko::Scene scene;
@@ -207,6 +439,14 @@ int main() {
     CheckClickAndSubmit();
     CheckNavigation();
     CheckStretchAndParentLayout();
+    CheckHorizontalLayout();
+    CheckGridLayout();
+    CheckSliderDrag();
+    CheckToggle();
+    CheckTextInput();
+    CheckScrollHit();
+    CheckNineSlice();
+    CheckScreenScale();
     CheckZOrderHitTesting();
     if (g_Failures != 0) {
         std::cerr << g_Failures << " ui checks failed\n";

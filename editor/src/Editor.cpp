@@ -377,8 +377,9 @@ void Editor::RenderScene() {
 
         if (m_ShowUiInViewport && font != nullptr) {
             const hyko::Camera gameView = GameCamera(width, height);
-            m_Renderer.Begin(gameView, false, shaderTime);
-            m_Scene.RenderUi(m_Renderer, *font, gameView, &m_Resources);
+            const hyko::Camera uiView = hyko::MakeUiCamera(gameView);
+            m_Renderer.Begin(uiView, false, shaderTime);
+            m_Scene.RenderUi(m_Renderer, *font, uiView, &m_Resources);
             m_Renderer.End();
         }
     } else {
@@ -418,8 +419,9 @@ void Editor::RenderScene() {
                 pass.height);
             m_DebugRenderer.Draw(m_Scripts.DebugOverlay(), pass.camera.ViewProjection());
             if (pass.drawUi && font != nullptr) {
-                m_Renderer.Begin(pass.camera, false, shaderTime);
-                m_Scene.RenderUi(m_Renderer, *font, pass.camera, &m_Resources);
+                const hyko::Camera uiView = hyko::MakeUiCamera(pass.camera);
+                m_Renderer.Begin(uiView, false, shaderTime);
+                m_Scene.RenderUi(m_Renderer, *font, uiView, &m_Resources);
                 m_Renderer.End();
             }
         }
@@ -914,11 +916,12 @@ hyko::Camera Editor::GameCamera(int width, int height) const {
     return passes.empty() ? hyko::Camera{} : passes.front().camera;
 }
 
-hyko::ViewportPointer Editor::PlayPointer() const {
+hyko::ViewportPointer Editor::PlayPointer() {
     hyko::ViewportPointer pointer;
     const float viewW = m_ViewportMax.x - m_ViewportMin.x;
     const float viewH = m_ViewportMax.y - m_ViewportMin.y;
     if (!MouseInViewport() || viewW <= 0.0f || viewH <= 0.0f) {
+        m_Window.GetInput().ConsumeText();
         return pointer;
     }
 
@@ -955,12 +958,14 @@ hyko::ViewportPointer Editor::PlayPointer() const {
             pointer.right = m_Window.GetInput().IsMouseButtonPressed(hyko::MouseButton::Right);
             pointer.middle = m_Window.GetInput().IsMouseButtonPressed(hyko::MouseButton::Middle);
             pointer.scrollY = m_PlayScrollY;
+            m_Window.GetInput().ConsumeText();
             return pointer;
         }
         framebufferMouse = sceneLocal;
     }
     if (view != nullptr) {
         pointer.over = view->Contains(height, framebufferMouse);
+        pointer.pixels = framebufferMouse;
         if (pointer.over) {
             view->ScreenToWorld(height, framebufferMouse, pointer.world);
         }
@@ -984,6 +989,17 @@ hyko::ViewportPointer Editor::PlayPointer() const {
             }
         }
         pointer.mouseDelta = glm::vec2(io.MouseDelta.x * scaleX, io.MouseDelta.y * scaleY);
+    }
+    hyko::Input& inputKeys = m_Window.GetInput();
+    const bool typing = ImGui::GetIO().WantTextInput;
+    pointer.typed = inputKeys.ConsumeText();
+    if (typing || !pointer.over) {
+        pointer.typed.clear();
+    }
+    if (pointer.over && !typing) {
+        pointer.keyBackspace = inputKeys.IsKeyPressed(hyko::Key::Backspace);
+        pointer.keyLeft = inputKeys.IsKeyPressed(hyko::Key::Left);
+        pointer.keyRight = inputKeys.IsKeyPressed(hyko::Key::Right);
     }
     return pointer;
 }

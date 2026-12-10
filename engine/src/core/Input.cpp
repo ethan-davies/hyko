@@ -213,6 +213,14 @@ void ScrollCallback(GLFWwindow* window, double xoffset, double yoffset) {
     it->second->OnScroll(xoffset, yoffset);
 }
 
+void CharCallback(GLFWwindow* window, unsigned int codepoint) {
+    const auto it = g_InputByWindow.find(window);
+    if (it == g_InputByWindow.end() || it->second == nullptr) {
+        return;
+    }
+    it->second->OnChar(codepoint);
+}
+
 void KeyCallback(GLFWwindow* window, int key, int scancode, int action, int mods) {
     (void)scancode;
     const auto it = g_InputByWindow.find(window);
@@ -368,6 +376,7 @@ Input::Input(GLFWwindow* window)
     : m_Window(window) {
     g_InputByWindow[m_Window] = this;
     glfwSetScrollCallback(m_Window, ScrollCallback);
+    glfwSetCharCallback(m_Window, CharCallback);
     glfwSetKeyCallback(m_Window, KeyCallback);
     glfwSetMouseButtonCallback(m_Window, MouseButtonCallback);
     glfwSetWindowFocusCallback(m_Window, FocusCallback);
@@ -398,6 +407,10 @@ void Input::RemoveCallbacks() {
     const GLFWkeyfun key = glfwSetKeyCallback(m_Window, nullptr);
     if (key != nullptr && key != KeyCallback) {
         glfwSetKeyCallback(m_Window, key);
+    }
+    const GLFWcharfun chars = glfwSetCharCallback(m_Window, nullptr);
+    if (chars != nullptr && chars != CharCallback) {
+        glfwSetCharCallback(m_Window, chars);
     }
     const GLFWmousebuttonfun mouse = glfwSetMouseButtonCallback(m_Window, nullptr);
     if (mouse != nullptr && mouse != MouseButtonCallback) {
@@ -434,6 +447,12 @@ void Input::ConsumeScroll(double& x, double& y) {
     m_ScrollY = 0.0;
 }
 
+std::string Input::ConsumeText() {
+    std::string out = std::move(m_Typed);
+    m_Typed.clear();
+    return out;
+}
+
 InputSnapshot Input::Capture() const {
     InputSnapshot snapshot;
     for (const NamedKey& entry : kKeys) {
@@ -466,6 +485,27 @@ InputSnapshot Input::Capture() const {
         }
     }
     return snapshot;
+}
+
+void Input::OnChar(unsigned int codepoint) {
+    if (codepoint < 32u || (codepoint >= 0xD800u && codepoint <= 0xDFFFu) || codepoint > 0x10FFFFu) {
+        return;
+    }
+    if (codepoint < 0x80u) {
+        m_Typed.push_back(static_cast<char>(codepoint));
+    } else if (codepoint < 0x800u) {
+        m_Typed.push_back(static_cast<char>(0xC0u | (codepoint >> 6)));
+        m_Typed.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+    } else if (codepoint < 0x10000u) {
+        m_Typed.push_back(static_cast<char>(0xE0u | (codepoint >> 12)));
+        m_Typed.push_back(static_cast<char>(0x80u | ((codepoint >> 6) & 0x3Fu)));
+        m_Typed.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+    } else {
+        m_Typed.push_back(static_cast<char>(0xF0u | (codepoint >> 18)));
+        m_Typed.push_back(static_cast<char>(0x80u | ((codepoint >> 12) & 0x3Fu)));
+        m_Typed.push_back(static_cast<char>(0x80u | ((codepoint >> 6) & 0x3Fu)));
+        m_Typed.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+    }
 }
 
 void Input::OnScroll(double xoffset, double yoffset) {
