@@ -5,6 +5,7 @@
 #include "tools/NativeFileDialog.h"
 
 #include "hyko/AssetPath.h"
+#include "hyko/UserData.h"
 
 #include <imgui.h>
 
@@ -12,7 +13,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -23,6 +23,17 @@
 namespace {
 
 constexpr glm::vec4 kDefaultClearColor{41.0f / 255.0f, 41.0f / 255.0f, 41.0f / 255.0f, 1.0f};
+
+std::filesystem::path UserSaveFile(
+    const std::string& appName,
+    const std::filesystem::path& projectRoot,
+    const std::string& fileName) {
+    const std::filesystem::path base = hyko::UserDataDirectory(appName);
+    if (!base.empty()) {
+        return base / "saves" / fileName;
+    }
+    return projectRoot / "saves" / fileName;
+}
 
 std::filesystem::path WithSceneExtension(std::filesystem::path path) {
     if (LowerExtension(path) != ".hyko") {
@@ -312,12 +323,7 @@ std::filesystem::path Editor::AudioSettingsPath() const {
     if (!m_Project) {
         return {};
     }
-#if defined(_WIN32)
-    if (const char* appData = std::getenv("APPDATA"); appData != nullptr && appData[0] != '\0') {
-        return std::filesystem::path(appData) / "Hyko" / m_Project->Name() / "saves" / "audio-settings.json";
-    }
-#endif
-    return m_Project->Root() / "saves" / "audio-settings.json";
+    return UserSaveFile(m_Project->Name(), m_Project->Root(), "audio-settings.json");
 }
 
 void Editor::TryRestoreProject() {
@@ -436,18 +442,10 @@ void Editor::BindScriptHost() {
         if (!m_Project) {
             return {};
         }
-        const std::string slotName = std::string(slot);
-#if defined(_WIN32)
-        const char* appData = std::getenv("APPDATA");
-        const std::filesystem::path base = appData != nullptr ? std::filesystem::path(appData) : std::filesystem::path();
-        if (!base.empty()) {
-            return base / "Hyko" / m_Project->Name() / "saves" / (slotName + ".save.json");
-        }
-#endif
-        // Fallback when no user-data dir is available.
-        return m_Project->Root() / "saves" / (slotName + ".save.json");
+        return UserSaveFile(m_Project->Name(), m_Project->Root(), std::string(slot) + ".save.json");
     };
     services.audioSettingsPath = [this]() { return AudioSettingsPath(); };
+    services.window = &m_Window;
     m_Scripts.Bind(std::move(services));
 }
 

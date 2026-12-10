@@ -19,6 +19,7 @@
 #include "hyko/Scene.h"
 #include "hyko/SceneSerializer.h"
 #include "hyko/ScriptRuntime.h"
+#include "hyko/UserData.h"
 #include "hyko/Window.h"
 
 #include <glm/vec2.hpp>
@@ -27,7 +28,6 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -49,6 +49,8 @@ struct RuntimeConfig {
     std::string assetPack = "game.pak";
     int width = 1280;
     int height = 720;
+    hyko::DisplayMode displayMode = hyko::DisplayMode::Windowed;
+    std::string icon;
     bool smoke = false;
 };
 
@@ -124,20 +126,35 @@ bool LoadManifest(const std::filesystem::path& root, RuntimeConfig& config) {
                     config.height = h;
                 }
             }
+            if (win.contains("mode") && win["mode"].is_string()) {
+                const std::string mode = win["mode"].get<std::string>();
+                if (mode == "fullscreen") {
+                    config.displayMode = hyko::DisplayMode::Fullscreen;
+                } else if (mode == "borderless") {
+                    config.displayMode = hyko::DisplayMode::Borderless;
+                } else {
+                    config.displayMode = hyko::DisplayMode::Windowed;
+                }
+            }
+            if (win.contains("icon") && win["icon"].is_string()) {
+                config.icon = win["icon"].get<std::string>();
+            }
         }
         return true;
     }
     return false;
 }
 
-std::filesystem::path AudioSettingsFile(const RuntimeConfig& config) {
-#if defined(_WIN32)
-    const char* appData = std::getenv("APPDATA");
-    if (appData != nullptr && appData[0] != '\0') {
-        return std::filesystem::path(appData) / "Hyko" / config.name / "saves" / "audio-settings.json";
+std::filesystem::path SaveFile(const RuntimeConfig& config, const std::string& fileName) {
+    const std::filesystem::path base = hyko::UserDataDirectory(config.name);
+    if (!base.empty()) {
+        return base / "saves" / fileName;
     }
-#endif
-    return config.projectRoot / "saves" / "audio-settings.json";
+    return config.projectRoot / "saves" / fileName;
+}
+
+std::filesystem::path AudioSettingsFile(const RuntimeConfig& config) {
+    return SaveFile(config, "audio-settings.json");
 }
 
 std::filesystem::path FindGameLibrary(const std::filesystem::path& root) {
@@ -176,6 +193,15 @@ public:
             std::error_code packError;
             if (std::filesystem::is_regular_file(pack, packError) && !packError) {
                 hyko::MountAssetPack(pack);
+            }
+        }
+        if (m_Config.displayMode != hyko::DisplayMode::Windowed) {
+            GetWindow().SetDisplayMode(m_Config.displayMode);
+        }
+        if (!m_Config.icon.empty()) {
+            const std::filesystem::path iconPath = ResolveRelative(m_Config.projectRoot, m_Config.icon);
+            if (!GetWindow().SetIcon(iconPath)) {
+                hyko::Warn("Could not load window icon {}", iconPath.generic_string());
             }
         }
         std::error_code error;
@@ -465,17 +491,10 @@ private:
         };
         services.pathFromId = [this](std::string_view id) { return ResolveAsset(id); };
         services.saveSlotPath = [this](std::string_view slot) -> std::filesystem::path {
-            const std::string slotName(slot);
-#if defined(_WIN32)
-            const char* appData = std::getenv("APPDATA");
-            const std::filesystem::path base = appData != nullptr ? std::filesystem::path(appData) : std::filesystem::path();
-            if (!base.empty()) {
-                return base / "Hyko" / m_Config.name / "saves" / (slotName + ".save.json");
-            }
-#endif
-            return m_Config.projectRoot / "saves" / (slotName + ".save.json");
+            return SaveFile(m_Config, std::string(slot) + ".save.json");
         };
         services.audioSettingsPath = [this]() { return AudioSettingsFile(m_Config); };
+        services.window = &GetWindow();
         m_Scripts.Bind(std::move(services));
     }
 
@@ -485,6 +504,8 @@ private:
             return pointer;
         }
         hyko::Input& input = GetWindow().GetInput();
+        const bool captured = GetWindow().CursorLocked();
+        pointer.captured = captured;
         double mouseX = 0.0;
         double mouseY = 0.0;
         input.GetMousePosition(mouseX, mouseY);
@@ -516,7 +537,8 @@ private:
             pointer.keyRight = input.IsKeyPressed(hyko::Key::Right);
         }
         pointer.scrollY = static_cast<float>(scrollY);
-        if (pointer.over && m_HasPointer) {
+        const bool tracking = pointer.over || captured;
+        if (tracking && m_HasPointer) {
             glm::vec2 delta(static_cast<float>(mouseX) - m_LastPointer.x, static_cast<float>(mouseY) - m_LastPointer.y);
             int presentX = 0;
             int presentY = 0;
@@ -529,8 +551,8 @@ private:
             }
             pointer.mouseDelta = delta;
         }
-        m_HasPointer = pointer.over;
-        if (pointer.over) {
+        m_HasPointer = tracking;
+        if (tracking) {
             m_LastPointer = glm::vec2(static_cast<float>(mouseX), static_cast<float>(mouseY));
         }
         return pointer;

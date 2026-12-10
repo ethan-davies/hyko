@@ -167,6 +167,13 @@ hyko_set_warnings(packaging)
 hyko_set_sanitizers(packaging)
 hyko_copy_runtime_dlls(packaging)
 
+add_executable(platform src/Platform.cpp)
+target_link_libraries(platform PRIVATE hyko)
+target_compile_features(platform PRIVATE cxx_std_20)
+hyko_set_warnings(platform)
+hyko_set_sanitizers(platform)
+hyko_copy_runtime_dlls(platform)
+
 add_executable(debug_draw src/DebugDraw.cpp)
 target_link_libraries(debug_draw PRIVATE hyko)
 target_compile_features(debug_draw PRIVATE cxx_std_20)
@@ -198,6 +205,7 @@ set(HYKO_ENGINE_TESTS
     post_process
     debug_draw
     packaging
+    platform
 )
 
 foreach(hyko_test IN LISTS HYKO_ENGINE_TESTS)

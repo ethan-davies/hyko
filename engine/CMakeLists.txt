@@ -23,6 +23,7 @@ add_library(hyko STATIC
     src/core/Input.cpp
     src/core/Log.cpp
     src/core/Progress.cpp
+    src/core/UserData.cpp
     src/core/Window.cpp
     src/map/MapImport.cpp
     src/map/MapLdtk.cpp
@@ -81,6 +82,7 @@ add_library(hyko STATIC
     src/script/ScriptRuntime.cpp
     src/script/ScriptScene.cpp
     src/script/ScriptUi.cpp
+    src/script/ScriptWindow.cpp
     src/third_party/cgltf.c
 )
 

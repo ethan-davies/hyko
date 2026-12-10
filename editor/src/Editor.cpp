@@ -931,10 +931,16 @@ hyko::Camera Editor::GameCamera(int width, int height) const {
 
 hyko::ViewportPointer Editor::PlayPointer() {
     hyko::ViewportPointer pointer;
+    const bool captured = m_Window.CursorLocked();
+    pointer.captured = captured;
+    const ImGuiIO& io = ImGui::GetIO();
     const float viewW = m_ViewportMax.x - m_ViewportMin.x;
     const float viewH = m_ViewportMax.y - m_ViewportMin.y;
     if (!MouseInViewport() || viewW <= 0.0f || viewH <= 0.0f) {
         m_Window.GetInput().ConsumeText();
+        if (captured) {
+            pointer.mouseDelta = glm::vec2(io.MouseDelta.x, io.MouseDelta.y);
+        }
         return pointer;
     }
 
@@ -971,6 +977,9 @@ hyko::ViewportPointer Editor::PlayPointer() {
             pointer.right = m_Window.GetInput().IsMouseButtonPressed(hyko::MouseButton::Right);
             pointer.middle = m_Window.GetInput().IsMouseButtonPressed(hyko::MouseButton::Middle);
             pointer.scrollY = m_PlayScrollY;
+            if (captured) {
+                pointer.mouseDelta = glm::vec2(io.MouseDelta.x, io.MouseDelta.y);
+            }
             m_Window.GetInput().ConsumeText();
             return pointer;
         }
@@ -988,8 +997,7 @@ hyko::ViewportPointer Editor::PlayPointer() {
     pointer.right = input.IsMouseButtonPressed(hyko::MouseButton::Right);
     pointer.middle = input.IsMouseButtonPressed(hyko::MouseButton::Middle);
     pointer.scrollY = m_PlayScrollY;
-    if (pointer.over) {
-        const ImGuiIO& io = ImGui::GetIO();
+    if (pointer.over || captured) {
         float scaleX = static_cast<float>(width) / viewW;
         float scaleY = static_cast<float>(height) / viewH;
         if (m_Scene.PostProcess().pixelScale > 1) {
@@ -1080,6 +1088,10 @@ void Editor::StartPlay() {
     m_PlayScrollY = 0.0f;
     m_Panning = false;
     m_PlaySnapshot = m_Scene;
+    m_Window.GetPosition(m_PlayWindowX, m_PlayWindowY);
+    m_PlayWindowW = m_Window.Width();
+    m_PlayWindowH = m_Window.Height();
+    m_PlayDisplayMode = m_Window.Mode();
     m_PlaySelected = m_Selected;
     m_PlaySelection = m_Selection;
     ClearSelection();
@@ -1133,4 +1145,14 @@ void Editor::StopPlay() {
     m_ActiveHandle = GizmoHandle::None;
     m_PaintButton = -1;
     StoreCheckpoint();
+    m_Window.SetCursorLocked(false);
+    m_Window.SetCursorVisible(true);
+    if (m_PlayWindowW > 0 && m_PlayWindowH > 0) {
+        m_Window.SetWindowedFrame(m_PlayWindowX, m_PlayWindowY, m_PlayWindowW, m_PlayWindowH);
+    }
+    if (m_Window.Mode() != m_PlayDisplayMode) {
+        m_Window.SetDisplayMode(m_PlayDisplayMode);
+    } else if (m_PlayDisplayMode == hyko::DisplayMode::Fullscreen && m_PlayWindowW > 0 && m_PlayWindowH > 0) {
+        m_Window.SetResolution(m_PlayWindowW, m_PlayWindowH);
+    }
 }

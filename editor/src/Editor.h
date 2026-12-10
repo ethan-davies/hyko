@@ -306,6 +306,11 @@ private:
     bool m_Playing = false;
     bool m_Paused = false;
     bool m_StepFrame = false;
+    int m_PlayWindowX = 0;
+    int m_PlayWindowY = 0;
+    int m_PlayWindowW = 0;
+    int m_PlayWindowH = 0;
+    hyko::DisplayMode m_PlayDisplayMode = hyko::DisplayMode::Windowed;
     hyko::Scene m_PlaySnapshot;
     hyko::EntityId m_PlaySelected = hyko::kNullEntity;
     std::vector<hyko::EntityId> m_PlaySelection;

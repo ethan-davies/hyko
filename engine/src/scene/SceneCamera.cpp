@@ -461,8 +461,10 @@ void Scene::UpdateCamera3D(float dt, const PhysicsWorld3D* physics) {
         ctrl.pitchDegrees = std::clamp(ctrl.pitchDegrees, pitchMin, pitchMax);
         ctrl.distance = std::clamp(ctrl.distance, distanceMin, distanceMax);
 
-        const bool look = ctrl.mouseLook && m_Pointer.over &&
-            (ctrl.mode == Camera3DMode::FirstPerson || !ctrl.requireRightMouse || m_Pointer.right);
+        const bool look = ctrl.mouseLook &&
+            (m_Pointer.captured ||
+             (m_Pointer.over &&
+              (ctrl.mode == Camera3DMode::FirstPerson || !ctrl.requireRightMouse || m_Pointer.right)));
         if (look) {
             ctrl.yawDegrees += m_Pointer.mouseDelta.x * ctrl.mouseSensitivity;
             ctrl.pitchDegrees = std::clamp(ctrl.pitchDegrees + m_Pointer.mouseDelta.y * ctrl.mouseSensitivity, pitchMin, pitchMax);

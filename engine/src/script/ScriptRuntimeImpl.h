@@ -809,6 +809,17 @@ struct ScriptRuntime::Impl {
     void StopParticles(EntityId id);
     void BurstParticles(EntityId id, int count);
 
+    void SetDisplayMode(int mode);
+    int DisplayModeValue() const;
+    void SetResolution(int width, int height);
+    int WindowWidth() const;
+    int WindowHeight() const;
+    int SetWindowIcon(const char* path);
+    void SetCursorVisible(int visible);
+    int CursorVisible() const;
+    void SetCursorLocked(int locked);
+    int CursorLocked() const;
+
     void EmitEvent(const char* name, const char* payload);
     int GetScriptField(EntityId id, const char* behavior, const char* field, HykoValue* out);
     int SetScriptField(EntityId id, const char* behavior, const char* field, const HykoValue* value);

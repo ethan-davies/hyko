@@ -613,10 +613,14 @@ void OpenUnixPath(const std::filesystem::path& path) {
 }
 
 void RevealUnixPath(const std::filesystem::path& path) {
-    const std::string quoted = ShellQuote(path.string());
 #if defined(__APPLE__)
-    std::system(("open " + quoted).c_str());
+    const std::string quoted = ShellQuote(path.string());
+    std::system(("open -R " + quoted).c_str());
 #else
+    std::error_code error;
+    const bool directory = std::filesystem::is_directory(path, error) && !error;
+    const std::filesystem::path target = directory || path.parent_path().empty() ? path : path.parent_path();
+    const std::string quoted = ShellQuote(target.string());
     std::system(("xdg-open " + quoted).c_str());
 #endif
 }

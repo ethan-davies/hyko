@@ -1,6 +1,7 @@
 #pragma once
 
 #include "hyko/Audio.h"
+#include "hyko/Display.h"
 #include "hyko/EntityId.h"
 
 // Game code includes this header and nothing else from the engine. The game
@@ -769,6 +770,18 @@ struct HykoHost {
     int (*loadSceneAsync)(void* user, const char* id) = nullptr;
     float (*sceneLoadProgress)(void* user) = nullptr;
     const char* (*sceneLoadStatus)(void* user) = nullptr;
+    // Window and cursor. Appended so older hosts leave these null.
+    // Display mode values match DisplayMode. Icon path is an asset id; empty clears it.
+    void (*setDisplayMode)(void* user, int mode) = nullptr;
+    int (*displayMode)(void* user) = nullptr;
+    void (*setResolution)(void* user, int width, int height) = nullptr;
+    int (*windowWidth)(void* user) = nullptr;
+    int (*windowHeight)(void* user) = nullptr;
+    int (*setWindowIcon)(void* user, const char* path) = nullptr;
+    void (*setCursorVisible)(void* user, int visible) = nullptr;
+    int (*cursorVisible)(void* user) = nullptr;
+    void (*setCursorLocked)(void* user, int locked) = nullptr;
+    int (*cursorLocked)(void* user) = nullptr;
 };
 
 struct HykoContact2D {
@@ -1151,6 +1164,21 @@ public:
     float TimeScale() const;
     // Values below 0, and non-finite values, become 0. 0 pauses scaled time. 1 is normal speed.
     void SetTimeScale(float scale) const;
+
+    // Fullscreen changes the monitor video mode. Borderless covers the desktop mode.
+    void SetDisplayMode(DisplayMode mode) const;
+    DisplayMode GetDisplayMode() const;
+    // Ignored when either size is below 1. Borderless keeps the monitor size until windowed mode.
+    void SetResolution(int width, int height) const;
+    int WindowWidth() const;
+    int WindowHeight() const;
+    // Asset id, resolved like other files. An empty path clears the icon. False when the image cannot be loaded.
+    bool SetWindowIcon(std::string_view path) const;
+    void SetCursorVisible(bool visible) const;
+    bool CursorVisible() const;
+    // Hides the cursor and reports mouse motion while it is outside the view.
+    void SetCursorLocked(bool locked) const;
+    bool CursorLocked() const;
     // Cover the screen. Progress moves with unscaled time, including during hit-stop.
     void FadeOut(float seconds, Vec3 color) const;
     // Reveal the screen. Starts covered and clears over `seconds`.
@@ -2891,6 +2919,80 @@ inline void Context::SetTimeScale(float scale) const {
     if (m_Host != nullptr && m_Host->setTimeScale != nullptr) {
         m_Host->setTimeScale(m_Host->user, scale);
     }
+}
+
+inline void Context::SetDisplayMode(DisplayMode mode) const {
+    if (m_Host != nullptr && m_Host->setDisplayMode != nullptr) {
+        m_Host->setDisplayMode(m_Host->user, static_cast<int>(mode));
+    }
+}
+
+inline DisplayMode Context::GetDisplayMode() const {
+    if (m_Host == nullptr || m_Host->displayMode == nullptr) {
+        return DisplayMode::Windowed;
+    }
+    const int mode = m_Host->displayMode(m_Host->user);
+    if (mode == static_cast<int>(DisplayMode::Fullscreen)) {
+        return DisplayMode::Fullscreen;
+    }
+    if (mode == static_cast<int>(DisplayMode::Borderless)) {
+        return DisplayMode::Borderless;
+    }
+    return DisplayMode::Windowed;
+}
+
+inline void Context::SetResolution(int width, int height) const {
+    if (m_Host != nullptr && m_Host->setResolution != nullptr) {
+        m_Host->setResolution(m_Host->user, width, height);
+    }
+}
+
+inline int Context::WindowWidth() const {
+    if (m_Host == nullptr || m_Host->windowWidth == nullptr) {
+        return 0;
+    }
+    return m_Host->windowWidth(m_Host->user);
+}
+
+inline int Context::WindowHeight() const {
+    if (m_Host == nullptr || m_Host->windowHeight == nullptr) {
+        return 0;
+    }
+    return m_Host->windowHeight(m_Host->user);
+}
+
+inline bool Context::SetWindowIcon(std::string_view path) const {
+    if (m_Host == nullptr || m_Host->setWindowIcon == nullptr) {
+        return false;
+    }
+    const std::string text(path);
+    return m_Host->setWindowIcon(m_Host->user, text.c_str()) != 0;
+}
+
+inline void Context::SetCursorVisible(bool visible) const {
+    if (m_Host != nullptr && m_Host->setCursorVisible != nullptr) {
+        m_Host->setCursorVisible(m_Host->user, visible ? 1 : 0);
+    }
+}
+
+inline bool Context::CursorVisible() const {
+    if (m_Host == nullptr || m_Host->cursorVisible == nullptr) {
+        return true;
+    }
+    return m_Host->cursorVisible(m_Host->user) != 0;
+}
+
+inline void Context::SetCursorLocked(bool locked) const {
+    if (m_Host != nullptr && m_Host->setCursorLocked != nullptr) {
+        m_Host->setCursorLocked(m_Host->user, locked ? 1 : 0);
+    }
+}
+
+inline bool Context::CursorLocked() const {
+    if (m_Host == nullptr || m_Host->cursorLocked == nullptr) {
+        return false;
+    }
+    return m_Host->cursorLocked(m_Host->user) != 0;
 }
 
 inline void Context::FadeOut(float seconds, Vec3 color) const {

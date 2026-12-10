@@ -1,3 +1,7 @@
+#if !defined(_WIN32) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+
 #include "tools/ScriptBuild.h"
 
 #include "hyko/Log.h"
@@ -19,12 +23,16 @@
 #endif
 #include <windows.h>
 #else
+#include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+extern char** environ;
 #endif
 
 namespace {
 
+#if defined(_WIN32)
 std::wstring Widen(std::string_view text) {
     return std::filesystem::path(std::string(text)).wstring();
 }
@@ -40,18 +48,26 @@ std::wstring Quote(const std::wstring& text) {
     out += L'"';
     return out;
 }
-
-#if !defined(_WIN32)
-std::string QuoteNarrow(const std::string& text) {
-    std::string out = "\"";
-    for (char character : text) {
-        if (character == '"') {
-            out += '\\';
+#else
+std::string ShellQuote(const std::string& text) {
+    std::string quoted = "'";
+    for (const char character : text) {
+        if (character == '\'') {
+            quoted += "'\\''";
+        } else {
+            quoted += character;
         }
-        out += character;
     }
-    out += '"';
-    return out;
+    quoted += "'";
+    return quoted;
+}
+
+int SpawnSetDirectory(posix_spawn_file_actions_t* actions, const char* path) {
+#if defined(__APPLE__) || defined(__GLIBC__)
+    return posix_spawn_file_actions_addchdir_np(actions, path);
+#else
+    return posix_spawn_file_actions_addchdir(actions, path);
+#endif
 }
 #endif
 
@@ -152,24 +168,29 @@ int RunProcess(const std::string& command, const std::filesystem::path& director
     if (pipe(pipes) != 0) {
         return 1;
     }
-    const pid_t pid = fork();
-    if (pid < 0) {
+    posix_spawn_file_actions_t actions;
+    if (posix_spawn_file_actions_init(&actions) != 0) {
         close(pipes[0]);
         close(pipes[1]);
         return 1;
     }
-    if (pid == 0) {
-        dup2(pipes[1], STDOUT_FILENO);
-        dup2(pipes[1], STDERR_FILENO);
-        close(pipes[0]);
-        close(pipes[1]);
-        if (!directory.empty()) {
-            chdir(directory.c_str());
-        }
-        execl("/bin/sh", "sh", "-c", command.c_str(), static_cast<char*>(nullptr));
-        _exit(127);
+    bool ready = posix_spawn_file_actions_adddup2(&actions, pipes[1], STDOUT_FILENO) == 0;
+    ready = ready && posix_spawn_file_actions_adddup2(&actions, pipes[1], STDERR_FILENO) == 0;
+    ready = ready && posix_spawn_file_actions_addclose(&actions, pipes[0]) == 0;
+    ready = ready && posix_spawn_file_actions_addclose(&actions, pipes[1]) == 0;
+    if (!directory.empty()) {
+        ready = ready && SpawnSetDirectory(&actions, directory.c_str()) == 0;
     }
+    std::string mutableCommand = command;
+    char* argv[] = {const_cast<char*>("sh"), const_cast<char*>("-c"), mutableCommand.data(), nullptr};
+    pid_t pid = 0;
+    const int spawned = ready ? posix_spawn(&pid, "/bin/sh", &actions, nullptr, argv, environ) : 1;
+    posix_spawn_file_actions_destroy(&actions);
     close(pipes[1]);
+    if (!ready || spawned != 0) {
+        close(pipes[0]);
+        return 1;
+    }
     std::string pending;
     char buffer[512];
     while (true) {
@@ -513,24 +534,24 @@ int ScriptBuild::Run(const std::filesystem::path& scriptsDir, bool forceConfigur
     return RunProcess(buildCommand, scriptsDir, [this](const std::string& line) { Push(line); });
 #else
     if (needConfigure) {
-        std::string configure = "cmake -S " + QuoteNarrow(scriptsDir.string()) + " -B " + QuoteNarrow(build.string()) + " -G " +
-            QuoteNarrow(HYKO_GENERATOR);
+        std::string configure = "cmake -S " + ShellQuote(scriptsDir.string()) + " -B " + ShellQuote(build.string()) + " -G " +
+            ShellQuote(HYKO_GENERATOR);
 #if !HYKO_MULTI_CONFIG
-        configure += " -DCMAKE_BUILD_TYPE=" + QuoteNarrow(HYKO_BUILD_CONFIG);
+        configure += " -DCMAKE_BUILD_TYPE=" + ShellQuote(HYKO_BUILD_CONFIG);
 #endif
-        configure += " -DCMAKE_C_COMPILER=" + QuoteNarrow(HYKO_C_COMPILER);
-        configure += " -DCMAKE_CXX_COMPILER=" + QuoteNarrow(HYKO_CXX_COMPILER);
-        configure += " -DHYKO_INCLUDE_DIR=" + QuoteNarrow(HYKO_INCLUDE_DIR);
-        configure += " -DHYKO_SANITIZE=" + QuoteNarrow(sanitize);
+        configure += " -DCMAKE_C_COMPILER=" + ShellQuote(HYKO_C_COMPILER);
+        configure += " -DCMAKE_CXX_COMPILER=" + ShellQuote(HYKO_CXX_COMPILER);
+        configure += " -DHYKO_INCLUDE_DIR=" + ShellQuote(HYKO_INCLUDE_DIR);
+        configure += " -DHYKO_SANITIZE=" + ShellQuote(sanitize);
         Push("cmake configure");
         const int configured = RunProcess(configure, scriptsDir, [this](const std::string& line) { Push(line); });
         if (configured != 0) {
             return configured;
         }
     }
-    std::string buildCommand = "cmake --build " + QuoteNarrow(build.string());
+    std::string buildCommand = "cmake --build " + ShellQuote(build.string());
 #if HYKO_MULTI_CONFIG
-    buildCommand += " --config " + QuoteNarrow(HYKO_BUILD_CONFIG);
+    buildCommand += " --config " + ShellQuote(HYKO_BUILD_CONFIG);
 #endif
     Push("cmake --build");
     return RunProcess(buildCommand, scriptsDir, [this](const std::string& line) { Push(line); });

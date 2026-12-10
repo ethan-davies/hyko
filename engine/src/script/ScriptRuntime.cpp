@@ -417,6 +417,16 @@ void ScriptRuntime::Impl::BuildHost() {
     host.setUiChecked = [](void* user, EntityId id, int checked) { static_cast<Impl*>(user)->SetUiChecked(id, checked); };
     host.getUiScroll = [](void* user, EntityId id, HykoVec2* out) { static_cast<Impl*>(user)->GetUiScroll(id, out); };
     host.setUiScroll = [](void* user, EntityId id, const HykoVec2* value) { static_cast<Impl*>(user)->SetUiScroll(id, value); };
+    host.setDisplayMode = [](void* user, int mode) { static_cast<Impl*>(user)->SetDisplayMode(mode); };
+    host.displayMode = [](void* user) { return static_cast<Impl*>(user)->DisplayModeValue(); };
+    host.setResolution = [](void* user, int width, int height) { static_cast<Impl*>(user)->SetResolution(width, height); };
+    host.windowWidth = [](void* user) { return static_cast<Impl*>(user)->WindowWidth(); };
+    host.windowHeight = [](void* user) { return static_cast<Impl*>(user)->WindowHeight(); };
+    host.setWindowIcon = [](void* user, const char* path) { return static_cast<Impl*>(user)->SetWindowIcon(path); };
+    host.setCursorVisible = [](void* user, int visible) { static_cast<Impl*>(user)->SetCursorVisible(visible); };
+    host.cursorVisible = [](void* user) { return static_cast<Impl*>(user)->CursorVisible(); };
+    host.setCursorLocked = [](void* user, int locked) { static_cast<Impl*>(user)->SetCursorLocked(locked); };
+    host.cursorLocked = [](void* user) { return static_cast<Impl*>(user)->CursorLocked(); };
 }
 
 

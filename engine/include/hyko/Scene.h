@@ -119,9 +119,11 @@ struct ViewportPointer {
     bool right = false;
     bool middle = false;
     float scrollY = 0.0f;
-    // Framebuffer pixels since the previous sample. Zero when the cursor is not over the view.
-    // Y grows downward.
+    // Framebuffer pixels since the previous sample. Zero when the cursor is not over the view
+    // and the cursor is not captured. Y grows downward.
     glm::vec2 mouseDelta{0.0f, 0.0f};
+    // True while the OS cursor is locked. Look still receives mouseDelta when the cursor is outside the view.
+    bool captured = false;
     // Framebuffer pixels, top-left origin. Valid while `over` is true.
     glm::vec2 pixels{0.0f, 0.0f};
     // UTF-8 inserted this frame. Backspace and arrows are level state; the scene edges them.

@@ -194,6 +194,16 @@ Formatted with `std::format` and printed to the Editor Console:
 
 The editor viewport toolbar can **Pause** play mode and **Step** a single `1/60` s frame. Editor pause freezes the whole simulation, including UI. `SetTimeScale(0)` does not: scripts still receive `OnUpdate` and can animate from `UnscaledDeltaTime()`.
 
+### Window and cursor
+`game.json` can start the runtime with `window.mode` set to `windowed`, `fullscreen`, or `borderless`, and `window.icon` set to a project-relative image. Scripts can change the same things while running. Stopping play in the editor restores the editor window and shows the cursor again.
+
+- `void SetDisplayMode(DisplayMode mode)` / `DisplayMode GetDisplayMode()` — `Windowed`, `Fullscreen` (exclusive video mode), or `Borderless` (undecorated window over the desktop resolution).
+- `void SetResolution(int width, int height)` — window size, or the exclusive video mode. Sizes below 1 are ignored. Borderless stays on the monitor and applies the size when the game returns to a window.
+- `int WindowWidth()` / `int WindowHeight()` — current client size in screen pixels.
+- `bool SetWindowIcon(std::string_view path)` — loads an image asset. An empty path clears the icon. False when the file cannot be read.
+- `void SetCursorVisible(bool visible)` / `bool CursorVisible()`
+- `void SetCursorLocked(bool locked)` / `bool CursorLocked()` — lock hides the cursor and keeps mouse look working when the pointer leaves the view. Unlock restores the visibility flag.
+
 ### Timers, easing, and other scripts
 Timers use scaled `OnUpdate` time, so hit-stop and time scale `0` pause them. `After(0)` runs on the next `OnUpdate`, not during the call that scheduled it. A callback can schedule more work without running it in the same tick. Destroying the behavior drops its timers.
 
@@ -366,7 +376,7 @@ Key-value player progress stored in JSON save slots:
 - `void SetProgressFloat(key, float)` / `float ProgressFloat(key, fallback)`
 - `void SetProgressVec2(key, Vec2)` / `Vec2 ProgressVec2(key, fallback)`
 - `void SetProgressString(key, std::string_view)` / `std::string ProgressString(key, fallback)`
-- `bool SaveGame(std::string_view slot)` — writes progress to `<user-data>/Hyko/<project>/saves/<slot>.save.json`.
+- `bool SaveGame(std::string_view slot)` — writes progress to `<user-data>/Hyko/<project>/saves/<slot>.save.json`. User data is `%APPDATA%` on Windows, `~/Library/Application Support` on macOS, and `$XDG_DATA_HOME` (or `~/.local/share`) on Linux. If that directory cannot be resolved, the file is written under the project `saves/` folder instead.
 - `bool LoadGame(std::string_view slot)` — loads progress from that slot.
 
 ### Custom Script Events

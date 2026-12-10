@@ -21,6 +21,7 @@ class EventBus;
 class PhysicsWorld;
 class PhysicsWorld3D;
 class ResourceManager;
+class Window;
 
 // Loads a game shared library, keeps behavior instances off the scene, and
 // calls them during play. Scene copies stay free of pointers into the library.
@@ -46,6 +47,8 @@ public:
         std::function<std::filesystem::path(std::string_view slot)> saveSlotPath;
         // Full path of the mix file used by settings menus. Empty skips save and load.
         std::function<std::filesystem::path()> audioSettingsPath;
+        // Display, icon, and cursor calls. Null leaves those script calls as no-ops.
+        Window* window = nullptr;
     };
 
     ScriptRuntime();

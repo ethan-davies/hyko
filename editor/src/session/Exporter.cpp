@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <fstream>
 #include <string>
@@ -24,6 +25,8 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#else
+#include <sys/wait.h>
 #endif
 
 namespace {
@@ -78,22 +81,45 @@ int RunCommand(const std::wstring& command, const std::filesystem::path& directo
     return static_cast<int>(code);
 }
 #else
-std::string QuoteNarrow(const std::string& text) {
-    std::string out = "\"";
-    for (char ch : text) {
-        if (ch == '"') {
-            out += '\\';
+std::string ShellQuote(const std::string& text) {
+    std::string quoted = "'";
+    for (const char character : text) {
+        if (character == '\'') {
+            quoted += "'\\''";
+        } else {
+            quoted += character;
         }
-        out += ch;
     }
-    out += '"';
-    return out;
+    quoted += "'";
+    return quoted;
 }
 
-int RunCommand(const std::string& command) {
-    return std::system(command.c_str());
+int RunCommand(const std::string& command, const std::filesystem::path& directory) {
+    std::string full = command;
+    if (!directory.empty()) {
+        full = "cd " + ShellQuote(directory.string()) + " && " + command;
+    }
+    const int status = std::system(full.c_str());
+    if (status < 0) {
+        return 1;
+    }
+    if (WIFEXITED(status)) {
+        return WEXITSTATUS(status);
+    }
+    return 1;
 }
 #endif
+
+bool SharedLibraryFile(const std::filesystem::path& path) {
+    std::string name = path.filename().string();
+    for (char& character : name) {
+        character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+    }
+    if (name.ends_with(".dll") || name.ends_with(".dylib")) {
+        return true;
+    }
+    return name.ends_with(".so") || name.find(".so.") != std::string::npos;
+}
 
 bool CopyDirectoryContents(const std::filesystem::path& src, const std::filesystem::path& dst, std::string& errorOut) {
     std::error_code error;
@@ -316,25 +342,25 @@ bool BuildScriptsRelease(const std::filesystem::path& scriptsDir, std::filesyste
         return false;
     }
 #else
-    std::string configure = "cmake -S " + QuoteNarrow(scriptsDir.string()) +
-        " -B " + QuoteNarrow(buildDir.string()) +
-        " -G " + QuoteNarrow(HYKO_GENERATOR);
+    std::string configure = "cmake -S " + ShellQuote(scriptsDir.string()) +
+        " -B " + ShellQuote(buildDir.string()) +
+        " -G " + ShellQuote(HYKO_GENERATOR);
 #if !HYKO_MULTI_CONFIG
     configure += " -DCMAKE_BUILD_TYPE=Release";
 #endif
-    configure += " -DCMAKE_C_COMPILER=" + QuoteNarrow(HYKO_C_COMPILER);
-    configure += " -DCMAKE_CXX_COMPILER=" + QuoteNarrow(HYKO_CXX_COMPILER);
-    configure += " -DHYKO_INCLUDE_DIR=" + QuoteNarrow(HYKO_INCLUDE_DIR);
+    configure += " -DCMAKE_C_COMPILER=" + ShellQuote(HYKO_C_COMPILER);
+    configure += " -DCMAKE_CXX_COMPILER=" + ShellQuote(HYKO_CXX_COMPILER);
+    configure += " -DHYKO_INCLUDE_DIR=" + ShellQuote(HYKO_INCLUDE_DIR);
     configure += " -DHYKO_SANITIZE=OFF";
-    if (RunCommand(configure) != 0) {
+    if (RunCommand(configure, scriptsDir) != 0) {
         errorOut = "Failed to configure scripts in Release mode";
         return false;
     }
-    std::string buildCmd = "cmake --build " + QuoteNarrow(buildDir.string());
+    std::string buildCmd = "cmake --build " + ShellQuote(buildDir.string());
 #if HYKO_MULTI_CONFIG
     buildCmd += " --config Release";
 #endif
-    if (RunCommand(buildCmd) != 0) {
+    if (RunCommand(buildCmd, scriptsDir) != 0) {
         errorOut = "Failed to build scripts in Release mode";
         return false;
     }
@@ -421,8 +447,7 @@ ExportResult ExportGameProject(
         if (!it->is_regular_file()) {
             continue;
         }
-        const std::string ext = it->path().extension().string();
-        if (ext == ".dll" || ext == ".so" || ext == ".dylib") {
+        if (SharedLibraryFile(it->path())) {
             std::filesystem::copy_file(
                 it->path(),
                 exportDir / it->path().filename(),
@@ -530,10 +555,10 @@ void OpenFolderInFileManager(const std::filesystem::path& folder) {
 #if defined(_WIN32)
     ShellExecuteW(nullptr, L"open", folder.wstring().c_str(), nullptr, nullptr, SW_SHOWDEFAULT);
 #elif defined(__APPLE__)
-    const std::string cmd = "open " + QuoteNarrow(folder.string());
+    const std::string cmd = "open " + ShellQuote(folder.string());
     (void)std::system(cmd.c_str());
 #else
-    const std::string cmd = "xdg-open " + QuoteNarrow(folder.string()) + " &";
+    const std::string cmd = "xdg-open " + ShellQuote(folder.string()) + " &";
     (void)std::system(cmd.c_str());
 #endif
 }
