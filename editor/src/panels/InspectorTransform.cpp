@@ -30,17 +30,37 @@ void Editor::DrawInspectorTransform(hyko::Entity* entity) {
             const SectionMenu menu = DrawSectionHeader("Transform", false);
             if (menu.open) {
                 hyko::TransformComponent& transform = *entity->transform;
+                if (m_Selection.size() > 1) {
+                    ImGui::TextDisabled("Edits apply to every selected entity.");
+                }
                 struct EulerDrag {
                     hyko::EntityId entity = hyko::kNullEntity;
                     float degrees[3] = {};
                     bool active = false;
                 };
                 static EulerDrag euler;
+                const glm::vec3 positionBefore = transform.position;
+                const glm::quat rotationBefore = transform.rotation;
+                const glm::vec3 scaleBefore = transform.scale;
+                bool batchReset = false;
                 if (menu.reset) {
+                    batchReset = true;
                     transform.position = glm::vec3(0.0f);
                     transform.rotation = glm::quat{1.0f, 0.0f, 0.0f, 0.0f};
                     transform.scale = glm::vec3(1.0f);
                     euler.active = false;
+                    for (hyko::EntityId target : GizmoTargets()) {
+                        if (target == entity->id) {
+                            continue;
+                        }
+                        hyko::Entity* other = m_Scene.Find(target);
+                        if (other == nullptr || !other->transform) {
+                            continue;
+                        }
+                        other->transform->position = glm::vec3(0.0f);
+                        other->transform->rotation = glm::quat{1.0f, 0.0f, 0.0f, 0.0f};
+                        other->transform->scale = glm::vec3(1.0f);
+                    }
                 }
                 if (euler.entity != entity->id || !euler.active) {
                     const glm::vec3 radians = glm::eulerAngles(transform.rotation);
@@ -67,6 +87,9 @@ void Editor::DrawInspectorTransform(hyko::Entity* entity) {
                     const float value =
                         scaleEdit.z ? transform.scale.z : (scaleEdit.y ? transform.scale.y : transform.scale.x);
                     transform.scale = glm::vec3(value);
+                }
+                if (!batchReset) {
+                    ApplyBatchInspectorTransform(entity->id, positionBefore, rotationBefore, scaleBefore);
                 }
             }
             ImGui::PopID();

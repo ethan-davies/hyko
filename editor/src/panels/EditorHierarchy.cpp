@@ -3,6 +3,7 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <cfloat>
 #include <cstdio>
 #include <cstring>
@@ -31,14 +32,229 @@ bool CanDropEntity(const hyko::Scene& scene, hyko::EntityId dragged, hyko::Entit
     return true;
 }
 
+void MoveHierarchyEntities(
+    hyko::Scene& scene,
+    const std::vector<hyko::EntityId>& moving,
+    hyko::EntityId target,
+    int kind) {
+    const hyko::Entity* sibling = scene.Find(target);
+    hyko::EntityId newParent = target;
+    if (kind != 1 && sibling != nullptr) {
+        newParent = sibling->parent;
+    }
+
+    std::vector<hyko::EntityId> allowed;
+    allowed.reserve(moving.size());
+    for (hyko::EntityId id : moving) {
+        if (id == target || !CanDropEntity(scene, id, newParent)) {
+            continue;
+        }
+        allowed.push_back(id);
+    }
+
+    if (kind == 1) {
+        for (hyko::EntityId id : allowed) {
+            scene.MoveToEnd(id, target);
+        }
+        return;
+    }
+
+    for (auto it = allowed.rbegin(); it != allowed.rend(); ++it) {
+        if (kind == 0) {
+            scene.MoveBefore(*it, target);
+        } else {
+            scene.MoveAfter(*it, target);
+        }
+    }
+}
+
 }  // namespace
+
+bool Editor::IsSelected(hyko::EntityId id) const {
+    return std::find(m_Selection.begin(), m_Selection.end(), id) != m_Selection.end();
+}
+
+void Editor::SelectOnly(hyko::EntityId id) {
+    m_Selection.clear();
+    if (id != hyko::kNullEntity && m_Scene.Find(id) != nullptr) {
+        m_Selection.push_back(id);
+        m_Selected = id;
+        return;
+    }
+    m_Selected = hyko::kNullEntity;
+}
+
+void Editor::AddSelected(hyko::EntityId id) {
+    if (id == hyko::kNullEntity || m_Scene.Find(id) == nullptr) {
+        return;
+    }
+    if (!IsSelected(id)) {
+        m_Selection.push_back(id);
+    }
+    m_Selected = id;
+}
+
+void Editor::ToggleSelected(hyko::EntityId id) {
+    if (id == hyko::kNullEntity || m_Scene.Find(id) == nullptr) {
+        return;
+    }
+    const auto it = std::find(m_Selection.begin(), m_Selection.end(), id);
+    if (it == m_Selection.end()) {
+        m_Selection.push_back(id);
+        m_Selected = id;
+        return;
+    }
+    m_Selection.erase(it);
+    if (m_Selected == id) {
+        m_Selected = m_Selection.empty() ? hyko::kNullEntity : m_Selection.back();
+    }
+}
+
+void Editor::SetSelection(std::vector<hyko::EntityId> ids, hyko::EntityId primary) {
+    m_Selection.clear();
+    m_Selection.reserve(ids.size());
+    for (hyko::EntityId id : ids) {
+        if (id == hyko::kNullEntity || m_Scene.Find(id) == nullptr || IsSelected(id)) {
+            continue;
+        }
+        m_Selection.push_back(id);
+    }
+    if (primary != hyko::kNullEntity && IsSelected(primary)) {
+        m_Selected = primary;
+    } else if (!m_Selection.empty()) {
+        m_Selected = m_Selection.back();
+    } else {
+        m_Selected = hyko::kNullEntity;
+    }
+}
+
+void Editor::ClearSelection() {
+    m_Selection.clear();
+    m_Selected = hyko::kNullEntity;
+}
+
+void Editor::PruneSelection() {
+    std::vector<hyko::EntityId> live;
+    live.reserve(m_Selection.size());
+    for (hyko::EntityId id : m_Selection) {
+        if (m_Scene.Find(id) != nullptr) {
+            live.push_back(id);
+        }
+    }
+    m_Selection = std::move(live);
+    if (m_Scene.Find(m_Selected) == nullptr) {
+        m_Selected = m_Selection.empty() ? hyko::kNullEntity : m_Selection.back();
+    }
+}
+
+void Editor::ReconcileSelection() {
+    PruneSelection();
+    if (m_Selected == hyko::kNullEntity) {
+        m_Selection.clear();
+        return;
+    }
+    if (!IsSelected(m_Selected)) {
+        m_Selection.clear();
+        m_Selection.push_back(m_Selected);
+    }
+}
+
+void Editor::SelectRange(hyko::EntityId from, hyko::EntityId to) {
+    std::vector<hyko::EntityId> order;
+    const auto walk = [&](auto& self, hyko::EntityId id) -> void {
+        order.push_back(id);
+        for (hyko::EntityId child : m_Scene.Children(id)) {
+            self(self, child);
+        }
+    };
+    for (hyko::EntityId root : m_Scene.Children(hyko::kNullEntity)) {
+        walk(walk, root);
+    }
+
+    const auto fromIt = std::find(order.begin(), order.end(), from);
+    const auto toIt = std::find(order.begin(), order.end(), to);
+    if (fromIt == order.end() || toIt == order.end()) {
+        SelectOnly(to);
+        return;
+    }
+    if (toIt < fromIt) {
+        m_Selection.assign(toIt, fromIt + 1);
+    } else {
+        m_Selection.assign(fromIt, toIt + 1);
+    }
+    m_Selected = to;
+}
+
+std::vector<hyko::EntityId> Editor::SelectionRoots() const {
+    std::vector<hyko::EntityId> roots;
+    for (hyko::EntityId id : m_Selection) {
+        const hyko::Entity* entity = m_Scene.Find(id);
+        if (entity == nullptr) {
+            continue;
+        }
+        bool nested = false;
+        hyko::EntityId parent = entity->parent;
+        while (parent != hyko::kNullEntity) {
+            if (IsSelected(parent)) {
+                nested = true;
+                break;
+            }
+            const hyko::Entity* parentEntity = m_Scene.Find(parent);
+            if (parentEntity == nullptr) {
+                break;
+            }
+            parent = parentEntity->parent;
+        }
+        if (!nested) {
+            roots.push_back(id);
+        }
+    }
+    return roots;
+}
+
+std::vector<hyko::EntityId> Editor::GizmoTargets() const {
+    const auto ancestorOfSelected = [&](hyko::EntityId id) {
+        if (id == m_Selected) {
+            return false;
+        }
+        const hyko::Entity* selected = m_Scene.Find(m_Selected);
+        hyko::EntityId parent = selected != nullptr ? selected->parent : hyko::kNullEntity;
+        while (parent != hyko::kNullEntity) {
+            if (parent == id) {
+                return true;
+            }
+            const hyko::Entity* parentEntity = m_Scene.Find(parent);
+            if (parentEntity == nullptr) {
+                break;
+            }
+            parent = parentEntity->parent;
+        }
+        return false;
+    };
+
+    std::vector<hyko::EntityId> targets;
+    for (hyko::EntityId id : SelectionRoots()) {
+        if (ancestorOfSelected(id)) {
+            continue;
+        }
+        targets.push_back(id);
+    }
+    if (m_Selected != hyko::kNullEntity &&
+        std::find(targets.begin(), targets.end(), m_Selected) == targets.end()) {
+        const hyko::Entity* entity = m_Scene.Find(m_Selected);
+        if (entity != nullptr && entity->transform) {
+            targets.push_back(m_Selected);
+        }
+    }
+    return targets;
+}
 
 void Editor::DrawHierarchy() {
     ImGui::Begin("Hierarchy");
 
     if (!m_Playing && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput &&
         ImGui::IsKeyPressed(ImGuiKey_Delete)) {
-        DestroyEntity(m_Selected);
+        DestroySelection();
     }
 
     if (!m_Playing) {
@@ -91,7 +307,17 @@ void Editor::DrawHierarchy() {
             if (payload != nullptr && payload->DataSize == static_cast<int>(sizeof(hyko::EntityId)) && payload->IsDelivery()) {
                 hyko::EntityId dragged = hyko::kNullEntity;
                 std::memcpy(&dragged, payload->Data, sizeof(dragged));
-                m_Scene.MoveToEnd(dragged, hyko::kNullEntity);
+                std::vector<hyko::EntityId> moving;
+                if (IsSelected(dragged)) {
+                    moving = SelectionRoots();
+                } else {
+                    moving.push_back(dragged);
+                }
+                for (hyko::EntityId id : moving) {
+                    if (CanDropEntity(m_Scene, id, hyko::kNullEntity)) {
+                        m_Scene.MoveToEnd(id, hyko::kNullEntity);
+                    }
+                }
             }
             ImGui::EndDragDropTarget();
         }
@@ -113,7 +339,7 @@ void Editor::DrawHierarchyNode(hyko::EntityId id) {
 
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth |
         ImGuiTreeNodeFlags_DefaultOpen;
-    if (m_Selected == id) {
+    if (id == m_Selected || IsSelected(id)) {
         flags |= ImGuiTreeNodeFlags_Selected;
     }
     if (children.empty()) {
@@ -134,7 +360,14 @@ void Editor::DrawHierarchyNode(hyko::EntityId id) {
     }
 
     if (!m_Playing && ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) {
-        m_Selected = id;
+        const ImGuiIO& io = ImGui::GetIO();
+        if (io.KeyShift && m_Selected != hyko::kNullEntity) {
+            SelectRange(m_Selected, id);
+        } else if (io.KeyCtrl) {
+            ToggleSelected(id);
+        } else {
+            SelectOnly(id);
+        }
     }
     if (!m_Playing && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         BeginRename(id);
@@ -153,13 +386,21 @@ void Editor::DrawHierarchyNode(hyko::EntityId id) {
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Copy", "Ctrl+C")) {
-            CopyEntity(id);
+            if (IsSelected(id)) {
+                CopySelection();
+            } else {
+                CopyEntity(id);
+            }
         }
         if (ImGui::MenuItem("Paste", "Ctrl+V", false, HasEntityClipboard())) {
             PasteEntity(id);
         }
         if (ImGui::MenuItem("Duplicate", "Ctrl+D")) {
-            DuplicateEntity(id);
+            if (IsSelected(id)) {
+                DuplicateSelection();
+            } else {
+                DuplicateEntity(id);
+            }
         }
         ImGui::Separator();
         if (ImGui::MenuItem("Rename")) {
@@ -169,11 +410,24 @@ void Editor::DrawHierarchyNode(hyko::EntityId id) {
             m_SavePrefab = true;
         }
         if (ImGui::MenuItem("Delete")) {
-            DestroyEntity(id);
+            if (IsSelected(id)) {
+                DestroySelection();
+            } else {
+                DestroyEntity(id);
+            }
             removed = true;
         }
         if (!removed && parent != hyko::kNullEntity && ImGui::MenuItem("Unparent")) {
-            m_Scene.Reparent(id, hyko::kNullEntity);
+            if (IsSelected(id)) {
+                for (hyko::EntityId root : SelectionRoots()) {
+                    const hyko::Entity* selected = m_Scene.Find(root);
+                    if (selected != nullptr && selected->parent != hyko::kNullEntity) {
+                        m_Scene.Reparent(root, hyko::kNullEntity);
+                    }
+                }
+            } else {
+                m_Scene.Reparent(id, hyko::kNullEntity);
+            }
         }
         ImGui::EndPopup();
     }
@@ -274,7 +528,11 @@ void Editor::HandleHierarchyDrop(hyko::EntityId target, bool allowInsertAfter) {
                     IM_COL32(240, 200, 70, 255),
                     2.0f);
                 if (payload->IsDelivery()) {
-                    m_Scene.MoveBefore(dragged, target);
+                    std::vector<hyko::EntityId> moving{dragged};
+                    if (IsSelected(dragged)) {
+                        moving = SelectionRoots();
+                    }
+                    MoveHierarchyEntities(m_Scene, moving, target, 0);
                 }
             } else if (kind == DropKind::After) {
                 drawList->AddLine(
@@ -283,12 +541,20 @@ void Editor::HandleHierarchyDrop(hyko::EntityId target, bool allowInsertAfter) {
                     IM_COL32(240, 200, 70, 255),
                     2.0f);
                 if (payload->IsDelivery()) {
-                    m_Scene.MoveAfter(dragged, target);
+                    std::vector<hyko::EntityId> moving{dragged};
+                    if (IsSelected(dragged)) {
+                        moving = SelectionRoots();
+                    }
+                    MoveHierarchyEntities(m_Scene, moving, target, 2);
                 }
             } else {
                 drawList->AddRectFilled(rowMin, rowMax, IM_COL32(80, 140, 220, 70));
                 if (payload->IsDelivery()) {
-                    m_Scene.MoveToEnd(dragged, target);
+                    std::vector<hyko::EntityId> moving{dragged};
+                    if (IsSelected(dragged)) {
+                        moving = SelectionRoots();
+                    }
+                    MoveHierarchyEntities(m_Scene, moving, target, 1);
                 }
             }
         }
@@ -464,21 +730,29 @@ void Editor::DestroyEntity(hyko::EntityId id) {
         return;
     }
     m_Scene.DestroyEntity(id);
-    if (m_Scene.Find(m_Selected) == nullptr) {
-        m_Selected = hyko::kNullEntity;
-    }
+    PruneSelection();
     if (m_Scene.Find(m_Renaming) == nullptr) {
         m_Renaming = hyko::kNullEntity;
     }
 }
 
-void Editor::CopyEntity(hyko::EntityId id) {
-    const hyko::Entity* root = m_Scene.Find(id);
-    if (root == nullptr) {
+void Editor::DestroySelection() {
+    const std::vector<hyko::EntityId> roots = SelectionRoots();
+    if (roots.empty()) {
+        DestroyEntity(m_Selected);
         return;
     }
-    m_EntityClipboard.clear();
-    auto capture = [&](auto& self, hyko::EntityId currentId, int parentIndex) -> void {
+    for (hyko::EntityId id : roots) {
+        m_Scene.DestroyEntity(id);
+    }
+    if (m_Scene.Find(m_Renaming) == nullptr) {
+        m_Renaming = hyko::kNullEntity;
+    }
+    ClearSelection();
+}
+
+void Editor::AppendClipboardTree(hyko::EntityId id) {
+    const auto capture = [&](auto& self, hyko::EntityId currentId, int parentIndex) -> void {
         const hyko::Entity* current = m_Scene.Find(currentId);
         if (current == nullptr) {
             return;
@@ -492,6 +766,26 @@ void Editor::CopyEntity(hyko::EntityId id) {
     capture(capture, id, -1);
 }
 
+void Editor::CopyEntity(hyko::EntityId id) {
+    if (m_Scene.Find(id) == nullptr) {
+        return;
+    }
+    m_EntityClipboard.clear();
+    AppendClipboardTree(id);
+}
+
+void Editor::CopySelection() {
+    const std::vector<hyko::EntityId> roots = SelectionRoots();
+    if (roots.empty()) {
+        CopyEntity(m_Selected);
+        return;
+    }
+    m_EntityClipboard.clear();
+    for (hyko::EntityId id : roots) {
+        AppendClipboardTree(id);
+    }
+}
+
 hyko::EntityId Editor::PasteEntity(hyko::EntityId parent) {
     if (m_EntityClipboard.empty()) {
         return hyko::kNullEntity;
@@ -501,12 +795,17 @@ hyko::EntityId Editor::PasteEntity(hyko::EntityId parent) {
     }
 
     std::vector<hyko::EntityId> createdIds;
+    std::vector<hyko::EntityId> createdRoots;
     createdIds.reserve(m_EntityClipboard.size());
     for (std::size_t i = 0; i < m_EntityClipboard.size(); ++i) {
         const ClipboardEntry& entry = m_EntityClipboard[i];
-        const std::string name = i == 0 ? NextEntityName(entry.entity.name) : entry.entity.name;
+        const bool root = entry.parentIndex < 0;
+        const std::string name = root ? NextEntityName(entry.entity.name) : entry.entity.name;
         const hyko::EntityId newId = m_Scene.CreateEntity(name);
         createdIds.push_back(newId);
+        if (root) {
+            createdRoots.push_back(newId);
+        }
 
         if (hyko::Entity* dst = m_Scene.Find(newId)) {
             *dst = entry.entity;
@@ -522,9 +821,39 @@ hyko::EntityId Editor::PasteEntity(hyko::EntityId parent) {
         }
     }
 
-    const hyko::EntityId rootId = createdIds.front();
-    m_Selected = rootId;
+    const hyko::EntityId rootId = createdRoots.empty() ? createdIds.front() : createdRoots.front();
+    SetSelection(createdRoots.empty() ? std::vector<hyko::EntityId>{rootId} : createdRoots, rootId);
     return rootId;
+}
+
+void Editor::DuplicateSelection() {
+    const std::vector<hyko::EntityId> roots = SelectionRoots();
+    if (roots.empty()) {
+        if (m_Selected != hyko::kNullEntity) {
+            DuplicateEntity(m_Selected);
+        }
+        return;
+    }
+
+    std::vector<ClipboardEntry> saved = std::move(m_EntityClipboard);
+    std::vector<hyko::EntityId> created;
+    created.reserve(roots.size());
+    for (hyko::EntityId id : roots) {
+        const hyko::Entity* source = m_Scene.Find(id);
+        if (source == nullptr) {
+            continue;
+        }
+        const hyko::EntityId parent = source->parent;
+        CopyEntity(id);
+        const hyko::EntityId duplicated = PasteEntity(parent);
+        if (duplicated != hyko::kNullEntity) {
+            created.push_back(duplicated);
+        }
+    }
+    m_EntityClipboard = std::move(saved);
+    if (!created.empty()) {
+        SetSelection(created, created.back());
+    }
 }
 
 hyko::EntityId Editor::DuplicateEntity(hyko::EntityId id) {

@@ -81,6 +81,17 @@ private:
         hyko::Scene scene;
         glm::vec4 clearColor{41.0f / 255.0f, 41.0f / 255.0f, 41.0f / 255.0f, 1.0f};
         hyko::EntityId selected = hyko::kNullEntity;
+        std::vector<hyko::EntityId> selection;
+    };
+
+    struct TransformBaseline {
+        hyko::EntityId id = hyko::kNullEntity;
+        glm::vec3 localPosition{0.0f};
+        glm::quat localRotation{1.0f, 0.0f, 0.0f, 0.0f};
+        glm::vec3 localScale{1.0f};
+        glm::vec3 worldPosition{0.0f};
+        glm::quat worldRotation{1.0f, 0.0f, 0.0f, 0.0f};
+        glm::vec3 worldScale{1.0f};
     };
 
     void UpdateTitle();
@@ -209,6 +220,37 @@ private:
     hyko::EntityId PickEntity3D() const;
     bool CameraViewCorners(const hyko::Entity& entity, glm::vec2 corners[4]) const;
     void ClickSelect();
+    void SelectOnly(hyko::EntityId id);
+    void AddSelected(hyko::EntityId id);
+    void ToggleSelected(hyko::EntityId id);
+    void SelectRange(hyko::EntityId from, hyko::EntityId to);
+    void SetSelection(std::vector<hyko::EntityId> ids, hyko::EntityId primary);
+    void ClearSelection();
+    void PruneSelection();
+    void ReconcileSelection();
+    bool IsSelected(hyko::EntityId id) const;
+    // Selected entities that are not under another selected entity.
+    std::vector<hyko::EntityId> SelectionRoots() const;
+    // Roots, plus the primary when it is parented under another selected entity.
+    std::vector<hyko::EntityId> GizmoTargets() const;
+    void ApplyViewportPick(bool clearOnMiss);
+    void BeginMarquee();
+    void UpdateMarquee();
+    void FinishMarquee();
+    void CancelMarquee();
+    bool TilemapOwnsViewport() const;
+    bool ProjectToViewport(const glm::vec3& world, glm::vec2& screen) const;
+    bool EntityScreenBounds(hyko::EntityId id, glm::vec2& minOut, glm::vec2& maxOut) const;
+    void CaptureDragBaselines();
+    void ApplyTranslationDelta(const glm::vec2& worldDelta);
+    void ApplyLocalRotationDelta(float radians);
+    void ApplyLocalScaleRatio(const glm::vec2& ratio);
+    void ApplyGizmo3D(const glm::mat4& primaryWorld);
+    void ApplyBatchInspectorTransform(
+        hyko::EntityId id,
+        const glm::vec3& positionBefore,
+        const glm::quat& rotationBefore,
+        const glm::vec3& scaleBefore);
     void AssignSprite(hyko::SpriteComponent& sprite, hyko::SpriteHandle asset);
     void AssignTileSprite(hyko::TilemapComponent& tilemap, hyko::SpriteHandle asset);
 
@@ -216,9 +258,13 @@ private:
     hyko::EntityId CreateCamera(hyko::EntityId parent);
     hyko::EntityId CreateShape(hyko::EntityId parent, hyko::ShapeKind kind);
     void DestroyEntity(hyko::EntityId id);
+    void DestroySelection();
     void CopyEntity(hyko::EntityId id);
+    void CopySelection();
+    void AppendClipboardTree(hyko::EntityId id);
     hyko::EntityId PasteEntity(hyko::EntityId parent = hyko::kNullEntity);
     hyko::EntityId DuplicateEntity(hyko::EntityId id);
+    void DuplicateSelection();
     bool HasEntityClipboard() const { return !m_EntityClipboard.empty(); }
     std::string NextEntityName(std::string_view base = "Entity") const;
     void BeginRename(hyko::EntityId id);
@@ -257,6 +303,7 @@ private:
     bool m_StepFrame = false;
     hyko::Scene m_PlaySnapshot;
     hyko::EntityId m_PlaySelected = hyko::kNullEntity;
+    std::vector<hyko::EntityId> m_PlaySelection;
     std::filesystem::path m_ScenePath;
     EditorConfig m_Config;
     std::optional<Project> m_Project;
@@ -304,6 +351,7 @@ private:
     bool m_CloseConfirmed = false;
     char m_FileName[512] = {};
     enum class ViewportMode { View2D, View3D };
+    enum class MarqueeState { None, Pending, Active };
 
     hyko::Camera m_Camera;
     ViewportMode m_ViewportMode = ViewportMode::View2D;
@@ -359,10 +407,24 @@ private:
     glm::quat m_DragStartRotation{1.0f, 0.0f, 0.0f, 0.0f};
     float m_DragStartWorldRotation = 0.0f;
     float m_DragStartAngle = 0.0f;
+    std::vector<TransformBaseline> m_DragBaselines;
+    bool m_Gizmo3DDrag = false;
+    glm::vec3 m_Gizmo3DStartPosition{0.0f};
+    glm::quat m_Gizmo3DStartRotation{1.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec3 m_Gizmo3DStartScale{1.0f};
+    float m_GridStep = 1.0f;
+    float m_RotationSnapDegrees = 15.0f;
+    MarqueeState m_Marquee = MarqueeState::None;
+    glm::vec2 m_MarqueeAnchor{0.0f};
+    glm::vec2 m_MarqueeCurrent{0.0f};
+    bool m_MarqueeShift = false;
+    bool m_MarqueeCtrl = false;
+    std::vector<hyko::EntityId> m_MarqueeBase;
     double m_LastTime = 0.0;
     bool m_HasLastTime = false;
     float m_FrameSeconds = 0.0f;
     hyko::EntityId m_Selected = hyko::kNullEntity;
+    std::vector<hyko::EntityId> m_Selection;
     hyko::EntityId m_Renaming = hyko::kNullEntity;
     hyko::EntityId m_NameEditId = hyko::kNullEntity;
     bool m_RenameFocus = false;

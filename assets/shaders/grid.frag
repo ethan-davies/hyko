@@ -4,6 +4,7 @@ uniform mat4 u_InverseViewProjection;
 uniform vec4 u_CameraPosition;
 uniform vec4 u_Viewport;
 uniform vec4 u_Color;
+uniform float u_GridStep;
 
 out vec4 FragColor;
 
@@ -25,7 +26,8 @@ void main() {
         discard;
     }
     vec3 world = nearPoint + direction * t;
-    vec2 coord = world.xz;
+    float stepSize = max(u_GridStep, 0.0001);
+    vec2 coord = world.xz / stepSize;
     vec2 grid = abs(fract(coord - 0.5) - 0.5);
     vec2 derivative = max(fwidth(coord), vec2(1e-4));
     vec2 line = grid / derivative;

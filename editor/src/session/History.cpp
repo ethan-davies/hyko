@@ -18,18 +18,26 @@ SnapshotCommand::SnapshotCommand(
     hyko::Scene beforeScene,
     glm::vec4 beforeColor,
     hyko::EntityId beforeSelected,
+    std::vector<hyko::EntityId> beforeSelection,
     hyko::Scene afterScene,
     glm::vec4 afterColor,
-    hyko::EntityId afterSelected)
+    hyko::EntityId afterSelected,
+    std::vector<hyko::EntityId> afterSelection)
     : m_Document(document)
     , m_BeforeScene(std::move(beforeScene))
     , m_AfterScene(std::move(afterScene))
     , m_BeforeColor(beforeColor)
     , m_AfterColor(afterColor)
     , m_BeforeSelected(beforeSelected)
-    , m_AfterSelected(afterSelected) {}
+    , m_AfterSelected(afterSelected)
+    , m_BeforeSelection(std::move(beforeSelection))
+    , m_AfterSelection(std::move(afterSelection)) {}
 
-void SnapshotCommand::Apply(const hyko::Scene& scene, const glm::vec4& color, hyko::EntityId selected) const {
+void SnapshotCommand::Apply(
+    const hyko::Scene& scene,
+    const glm::vec4& color,
+    hyko::EntityId selected,
+    const std::vector<hyko::EntityId>& selection) const {
     if (m_Document.scene != nullptr) {
         *m_Document.scene = scene;
     }
@@ -39,14 +47,17 @@ void SnapshotCommand::Apply(const hyko::Scene& scene, const glm::vec4& color, hy
     if (m_Document.selected != nullptr) {
         *m_Document.selected = selected;
     }
+    if (m_Document.selection != nullptr) {
+        *m_Document.selection = selection;
+    }
 }
 
 void SnapshotCommand::Do() {
-    Apply(m_AfterScene, m_AfterColor, m_AfterSelected);
+    Apply(m_AfterScene, m_AfterColor, m_AfterSelected, m_AfterSelection);
 }
 
 void SnapshotCommand::Undo() {
-    Apply(m_BeforeScene, m_BeforeColor, m_BeforeSelected);
+    Apply(m_BeforeScene, m_BeforeColor, m_BeforeSelected, m_BeforeSelection);
 }
 
 void History::Push(std::unique_ptr<Command> command) {

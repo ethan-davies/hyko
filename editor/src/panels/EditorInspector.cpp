@@ -185,6 +185,9 @@ void Editor::DrawProperties() {
         ImGui::SeparatorText("Entity");
         ImGui::TextUnformatted("No entity selected");
     } else {
+        if (m_Selection.size() > 1) {
+            ImGui::TextDisabled("%d entities selected", static_cast<int>(m_Selection.size()));
+        }
         ImGui::SeparatorText("Entity");
         bool active = entity->active;
         if (ImGui::Checkbox("Active##entity_active", &active)) {
@@ -661,6 +664,18 @@ void Editor::DrawViewportSettings() {
     ImGui::TextUnformatted("Grid color");
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::ColorEdit4("##grid-color", m_GridColor, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_NoLabel);
+    ImGui::TextUnformatted("Grid step");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::DragFloat("##grid-step", &m_GridStep, 0.01f, 0.01f, 100.0f, "%.2f");
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Hold Ctrl while dragging a gizmo to snap movement and scale to this step.");
+    }
+    ImGui::TextUnformatted("Rotation snap");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::DragFloat("##rotation-snap", &m_RotationSnapDegrees, 0.1f, 1.0f, 180.0f, "%.1f deg");
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Hold Ctrl while rotating to snap by this angle.");
+    }
     ImGui::Spacing();
     ImGui::Text("UI Font: %s", m_FontPath.empty() ? "(none)" : m_FontPath.filename().string().c_str());
     if (ImGui::Button("Browse Font...")) {

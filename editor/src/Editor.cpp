@@ -570,13 +570,13 @@ void Editor::DrawDockspace() {
             ImGui::Separator();
             const bool hasSelection = !m_Playing && m_Selected != hyko::kNullEntity && m_Scene.Find(m_Selected) != nullptr;
             if (ImGui::MenuItem("Copy", "Ctrl+C", false, hasSelection)) {
-                CopyEntity(m_Selected);
+                CopySelection();
             }
             if (ImGui::MenuItem("Paste", "Ctrl+V", false, !m_Playing && HasEntityClipboard())) {
                 PasteEntity();
             }
             if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, hasSelection)) {
-                DuplicateEntity(m_Selected);
+                DuplicateSelection();
             }
             ImGui::EndMenu();
         }
@@ -710,6 +710,7 @@ DocumentPointers Editor::DocumentBinding() {
     pointers.scene = &m_Scene;
     pointers.clearColor = m_ClearColor;
     pointers.selected = &m_Selected;
+    pointers.selection = &m_Selection;
     return pointers;
 }
 
@@ -717,6 +718,7 @@ void Editor::StoreCheckpoint() {
     m_Checkpoint.scene = m_Scene;
     m_Checkpoint.clearColor = ClearColorVec();
     m_Checkpoint.selected = m_Selected;
+    m_Checkpoint.selection = m_Selection;
 }
 
 void Editor::CommitIfChanged(const Checkpoint& before) {
@@ -729,12 +731,17 @@ void Editor::CommitIfChanged(const Checkpoint& before) {
         before.scene,
         before.clearColor,
         before.selected,
+        before.selection,
         m_Scene,
         color,
-        m_Selected));
+        m_Selected,
+        m_Selection));
 }
 
 void Editor::RecordHistory() {
+    if (!m_Playing) {
+        ReconcileSelection();
+    }
     if (m_Playing) {
         return;
     }
@@ -770,9 +777,8 @@ void Editor::CloseGesture() {
 }
 
 void Editor::AfterHistory() {
-    if (m_Scene.Find(m_Selected) == nullptr) {
-        m_Selected = hyko::kNullEntity;
-    }
+    PruneSelection();
+    ReconcileSelection();
     m_Renaming = hyko::kNullEntity;
     m_NameEditId = hyko::kNullEntity;
     m_ActiveHandle = GizmoHandle::None;
@@ -840,7 +846,7 @@ void Editor::HandleShortcuts() {
     if (!typing && !sprite && !m_InputEditor.IsFocused() && !m_Playing) {
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_C, flags)) {
             if (m_Selected != hyko::kNullEntity) {
-                CopyEntity(m_Selected);
+                CopySelection();
             }
         }
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_V, flags)) {
@@ -850,7 +856,7 @@ void Editor::HandleShortcuts() {
         }
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, flags)) {
             if (m_Selected != hyko::kNullEntity) {
-                DuplicateEntity(m_Selected);
+                DuplicateSelection();
             }
         }
     }
@@ -1034,7 +1040,10 @@ void Editor::StartPlay() {
     m_Panning = false;
     m_PlaySnapshot = m_Scene;
     m_PlaySelected = m_Selected;
-    m_Selected = hyko::kNullEntity;
+    m_PlaySelection = m_Selection;
+    ClearSelection();
+    CancelMarquee();
+    m_Gizmo3DDrag = false;
     m_Playing = true;
     m_Paused = false;
     m_StepFrame = false;
@@ -1068,9 +1077,11 @@ void Editor::StopPlay() {
     m_PlayScrollY = 0.0f;
     m_Panning = false;
     m_Selected = m_PlaySelected;
-    if (m_Scene.Find(m_Selected) == nullptr) {
-        m_Selected = hyko::kNullEntity;
-    }
+    m_Selection = m_PlaySelection;
+    CancelMarquee();
+    m_Gizmo3DDrag = false;
+    PruneSelection();
+    ReconcileSelection();
     m_Renaming = hyko::kNullEntity;
     m_NameEditId = hyko::kNullEntity;
     m_Playing = false;

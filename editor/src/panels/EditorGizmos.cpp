@@ -5,9 +5,11 @@
 #include <imgui.h>
 #include <ImGuizmo.h>
 
+#include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/mat3x3.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/vec2.hpp>
@@ -21,6 +23,48 @@
 namespace {
 
 constexpr float kPi = 3.14159265f;
+
+float SnapValue(float value, float step) {
+    if (step <= 0.0f) {
+        return value;
+    }
+    return std::round(value / step) * step;
+}
+
+void DecomposeMatrix(const glm::mat4& matrix, glm::vec3& position, glm::quat& rotation, glm::vec3& scale) {
+    position = glm::vec3(matrix[3]);
+    glm::vec3 x(matrix[0]);
+    glm::vec3 y(matrix[1]);
+    glm::vec3 z(matrix[2]);
+    scale.x = glm::length(x);
+    scale.y = glm::length(y);
+    scale.z = glm::length(z);
+    constexpr float kEpsilon = 1.0e-8f;
+    if (scale.x > kEpsilon) {
+        x /= scale.x;
+    } else {
+        x = glm::vec3(1.0f, 0.0f, 0.0f);
+    }
+    if (scale.y > kEpsilon) {
+        y /= scale.y;
+    } else {
+        y = glm::vec3(0.0f, 1.0f, 0.0f);
+    }
+    if (scale.z > kEpsilon) {
+        z /= scale.z;
+    } else {
+        z = glm::vec3(0.0f, 0.0f, 1.0f);
+    }
+    if (glm::determinant(glm::mat3(x, y, z)) < 0.0f) {
+        scale.x = -scale.x;
+        x = -x;
+    }
+    rotation = glm::normalize(glm::quat_cast(glm::mat3(x, y, z)));
+}
+
+glm::mat4 ComposeMatrix(const glm::vec3& position, const glm::quat& rotation, const glm::vec3& scale) {
+    return glm::translate(glm::mat4(1.0f), position) * glm::mat4_cast(rotation) * glm::scale(glm::mat4(1.0f), scale);
+}
 
 float Length(const glm::vec2& value) {
     return std::sqrt(value.x * value.x + value.y * value.y);
@@ -79,6 +123,25 @@ glm::vec2 Editor::WorldToViewport(const glm::vec3& world) const {
     glm::vec2 size(0.0f);
     PresentWidgetRect(origin, size);
     return origin + m_Camera.WorldToScreen(world, size);
+}
+
+bool Editor::ProjectToViewport(const glm::vec3& world, glm::vec2& screen) const {
+    glm::vec2 origin(0.0f);
+    glm::vec2 size(0.0f);
+    PresentWidgetRect(origin, size);
+    if (size.x <= 0.0f || size.y <= 0.0f) {
+        return false;
+    }
+    const glm::vec4 clip = m_Camera.ViewProjection() * glm::vec4(world, 1.0f);
+    if (clip.w <= 1.0e-4f) {
+        return false;
+    }
+    const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+    if (!std::isfinite(ndc.x) || !std::isfinite(ndc.y)) {
+        return false;
+    }
+    screen = origin + glm::vec2((ndc.x * 0.5f + 0.5f) * size.x, (1.0f - (ndc.y * 0.5f + 0.5f)) * size.y);
+    return std::isfinite(screen.x) && std::isfinite(screen.y);
 }
 
 namespace {
@@ -291,6 +354,7 @@ void Editor::BeginGizmoDrag(GizmoHandle handle) {
     if (corner >= 0 && corner < 4) {
         m_DragCorner = localCorners[corner];
     }
+    CaptureDragBaselines();
 }
 
 void Editor::ApplyGizmoDrag() {
@@ -304,7 +368,6 @@ void Editor::ApplyGizmoDrag() {
         return;
     }
 
-    hyko::TransformComponent& transform = *entity->transform;
     if (m_ActiveHandle == GizmoHandle::Center || m_ActiveHandle == GizmoHandle::AxisX ||
         m_ActiveHandle == GizmoHandle::AxisY) {
         glm::vec2 delta = mouseWorld - m_DragStartMouseWorld;
@@ -314,9 +377,17 @@ void Editor::ApplyGizmoDrag() {
         if (m_ActiveHandle == GizmoHandle::AxisY) {
             delta.x = 0.0f;
         }
-        const glm::vec2 local = m_Scene.WorldToLocal(entity->parent, m_DragStartEntityWorld + delta);
-        transform.position.x = local.x;
-        transform.position.y = local.y;
+        glm::vec2 target = m_DragStartEntityWorld + delta;
+        if (ImGui::GetIO().KeyCtrl) {
+            const float step = std::max(m_GridStep, 0.0001f);
+            if (m_ActiveHandle != GizmoHandle::AxisY) {
+                target.x = SnapValue(target.x, step);
+            }
+            if (m_ActiveHandle != GizmoHandle::AxisX) {
+                target.y = SnapValue(target.y, step);
+            }
+        }
+        ApplyTranslationDelta(target - m_DragStartEntityWorld);
         return;
     }
 
@@ -331,7 +402,11 @@ void Editor::ApplyGizmoDrag() {
         while (delta < -kPi) {
             delta += 2.0f * kPi;
         }
-        transform.rotation = m_DragStartRotation * glm::angleAxis(delta, glm::vec3(0.0f, 0.0f, 1.0f));
+        if (ImGui::GetIO().KeyCtrl && m_RotationSnapDegrees > 0.0f) {
+            const float step = m_RotationSnapDegrees * (kPi / 180.0f);
+            delta = std::round(delta / step) * step;
+        }
+        ApplyLocalRotationDelta(delta);
         return;
     }
 
@@ -362,26 +437,39 @@ void Editor::ApplyGizmoDrag() {
         localScale.x = value;
         localScale.y = value;
     }
+    if (ImGui::GetIO().KeyCtrl) {
+        const float step = std::max(m_GridStep, 0.0001f);
+        localScale.x = SnapValue(localScale.x, step);
+        localScale.y = SnapValue(localScale.y, step);
+    }
     if (std::abs(localScale.x) < 0.01f) {
-        localScale.x = std::copysign(0.01f, localScale.x);
+        localScale.x = std::copysign(0.01f, localScale.x == 0.0f ? 1.0f : localScale.x);
     }
     if (std::abs(localScale.y) < 0.01f) {
-        localScale.y = std::copysign(0.01f, localScale.y);
+        localScale.y = std::copysign(0.01f, localScale.y == 0.0f ? 1.0f : localScale.y);
     }
-    transform.scale.x = localScale.x;
-    transform.scale.y = localScale.y;
+    glm::vec2 ratio(1.0f);
+    if (std::abs(m_DragStartScale.x) > 1.0e-6f) {
+        ratio.x = localScale.x / m_DragStartScale.x;
+    }
+    if (std::abs(m_DragStartScale.y) > 1.0e-6f) {
+        ratio.y = localScale.y / m_DragStartScale.y;
+    }
+    ApplyLocalScaleRatio(ratio);
 }
 
 void Editor::UpdateGizmos() {
     m_HandledViewportClick = false;
     if (m_Playing) {
         m_ActiveHandle = GizmoHandle::None;
+        CancelMarquee();
         return;
     }
     if ((m_ViewportHovered || m_ViewportFocused) && !ImGui::GetIO().WantTextInput) {
         if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
-            DestroyEntity(m_Selected);
+            DestroySelection();
             m_ActiveHandle = GizmoHandle::None;
+            CancelMarquee();
             return;
         }
     }
@@ -400,11 +488,18 @@ void Editor::UpdateGizmos() {
     }
 
     if (m_ActiveHandle != GizmoHandle::None) {
+        CancelMarquee();
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
             m_ActiveHandle = GizmoHandle::None;
         } else {
             ApplyGizmoDrag();
         }
+        return;
+    }
+
+    if (m_Marquee != MarqueeState::None) {
+        UpdateMarquee();
+        m_HandledViewportClick = true;
         return;
     }
 
@@ -416,33 +511,177 @@ void Editor::UpdateGizmos() {
         return;
     }
 
+    const ImVec2 mouse = ImGui::GetMousePos();
+    const GizmoHandle gizmo = PickGizmo(BuildGizmoLayout(), glm::vec2(mouse.x, mouse.y));
     m_HandledViewportClick = true;
-    OnViewportClick();
+    if (gizmo != GizmoHandle::None) {
+        BeginGizmoDrag(gizmo);
+        return;
+    }
+    if (TilemapOwnsViewport()) {
+        OnViewportClick();
+        return;
+    }
+    BeginMarquee();
 }
 
 void Editor::OnViewportClick() {
     if (m_Playing) {
         return;
     }
-    glm::vec2 world(0.0f);
-    const hyko::EntityId picked = MouseWorld(world) ? PickEntityAt(world) : hyko::kNullEntity;
     const ImVec2 mouse = ImGui::GetMousePos();
     const GizmoHandle gizmo = PickGizmo(BuildGizmoLayout(), glm::vec2(mouse.x, mouse.y));
-
     if (gizmo != GizmoHandle::None) {
         BeginGizmoDrag(gizmo);
         return;
     }
-    if (picked != hyko::kNullEntity && picked != m_Selected) {
-        m_Selected = picked;
+    ApplyViewportPick(!TilemapOwnsViewport());
+}
+
+void Editor::ClickSelect() {
+    ApplyViewportPick(true);
+}
+
+bool Editor::TilemapOwnsViewport() const {
+    if (m_Playing || m_ViewportMode != ViewportMode::View2D) {
+        return false;
+    }
+    const hyko::Entity* entity = m_Scene.Find(m_Selected);
+    return entity != nullptr && entity->tilemap.has_value();
+}
+
+void Editor::ApplyViewportPick(bool clearOnMiss) {
+    hyko::EntityId picked = hyko::kNullEntity;
+    if (m_ViewportMode == ViewportMode::View3D) {
+        picked = PickEntity3D();
+    } else {
+        glm::vec2 world(0.0f);
+        if (MouseWorld(world)) {
+            picked = PickEntityAt(world);
+        }
+    }
+
+    const ImGuiIO& io = ImGui::GetIO();
+    if (picked == hyko::kNullEntity) {
+        if (clearOnMiss && !io.KeyCtrl && !io.KeyShift) {
+            ClearSelection();
+        }
+        return;
+    }
+    if (io.KeyCtrl) {
+        ToggleSelected(picked);
+        return;
+    }
+    if (io.KeyShift) {
+        AddSelected(picked);
+        return;
+    }
+    if (picked != m_Selected || m_Selection.size() != 1) {
+        SelectOnly(picked);
+    }
+}
+
+void Editor::BeginMarquee() {
+    const ImVec2 mouse = ImGui::GetMousePos();
+    m_Marquee = MarqueeState::Pending;
+    m_MarqueeAnchor = glm::vec2(mouse.x, mouse.y);
+    m_MarqueeCurrent = m_MarqueeAnchor;
+    m_MarqueeShift = ImGui::GetIO().KeyShift;
+    m_MarqueeCtrl = ImGui::GetIO().KeyCtrl;
+    m_MarqueeBase = m_Selection;
+}
+
+void Editor::CancelMarquee() {
+    m_Marquee = MarqueeState::None;
+    m_MarqueeBase.clear();
+}
+
+void Editor::UpdateMarquee() {
+    if (m_Playing || m_Panning || m_Orbiting || m_Flying) {
+        CancelMarquee();
+        return;
+    }
+    const ImVec2 mouse = ImGui::GetMousePos();
+    m_MarqueeCurrent = glm::vec2(mouse.x, mouse.y);
+    if (m_Marquee == MarqueeState::Pending) {
+        const glm::vec2 delta = m_MarqueeCurrent - m_MarqueeAnchor;
+        if (delta.x * delta.x + delta.y * delta.y >= 16.0f) {
+            m_Marquee = MarqueeState::Active;
+        }
+    }
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        FinishMarquee();
+    }
+}
+
+void Editor::FinishMarquee() {
+    const bool box = m_Marquee == MarqueeState::Active;
+    const bool shift = m_MarqueeShift;
+    const bool ctrl = m_MarqueeCtrl;
+    const glm::vec2 anchor = m_MarqueeAnchor;
+    const glm::vec2 current = m_MarqueeCurrent;
+    const std::vector<hyko::EntityId> base = m_MarqueeBase;
+    m_Marquee = MarqueeState::None;
+    m_MarqueeBase.clear();
+    if (!box) {
+        ApplyViewportPick(true);
         return;
     }
 
-    const hyko::Entity* selected = m_Scene.Find(m_Selected);
-    if (selected != nullptr && selected->tilemap) {
+    const glm::vec2 rectMin(std::min(anchor.x, current.x), std::min(anchor.y, current.y));
+    const glm::vec2 rectMax(std::max(anchor.x, current.x), std::max(anchor.y, current.y));
+    std::vector<hyko::EntityId> hits;
+    std::unordered_set<hyko::EntityId> seen;
+    const auto consider = [&](hyko::EntityId id) {
+        if (!seen.insert(id).second) {
+            return;
+        }
+        glm::vec2 boundsMin(0.0f);
+        glm::vec2 boundsMax(0.0f);
+        if (!EntityScreenBounds(id, boundsMin, boundsMax)) {
+            return;
+        }
+        if (boundsMin.x <= rectMax.x && boundsMax.x >= rectMin.x && boundsMin.y <= rectMax.y && boundsMax.y >= rectMin.y) {
+            hits.push_back(id);
+        }
+    };
+    for (const hyko::Drawable& drawable : m_Scene.Drawables(m_HiddenLayers)) {
+        consider(drawable.id);
+    }
+    for (const hyko::Entity& entity : m_Scene.Entities()) {
+        if (!m_Scene.IsActiveInHierarchy(entity.id)) {
+            continue;
+        }
+        if (entity.mesh || entity.camera) {
+            consider(entity.id);
+        }
+    }
+
+    if (ctrl) {
+        m_Selection = base;
+        if (!IsSelected(m_Selected)) {
+            m_Selected = m_Selection.empty() ? hyko::kNullEntity : m_Selection.back();
+        }
+        for (hyko::EntityId id : hits) {
+            ToggleSelected(id);
+        }
         return;
     }
-    ClickSelect();
+    if (shift) {
+        m_Selection = base;
+        if (!IsSelected(m_Selected)) {
+            m_Selected = m_Selection.empty() ? hyko::kNullEntity : m_Selection.back();
+        }
+        for (hyko::EntityId id : hits) {
+            AddSelected(id);
+        }
+        return;
+    }
+    if (hits.empty()) {
+        ClearSelection();
+        return;
+    }
+    SetSelection(hits, hits.back());
 }
 
 hyko::EntityId Editor::PickEntityAt(const glm::vec2& world) const {
@@ -546,12 +785,285 @@ bool Editor::CameraViewCorners(const hyko::Entity& entity, glm::vec2 corners[4])
     return true;
 }
 
-void Editor::ClickSelect() {
-    glm::vec2 world(0.0f);
-    if (!MouseWorld(world)) {
+bool Editor::EntityScreenBounds(hyko::EntityId id, glm::vec2& minOut, glm::vec2& maxOut) const {
+    const hyko::Entity* entity = m_Scene.Find(id);
+    if (entity == nullptr || !entity->transform || !m_Scene.IsActiveInHierarchy(id)) {
+        return false;
+    }
+
+    glm::vec3 points[8];
+    int count = 0;
+    const auto addPoint = [&](const glm::vec3& point) {
+        if (count < 8) {
+            points[count++] = point;
+        }
+    };
+
+    const bool flat = entity->sprite || entity->shape || entity->tilemap || entity->particles || entity->text;
+    const hyko::Scene::WorldTransform world = m_Scene.GetWorldTransform(id);
+    if (entity->mesh && (m_ViewportMode == ViewportMode::View3D || !flat)) {
+        hyko::MeshBounds bounds;
+        if (const hyko::Mesh* mesh = m_Resources.Get(entity->mesh->mesh)) {
+            bounds = mesh->Bounds();
+        } else if (entity->mesh->meshPath.empty()) {
+            bounds = hyko::MeshData::PrimitiveBounds(entity->mesh->primitive);
+        } else {
+            return false;
+        }
+        const glm::vec3 corner[8] = {
+            {bounds.min.x, bounds.min.y, bounds.min.z},
+            {bounds.max.x, bounds.min.y, bounds.min.z},
+            {bounds.max.x, bounds.max.y, bounds.min.z},
+            {bounds.min.x, bounds.max.y, bounds.min.z},
+            {bounds.min.x, bounds.min.y, bounds.max.z},
+            {bounds.max.x, bounds.min.y, bounds.max.z},
+            {bounds.max.x, bounds.max.y, bounds.max.z},
+            {bounds.min.x, bounds.max.y, bounds.max.z},
+        };
+        for (const glm::vec3& local : corner) {
+            addPoint(glm::vec3(world.matrix * glm::vec4(local, 1.0f)));
+        }
+    } else if (flat) {
+        glm::vec3 local[4];
+        if (entity->tilemap && !entity->sprite && !entity->shape && entity->tilemap->tileSize > 0.0f) {
+            const float width = entity->tilemap->tileSize * static_cast<float>(entity->tilemap->columns);
+            const float height = entity->tilemap->tileSize * static_cast<float>(entity->tilemap->rows);
+            local[0] = {0.0f, 0.0f, 0.0f};
+            local[1] = {width, 0.0f, 0.0f};
+            local[2] = {width, height, 0.0f};
+            local[3] = {0.0f, height, 0.0f};
+        } else {
+            local[0] = {-0.5f, -0.5f, 0.0f};
+            local[1] = {0.5f, -0.5f, 0.0f};
+            local[2] = {0.5f, 0.5f, 0.0f};
+            local[3] = {-0.5f, 0.5f, 0.0f};
+        }
+        for (const glm::vec3& point : local) {
+            addPoint(glm::vec3(world.matrix * glm::vec4(point, 1.0f)));
+        }
+    } else if (entity->camera) {
+        if (m_ViewportMode == ViewportMode::View3D) {
+            int width = m_Framebuffer.Width();
+            int height = m_Framebuffer.Height();
+            if (width <= 0 || height <= 0) {
+                width = std::max(1, static_cast<int>(m_ViewportMax.x - m_ViewportMin.x));
+                height = std::max(1, static_cast<int>(m_ViewportMax.y - m_ViewportMin.y));
+            }
+            const hyko::Camera camera = MakeEntityCamera(m_Scene, *entity, width, height);
+            glm::vec3 corners[8];
+            camera.FrustumCorners(corners);
+            for (const glm::vec3& corner : corners) {
+                addPoint(corner);
+            }
+        } else {
+            glm::vec2 corners[4];
+            if (!CameraViewCorners(*entity, corners)) {
+                return false;
+            }
+            for (const glm::vec2& corner : corners) {
+                addPoint(glm::vec3(corner, 0.0f));
+            }
+        }
+    } else {
+        return false;
+    }
+
+    bool any = false;
+    for (int index = 0; index < count; ++index) {
+        glm::vec2 screen(0.0f);
+        if (!ProjectToViewport(points[index], screen)) {
+            continue;
+        }
+        if (!any) {
+            minOut = screen;
+            maxOut = screen;
+            any = true;
+        } else {
+            minOut = glm::min(minOut, screen);
+            maxOut = glm::max(maxOut, screen);
+        }
+    }
+    return any;
+}
+
+void Editor::CaptureDragBaselines() {
+    m_DragBaselines.clear();
+    for (hyko::EntityId id : GizmoTargets()) {
+        const hyko::Entity* entity = m_Scene.Find(id);
+        if (entity == nullptr || !entity->transform) {
+            continue;
+        }
+        TransformBaseline baseline;
+        baseline.id = id;
+        baseline.localPosition = entity->transform->position;
+        baseline.localRotation = entity->transform->rotation;
+        baseline.localScale = entity->transform->scale;
+        const hyko::Scene::WorldTransform world = m_Scene.GetWorldTransform(id);
+        baseline.worldPosition = world.position;
+        baseline.worldRotation = world.rotation;
+        baseline.worldScale = world.scale;
+        m_DragBaselines.push_back(baseline);
+    }
+}
+
+void Editor::ApplyTranslationDelta(const glm::vec2& worldDelta) {
+    if (m_DragBaselines.empty()) {
+        CaptureDragBaselines();
+    }
+    for (const TransformBaseline& baseline : m_DragBaselines) {
+        hyko::Entity* entity = m_Scene.Find(baseline.id);
+        if (entity == nullptr || !entity->transform) {
+            continue;
+        }
+        glm::vec3 world = baseline.worldPosition;
+        world.x += worldDelta.x;
+        world.y += worldDelta.y;
+        entity->transform->position = m_Scene.WorldToLocal(entity->parent, world);
+    }
+}
+
+void Editor::ApplyLocalRotationDelta(float radians) {
+    const glm::quat delta = glm::angleAxis(radians, glm::vec3(0.0f, 0.0f, 1.0f));
+    if (m_DragBaselines.empty()) {
+        CaptureDragBaselines();
+    }
+    for (const TransformBaseline& baseline : m_DragBaselines) {
+        hyko::Entity* entity = m_Scene.Find(baseline.id);
+        if (entity == nullptr || !entity->transform) {
+            continue;
+        }
+        entity->transform->rotation = baseline.localRotation * delta;
+    }
+}
+
+void Editor::ApplyLocalScaleRatio(const glm::vec2& ratio) {
+    if (m_DragBaselines.empty()) {
+        CaptureDragBaselines();
+    }
+    const bool snap = ImGui::GetIO().KeyCtrl;
+    const float step = std::max(m_GridStep, 0.0001f);
+    for (const TransformBaseline& baseline : m_DragBaselines) {
+        hyko::Entity* entity = m_Scene.Find(baseline.id);
+        if (entity == nullptr || !entity->transform) {
+            continue;
+        }
+        glm::vec3 scale = baseline.localScale;
+        scale.x *= ratio.x;
+        scale.y *= ratio.y;
+        if (snap) {
+            scale.x = SnapValue(scale.x, step);
+            scale.y = SnapValue(scale.y, step);
+        }
+        if (std::abs(scale.x) < 0.01f) {
+            scale.x = std::copysign(0.01f, scale.x == 0.0f ? 1.0f : scale.x);
+        }
+        if (std::abs(scale.y) < 0.01f) {
+            scale.y = std::copysign(0.01f, scale.y == 0.0f ? 1.0f : scale.y);
+        }
+        entity->transform->scale = scale;
+    }
+}
+
+void Editor::ApplyGizmo3D(const glm::mat4& primaryWorld) {
+    glm::vec3 position(0.0f);
+    glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
+    glm::vec3 scale(1.0f);
+    DecomposeMatrix(primaryWorld, position, rotation, scale);
+    if (m_DragBaselines.empty()) {
+        m_Scene.SetWorldTransform(m_Selected, primaryWorld);
         return;
     }
-    m_Selected = PickEntityAt(world);
+
+    const auto write = [&](const TransformBaseline& baseline, const glm::vec3& pos, const glm::quat& rot, const glm::vec3& scl) {
+        m_Scene.SetWorldTransform(baseline.id, ComposeMatrix(pos, rot, scl));
+    };
+    if (m_GizmoMode == GizmoMode::Translate) {
+        const glm::vec3 delta = position - m_Gizmo3DStartPosition;
+        for (const TransformBaseline& baseline : m_DragBaselines) {
+            write(baseline, baseline.worldPosition + delta, baseline.worldRotation, baseline.worldScale);
+        }
+        return;
+    }
+    if (m_GizmoMode == GizmoMode::Rotate) {
+        const glm::quat delta = rotation * glm::inverse(m_Gizmo3DStartRotation);
+        for (const TransformBaseline& baseline : m_DragBaselines) {
+            write(baseline, baseline.worldPosition, glm::normalize(delta * baseline.worldRotation), baseline.worldScale);
+        }
+        return;
+    }
+
+    glm::vec3 ratio(1.0f);
+    if (std::abs(m_Gizmo3DStartScale.x) > 1.0e-6f) {
+        ratio.x = scale.x / m_Gizmo3DStartScale.x;
+    }
+    if (std::abs(m_Gizmo3DStartScale.y) > 1.0e-6f) {
+        ratio.y = scale.y / m_Gizmo3DStartScale.y;
+    }
+    if (std::abs(m_Gizmo3DStartScale.z) > 1.0e-6f) {
+        ratio.z = scale.z / m_Gizmo3DStartScale.z;
+    }
+    const bool snap = ImGui::GetIO().KeyCtrl;
+    const float step = std::max(m_GridStep, 0.0001f);
+    for (const TransformBaseline& baseline : m_DragBaselines) {
+        glm::vec3 scaled = baseline.worldScale * ratio;
+        if (snap) {
+            scaled.x = SnapValue(scaled.x, step);
+            scaled.y = SnapValue(scaled.y, step);
+            scaled.z = SnapValue(scaled.z, step);
+        }
+        write(baseline, baseline.worldPosition, baseline.worldRotation, scaled);
+    }
+}
+
+void Editor::ApplyBatchInspectorTransform(
+    hyko::EntityId id,
+    const glm::vec3& positionBefore,
+    const glm::quat& rotationBefore,
+    const glm::vec3& scaleBefore) {
+    if (m_Selection.size() < 2) {
+        return;
+    }
+    const hyko::Entity* primary = m_Scene.Find(id);
+    if (primary == nullptr || !primary->transform) {
+        return;
+    }
+    const glm::vec3 positionDelta = primary->transform->position - positionBefore;
+    const glm::quat rotationDelta = primary->transform->rotation * glm::inverse(rotationBefore);
+    glm::vec3 scaleRatio(1.0f);
+    if (std::abs(scaleBefore.x) > 1.0e-6f) {
+        scaleRatio.x = primary->transform->scale.x / scaleBefore.x;
+    }
+    if (std::abs(scaleBefore.y) > 1.0e-6f) {
+        scaleRatio.y = primary->transform->scale.y / scaleBefore.y;
+    }
+    if (std::abs(scaleBefore.z) > 1.0e-6f) {
+        scaleRatio.z = primary->transform->scale.z / scaleBefore.z;
+    }
+    const bool positionChanged = glm::dot(positionDelta, positionDelta) > 1.0e-12f;
+    const bool rotationChanged = std::abs(std::abs(rotationDelta.w) - 1.0f) > 1.0e-6f;
+    const bool scaleChanged = std::abs(scaleRatio.x - 1.0f) > 1.0e-6f || std::abs(scaleRatio.y - 1.0f) > 1.0e-6f ||
+        std::abs(scaleRatio.z - 1.0f) > 1.0e-6f;
+    if (!positionChanged && !rotationChanged && !scaleChanged) {
+        return;
+    }
+    for (hyko::EntityId target : GizmoTargets()) {
+        if (target == id) {
+            continue;
+        }
+        hyko::Entity* other = m_Scene.Find(target);
+        if (other == nullptr || !other->transform) {
+            continue;
+        }
+        if (positionChanged) {
+            other->transform->position += positionDelta;
+        }
+        if (rotationChanged) {
+            other->transform->rotation = glm::normalize(rotationDelta * other->transform->rotation);
+        }
+        if (scaleChanged) {
+            other->transform->scale *= scaleRatio;
+        }
+    }
 }
 
 void Editor::DrawHighlight() {
@@ -606,11 +1118,27 @@ void Editor::DrawHighlight() {
             }
         }
     }
-    if (hover != hyko::kNullEntity && hover != m_Selected) {
+    if (hover != hyko::kNullEntity && !IsSelected(hover)) {
         outline(hover, IM_COL32(255, 255, 255, 170), 1.5f);
+    }
+    for (hyko::EntityId id : m_Selection) {
+        if (id == m_Selected) {
+            continue;
+        }
+        outline(id, IM_COL32(255, 196, 64, 150), 1.5f);
     }
     if (m_Selected != hyko::kNullEntity) {
         outline(m_Selected, IM_COL32(255, 196, 64, 240), 2.0f);
+    }
+    if (m_Marquee == MarqueeState::Active) {
+        const ImVec2 rectMin(
+            std::min(m_MarqueeAnchor.x, m_MarqueeCurrent.x),
+            std::min(m_MarqueeAnchor.y, m_MarqueeCurrent.y));
+        const ImVec2 rectMax(
+            std::max(m_MarqueeAnchor.x, m_MarqueeCurrent.x),
+            std::max(m_MarqueeAnchor.y, m_MarqueeCurrent.y));
+        drawList->AddRectFilled(rectMin, rectMax, IM_COL32(90, 170, 255, 45));
+        drawList->AddRect(rectMin, rectMax, IM_COL32(140, 200, 255, 230), 0.0f, 0, 1.5f);
     }
 
     drawList->PopClipRect();
@@ -666,7 +1194,7 @@ void Editor::DrawCameraFrames() {
                         glm::vec2(screen[edge[0]].x, screen[edge[0]].y),
                         glm::vec2(screen[edge[1]].x, screen[edge[1]].y)));
             }
-            const bool selected = entity.id == m_Selected;
+            const bool selected = IsSelected(entity.id);
             const bool hovered = !m_Panning && !m_Orbiting && !m_Flying && !selected && nearest <= 8.0f;
             ImU32 color = IM_COL32(90, 180, 255, entity.camera->primary ? 230 : 130);
             float thickness = entity.camera->primary ? 2.0f : 1.25f;
@@ -705,7 +1233,7 @@ void Editor::DrawCameraFrames() {
         nearest = std::min(nearest, DistanceToSegment(mouseWorld, corners[3], corners[0]));
         const glm::vec2 centerWorld = (corners[0] + corners[2]) * 0.5f;
         nearest = std::min(nearest, Length(mouseWorld - centerWorld));
-        const bool selected = entity.id == m_Selected;
+        const bool selected = IsSelected(entity.id);
         const bool hovered = haveMouse && !selected && nearest <= pick;
 
         ImU32 color = IM_COL32(90, 180, 255, entity.camera->primary ? 230 : 130);
@@ -732,8 +1260,16 @@ void Editor::DrawCameraFrames() {
     };
 
     for (const hyko::Entity& entity : m_Scene.Entities()) {
-        if (entity.id != m_Selected) {
+        if (!IsSelected(entity.id)) {
             drawFrame(entity);
+        }
+    }
+    for (hyko::EntityId id : m_Selection) {
+        if (id == m_Selected) {
+            continue;
+        }
+        if (const hyko::Entity* entity = m_Scene.Find(id)) {
+            drawFrame(*entity);
         }
     }
     if (const hyko::Entity* selected = m_Scene.Find(m_Selected)) {
@@ -968,11 +1504,13 @@ void Editor::DrawGizmo3D() {
     ImGuizmo::SetImGuiContext(ImGui::GetCurrentContext());
     ImGuizmo::BeginFrame();
     if (m_Playing || m_ViewportMode != ViewportMode::View3D) {
+        m_Gizmo3DDrag = false;
         return;
     }
     const float viewW = m_ViewportMax.x - m_ViewportMin.x;
     const float viewH = m_ViewportMax.y - m_ViewportMin.y;
     if (viewW <= 1.0f || viewH <= 1.0f) {
+        m_Gizmo3DDrag = false;
         return;
     }
 
@@ -989,8 +1527,9 @@ void Editor::DrawGizmo3D() {
 
     hyko::Entity* entity = m_Scene.Find(m_Selected);
     if (entity != nullptr && entity->transform) {
-        const bool navigate = ImGui::GetIO().KeyAlt || ImGui::IsMouseDown(ImGuiMouseButton_Right) ||
-            ImGui::IsMouseDown(ImGuiMouseButton_Middle) || m_Flying || m_Orbiting || m_Panning;
+        const bool navigate = m_Marquee != MarqueeState::None || ImGui::GetIO().KeyAlt ||
+            ImGui::IsMouseDown(ImGuiMouseButton_Right) || ImGui::IsMouseDown(ImGuiMouseButton_Middle) || m_Flying ||
+            m_Orbiting || m_Panning;
         glm::mat4 view = m_Camera.View();
         glm::mat4 projection = m_Camera.ProjectionMatrix();
         glm::mat4 world = m_Scene.GetWorldTransform(entity->id).matrix;
@@ -1001,17 +1540,42 @@ void Editor::DrawGizmo3D() {
             operation = ImGuizmo::SCALE;
         }
         if (!navigate) {
+            const bool snapDrag = ImGui::GetIO().KeyCtrl;
+            float snap[3] = {
+                std::max(m_GridStep, 0.0001f),
+                std::max(m_GridStep, 0.0001f),
+                std::max(m_GridStep, 0.0001f),
+            };
+            if (m_GizmoMode == GizmoMode::Rotate) {
+                snap[0] = std::max(m_RotationSnapDegrees, 0.0f);
+            }
             ImGuizmo::Manipulate(
                 glm::value_ptr(view),
                 glm::value_ptr(projection),
                 operation,
                 ImGuizmo::LOCAL,
-                glm::value_ptr(world));
+                glm::value_ptr(world),
+                nullptr,
+                snapDrag ? snap : nullptr);
             if (ImGuizmo::IsUsing()) {
                 m_UsingGizmo3D = true;
-                m_Scene.SetWorldTransform(entity->id, world);
+                if (!m_Gizmo3DDrag) {
+                    CaptureDragBaselines();
+                    const hyko::Scene::WorldTransform start = m_Scene.GetWorldTransform(entity->id);
+                    m_Gizmo3DStartPosition = start.position;
+                    m_Gizmo3DStartRotation = start.rotation;
+                    m_Gizmo3DStartScale = start.scale;
+                    m_Gizmo3DDrag = true;
+                }
+                ApplyGizmo3D(world);
+            } else {
+                m_Gizmo3DDrag = false;
             }
+        } else {
+            m_Gizmo3DDrag = false;
         }
+    } else {
+        m_Gizmo3DDrag = false;
     }
     ImGui::GetWindowDrawList()->PopClipRect();
 }

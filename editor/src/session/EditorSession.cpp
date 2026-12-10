@@ -100,7 +100,8 @@ void Editor::NewDocument() {
     m_Scene.Reset({}, 1);
     EnsurePrimaryCamera();
     ApplyClearColor(kDefaultClearColor);
-    m_Selected = hyko::kNullEntity;
+    ClearSelection();
+    CancelMarquee();
     m_Renaming = hyko::kNullEntity;
     m_NameEditId = hyko::kNullEntity;
     m_ScenePath.clear();
@@ -143,7 +144,8 @@ bool Editor::LoadDocument(const std::filesystem::path& path) {
     m_Scene = std::move(loaded);
     EnsurePrimaryCamera();
     ApplyClearColor(color);
-    m_Selected = hyko::kNullEntity;
+    ClearSelection();
+    CancelMarquee();
     m_Renaming = hyko::kNullEntity;
     m_NameEditId = hyko::kNullEntity;
     m_ScenePath = path;

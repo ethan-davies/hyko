@@ -709,21 +709,21 @@ void Editor::DrawViewport() {
             m_GizmoMode = GizmoMode::Translate;
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Move (W). Right-drag to pan, scroll to zoom.");
+            ImGui::SetTooltip("Move (W). Hold Ctrl to snap to the grid. Right-drag to pan, scroll to zoom.");
         }
         ImGui::SameLine();
         if (ToolbarIcon("rotate", rotateTone, DrawRotateIcon)) {
             m_GizmoMode = GizmoMode::Rotate;
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Rotate (E)");
+            ImGui::SetTooltip("Rotate (E). Hold Ctrl to snap by the rotation step.");
         }
         ImGui::SameLine();
         if (ToolbarIcon("scale", scaleTone, DrawScaleIcon)) {
             m_GizmoMode = GizmoMode::Scale;
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Scale (R). Hold Shift to keep X and Y equal.");
+            ImGui::SetTooltip("Scale (R). Hold Shift to keep X and Y equal. Hold Ctrl to snap.");
         }
 
         const int transportCount = m_Playing ? 3 : 1;
@@ -877,14 +877,26 @@ void Editor::DrawViewport() {
                 if (m_ViewportMode == ViewportMode::View2D) {
                     DrawGizmos();
                     DrawTilePreview();
-                    if (imageClicked && !m_HandledViewportClick && m_ActiveHandle == GizmoHandle::None && !m_Panning) {
-                        OnViewportClick();
+                    if (imageClicked && !m_HandledViewportClick && m_ActiveHandle == GizmoHandle::None && !m_Panning &&
+                        m_Marquee == MarqueeState::None) {
+                        if (TilemapOwnsViewport()) {
+                            OnViewportClick();
+                        } else {
+                            const ImVec2 mouse = ImGui::GetMousePos();
+                            const GizmoHandle gizmo = PickGizmo(BuildGizmoLayout(), glm::vec2(mouse.x, mouse.y));
+                            if (gizmo != GizmoHandle::None) {
+                                BeginGizmoDrag(gizmo);
+                            } else {
+                                BeginMarquee();
+                            }
+                        }
                     }
                 } else {
                     DrawGizmo3D();
-                    const bool navigating = m_Panning || m_Orbiting || m_Flying;
-                    if (imageClicked && !m_UsingGizmo3D && !ImGuizmo::IsOver() && !navigating) {
-                        m_Selected = PickEntity3D();
+                    const bool navigating = m_Panning || m_Orbiting || m_Flying || ImGui::GetIO().KeyAlt;
+                    if (imageClicked && !m_UsingGizmo3D && !ImGuizmo::IsOver() && !navigating &&
+                        m_Marquee == MarqueeState::None) {
+                        BeginMarquee();
                     }
                 }
             }
@@ -998,6 +1010,7 @@ void Editor::DrawGroundGrid() {
     shader->SetVec4("u_Viewport", glm::vec4(static_cast<float>(width), static_cast<float>(height), 0.0f, 0.0f));
     const glm::vec4 color(m_GridColor[0], m_GridColor[1], m_GridColor[2], m_GridColor[3]);
     shader->SetVec4("u_Color", color);
+    shader->SetFloat("u_GridStep", std::max(m_GridStep, 0.0001f));
     glBindVertexArray(m_GridVao);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);
@@ -1014,7 +1027,7 @@ void Editor::DrawGrid() {
         return;
     }
 
-    float step = 1.0f;
+    float step = std::max(m_GridStep, 0.0001f);
     constexpr float kMaxLines = 150.0f;
     while (viewW / step > kMaxLines || viewH / step > kMaxLines) {
         step *= 2.0f;

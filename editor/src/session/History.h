@@ -21,6 +21,7 @@ struct DocumentPointers {
     hyko::Scene* scene = nullptr;
     float* clearColor = nullptr;
     hyko::EntityId* selected = nullptr;
+    std::vector<hyko::EntityId>* selection = nullptr;
 };
 
 // Stores the document before and after one gesture (a drag, a stroke, or a click).
@@ -31,15 +32,21 @@ public:
         hyko::Scene beforeScene,
         glm::vec4 beforeColor,
         hyko::EntityId beforeSelected,
+        std::vector<hyko::EntityId> beforeSelection,
         hyko::Scene afterScene,
         glm::vec4 afterColor,
-        hyko::EntityId afterSelected);
+        hyko::EntityId afterSelected,
+        std::vector<hyko::EntityId> afterSelection);
 
     void Do() override;
     void Undo() override;
 
 private:
-    void Apply(const hyko::Scene& scene, const glm::vec4& color, hyko::EntityId selected) const;
+    void Apply(
+        const hyko::Scene& scene,
+        const glm::vec4& color,
+        hyko::EntityId selected,
+        const std::vector<hyko::EntityId>& selection) const;
 
     DocumentPointers m_Document;
     hyko::Scene m_BeforeScene;
@@ -48,6 +55,8 @@ private:
     glm::vec4 m_AfterColor{41.0f / 255.0f, 41.0f / 255.0f, 41.0f / 255.0f, 1.0f};
     hyko::EntityId m_BeforeSelected = hyko::kNullEntity;
     hyko::EntityId m_AfterSelected = hyko::kNullEntity;
+    std::vector<hyko::EntityId> m_BeforeSelection;
+    std::vector<hyko::EntityId> m_AfterSelection;
 };
 
 class History {
