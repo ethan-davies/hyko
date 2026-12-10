@@ -1085,6 +1085,18 @@ json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
         material["metallic"] = entity.material->metallic;
         material["roughness"] = entity.material->roughness;
         material["emissive"] = WriteVec3(entity.material->emissive);
+        if (!entity.material->normalPath.empty()) {
+            material["normalTexture"] = entity.material->normalPath;
+        }
+        if (!entity.material->metallicRoughnessPath.empty()) {
+            material["metallicRoughnessTexture"] = entity.material->metallicRoughnessPath;
+        }
+        if (!entity.material->aoPath.empty()) {
+            material["aoTexture"] = entity.material->aoPath;
+        }
+        if (!entity.material->emissivePath.empty()) {
+            material["emissiveTexture"] = entity.material->emissivePath;
+        }
         if (!entity.material->shaderVertex.empty()) {
             material["shaderVertex"] = entity.material->shaderVertex;
         }
@@ -1093,6 +1105,42 @@ json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
         }
         node["material"] = std::move(material);
     }
+
+    if (entity.light3D) {
+        json light;
+        const Light3DComponent& source = *entity.light3D;
+        const char* typeName = "directional";
+        if (source.type == Light3DType::Point) {
+            typeName = "point";
+        } else if (source.type == Light3DType::Spot) {
+            typeName = "spot";
+        }
+        light["type"] = typeName;
+        light["color"] = WriteVec3(source.color);
+        light["intensity"] = source.intensity;
+        light["range"] = source.range;
+        light["innerAngleDegrees"] = source.innerAngleDegrees;
+        light["outerAngleDegrees"] = source.outerAngleDegrees;
+        light["castShadows"] = source.castShadows;
+        node["light3d"] = std::move(light);
+    }
+
+    if (entity.skybox) {
+        json sky;
+        const SkyboxComponent& source = *entity.skybox;
+        sky["mode"] = source.mode == SkyboxMode::Hdri ? "hdri" : "procedural";
+        sky["zenith"] = WriteVec3(source.zenith);
+        sky["horizon"] = WriteVec3(source.horizon);
+        sky["ground"] = WriteVec3(source.ground);
+        sky["sunSize"] = source.sunSize;
+        sky["exposure"] = source.exposure;
+        sky["ibl"] = source.ibl;
+        if (!source.hdriPath.empty()) {
+            sky["hdri"] = source.hdriPath;
+        }
+        node["skybox"] = std::move(sky);
+    }
+
     if (entity.audioSource) {
         json audioSource;
         if (!entity.audioSource->soundPath.empty()) {
@@ -1985,7 +2033,6 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
         if (value.contains("albedo")) {
             ReadVec4(value.at("albedo"), material.albedo);
         }
-        material.albedoPath = ReadString(value, "albedoTexture");
         if (value.contains("metallic") && value.at("metallic").is_number()) {
             material.metallic = value.at("metallic").get<float>();
         }
@@ -1997,12 +2044,20 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
         }
         material.shaderVertex = ReadString(value, "shaderVertex");
         material.shaderFragment = ReadString(value, "shaderFragment");
-        if (!material.albedoPath.empty() && assets.textureFromId) {
-            material.albedoTexture = assets.textureFromId(material.albedoPath);
-            if (material.albedoTexture.IsNull()) {
-                Warn("Entity '{}' is missing texture '{}'", entity.name, material.albedoPath);
+        const auto readTexture = [&](const char* key, std::string& path, TextureHandle& handle) {
+            path = ReadString(value, key);
+            if (!path.empty() && assets.textureFromId) {
+                handle = assets.textureFromId(path);
+                if (handle.IsNull()) {
+                    Warn("Entity '{}' is missing texture '{}'", entity.name, path);
+                }
             }
-        }
+        };
+        readTexture("albedoTexture", material.albedoPath, material.albedoTexture);
+        readTexture("normalTexture", material.normalPath, material.normalTexture);
+        readTexture("metallicRoughnessTexture", material.metallicRoughnessPath, material.metallicRoughnessTexture);
+        readTexture("aoTexture", material.aoPath, material.aoTexture);
+        readTexture("emissiveTexture", material.emissivePath, material.emissiveTexture);
         if (!material.shaderVertex.empty() && !material.shaderFragment.empty() && assets.shaderFromPaths) {
             material.shader = assets.shaderFromPaths(material.shaderVertex, material.shaderFragment);
             if (material.shader.IsNull()) {
@@ -2015,6 +2070,68 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
         }
         entity.material = std::move(material);
     }
+
+    if (node.contains("light3d") && node.at("light3d").is_object()) {
+        Light3DComponent light;
+        const json& value = node.at("light3d");
+        const std::string typeName = ReadString(value, "type");
+        if (typeName == "point") {
+            light.type = Light3DType::Point;
+        } else if (typeName == "spot") {
+            light.type = Light3DType::Spot;
+        } else {
+            light.type = Light3DType::Directional;
+        }
+        if (value.contains("color")) {
+            ReadVec3(value.at("color"), light.color, 1.0f);
+        }
+        if (value.contains("intensity") && value.at("intensity").is_number()) {
+            light.intensity = value.at("intensity").get<float>();
+        }
+        if (value.contains("range") && value.at("range").is_number()) {
+            light.range = value.at("range").get<float>();
+        }
+        if (value.contains("innerAngleDegrees") && value.at("innerAngleDegrees").is_number()) {
+            light.innerAngleDegrees = value.at("innerAngleDegrees").get<float>();
+        }
+        if (value.contains("outerAngleDegrees") && value.at("outerAngleDegrees").is_number()) {
+            light.outerAngleDegrees = value.at("outerAngleDegrees").get<float>();
+        }
+        if (value.contains("castShadows") && value.at("castShadows").is_boolean()) {
+            light.castShadows = value.at("castShadows").get<bool>();
+        }
+        entity.light3D = light;
+    }
+
+    if (node.contains("skybox") && node.at("skybox").is_object()) {
+        SkyboxComponent sky;
+        const json& value = node.at("skybox");
+        sky.mode = ReadString(value, "mode") == "hdri" ? SkyboxMode::Hdri : SkyboxMode::Procedural;
+        if (value.contains("zenith")) {
+            ReadVec3(value.at("zenith"), sky.zenith, 0.0f);
+        }
+        if (value.contains("horizon")) {
+            ReadVec3(value.at("horizon"), sky.horizon, 0.0f);
+        }
+        if (value.contains("ground")) {
+            ReadVec3(value.at("ground"), sky.ground, 0.0f);
+        }
+        if (value.contains("sunSize") && value.at("sunSize").is_number()) {
+            sky.sunSize = value.at("sunSize").get<float>();
+        }
+        if (value.contains("exposure") && value.at("exposure").is_number()) {
+            sky.exposure = value.at("exposure").get<float>();
+        }
+        if (value.contains("ibl") && value.at("ibl").is_boolean()) {
+            sky.ibl = value.at("ibl").get<bool>();
+        }
+        sky.hdriPath = ReadString(value, "hdri");
+        if (!sky.hdriPath.empty() && assets.pathFromId) {
+            sky.resolvedHdri = assets.pathFromId(sky.hdriPath);
+        }
+        entity.skybox = std::move(sky);
+    }
+
     if (node.contains("audioSource") && node.at("audioSource").is_object()) {
         AudioSourceComponent source;
         const json& value = node.at("audioSource");

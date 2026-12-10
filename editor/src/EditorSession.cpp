@@ -53,6 +53,7 @@ hyko::SceneAssetLookup Editor::AssetLookup() {
         }
         return m_Resources.LoadTexture(ResolveAsset(id));
     };
+    lookup.pathFromId = [this](std::string_view id) { return ResolveAsset(id); };
     lookup.shaderFromPaths = [this](std::string_view vertex, std::string_view fragment) -> hyko::ShaderHandle {
         if (vertex.empty() || fragment.empty()) {
             return {};

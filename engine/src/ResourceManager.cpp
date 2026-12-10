@@ -357,31 +357,33 @@ void ResourceManager::Unload(SpriteHandle handle) {
     m_Caches->sprites.Unload(handle);
 }
 
-void ResourceManager::AdoptMeshAlbedo(Mesh& mesh, const MeshData& data, const std::string& key) {
-    mesh.SetDefaultAlbedo({});
-    if (!data.albedoPath.empty()) {
-        mesh.SetDefaultAlbedo(LoadTexture(data.albedoPath));
-        return;
-    }
-    if (!data.embeddedAlbedo || data.embeddedAlbedo->width <= 0 || data.embeddedAlbedo->height <= 0 ||
-        data.embeddedAlbedo->rgba.empty()) {
-        return;
-    }
-    const std::string albedoKey = key + "\n#albedo";
-    if (const TextureHandle existing = m_Caches->textures.Find(albedoKey); !existing.IsNull()) {
-        if (Texture* texture = m_Caches->textures.Get(existing)) {
-            texture->SetPixels(data.embeddedAlbedo->width, data.embeddedAlbedo->height, data.embeddedAlbedo->rgba.data());
+void ResourceManager::AdoptMeshMaps(Mesh& mesh, const MeshData& data, const std::string& key) {
+    const auto adopt = [&](MeshMap slot, const std::string& path, const std::optional<MeshImage>& image, const char* suffix) {
+        mesh.SetDefaultMap(slot, {});
+        if (!path.empty()) {
+            mesh.SetDefaultMap(slot, LoadTexture(path));
+            return;
         }
-        mesh.SetDefaultAlbedo(existing);
-        return;
-    }
-    Texture created = Texture::Create(
-        data.embeddedAlbedo->width,
-        data.embeddedAlbedo->height,
-        data.embeddedAlbedo->rgba.data());
-    const TextureHandle handle =
-        m_Caches->textures.Insert(std::make_unique<Texture>(std::move(created)), albedoKey, {});
-    mesh.SetDefaultAlbedo(handle);
+        if (!image || image->width <= 0 || image->height <= 0 || image->rgba.empty()) {
+            return;
+        }
+        const std::string imageKey = key + "\n#" + suffix;
+        if (const TextureHandle existing = m_Caches->textures.Find(imageKey); !existing.IsNull()) {
+            if (Texture* texture = m_Caches->textures.Get(existing)) {
+                texture->SetPixels(image->width, image->height, image->rgba.data());
+            }
+            mesh.SetDefaultMap(slot, existing);
+            return;
+        }
+        Texture created = Texture::Create(image->width, image->height, image->rgba.data());
+        const TextureHandle handle = m_Caches->textures.Insert(std::make_unique<Texture>(std::move(created)), imageKey, {});
+        mesh.SetDefaultMap(slot, handle);
+    };
+    adopt(MeshMap::Albedo, data.albedoPath, data.embeddedAlbedo, "albedo");
+    adopt(MeshMap::Normal, data.normalPath, data.embeddedNormal, "normal");
+    adopt(MeshMap::MetallicRoughness, data.metallicRoughnessPath, data.embeddedMetallicRoughness, "metallicRoughness");
+    adopt(MeshMap::Occlusion, data.occlusionPath, data.embeddedOcclusion, "occlusion");
+    adopt(MeshMap::Emissive, data.emissivePath, data.embeddedEmissive, "emissive");
 }
 
 MeshHandle ResourceManager::LoadMesh(const std::filesystem::path& path) {
@@ -402,7 +404,7 @@ MeshHandle ResourceManager::LoadMesh(const std::filesystem::path& path) {
     if (handle.IsNull()) {
         return {};
     }
-    AdoptMeshAlbedo(*raw, *loaded, key);
+    AdoptMeshMaps(*raw, *loaded, key);
     m_Caches->meshes.SetStamp(handle, LatestWrite({path}));
     return handle;
 }
@@ -518,7 +520,7 @@ std::vector<SpriteHandle> ResourceManager::ReloadChanged(SpriteHandle skip) {
             attempt = newest;
             return;
         }
-        AdoptMeshAlbedo(mesh, *loaded, Key(path));
+        AdoptMeshMaps(mesh, *loaded, Key(path));
         stamp = newest;
         attempt = newest;
         Info("Reloaded mesh {}", path.generic_string());

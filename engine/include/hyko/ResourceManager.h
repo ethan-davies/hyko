@@ -79,7 +79,7 @@ public:
 
 private:
     static std::string Key(const std::filesystem::path& path);
-    void AdoptMeshAlbedo(Mesh& mesh, const MeshData& data, const std::string& key);
+    void AdoptMeshMaps(Mesh& mesh, const MeshData& data, const std::string& key);
 
     struct Caches;
     std::unique_ptr<Caches> m_Caches;

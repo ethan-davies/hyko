@@ -23,7 +23,8 @@ inline bool IsSpritePath(const std::filesystem::path& path) {
 
 inline bool IsImagePath(const std::filesystem::path& path) {
     const std::string extension = LowerExtension(path);
-    return extension == ".png" || extension == ".jpg" || extension == ".jpeg" || extension == ".bmp";
+    return extension == ".png" || extension == ".jpg" || extension == ".jpeg" || extension == ".bmp" ||
+        extension == ".hdr";
 }
 
 inline std::string LowerCopy(std::string text) {

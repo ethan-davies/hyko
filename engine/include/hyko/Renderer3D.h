@@ -2,7 +2,10 @@
 
 #include "hyko/Camera.h"
 #include "hyko/Components.h"
+#include "hyko/Environment.h"
+#include "hyko/Frustum.h"
 #include "hyko/Handle.h"
+#include "hyko/ShadowMap.h"
 #include "hyko/Texture.h"
 
 #include <glm/mat4x4.hpp>
@@ -22,12 +25,15 @@ class Shader;
 class Renderer3D {
 public:
     static constexpr int kMaxPointLights = 4;
+    static constexpr int kMaxSpotLights = 4;
+    static constexpr int kCascadeCount = ShadowMap::kCascades;
 
     struct DirectionalLight {
         // Direction the light travels, from the source toward the scene.
         glm::vec3 direction{-0.35f, -1.0f, -0.4f};
         glm::vec3 color{1.0f};
         float intensity = 1.0f;
+        bool castShadows = false;
     };
 
     struct PointLight {
@@ -35,6 +41,24 @@ public:
         glm::vec3 color{1.0f};
         float intensity = 1.0f;
         float range = 10.0f;
+        bool castShadows = false;
+    };
+
+    struct SpotLight {
+        glm::vec3 position{0.0f};
+        glm::vec3 direction{0.0f, -1.0f, 0.0f};
+        glm::vec3 color{1.0f};
+        float intensity = 1.0f;
+        float range = 10.0f;
+        float innerCos = 0.94f;
+        float outerCos = 0.82f;
+        bool castShadows = false;
+    };
+
+    struct ShadowCaster {
+        const Mesh* mesh = nullptr;
+        glm::mat4 model{1.0f};
+        Aabb3 bounds{};
     };
 
     Renderer3D(ResourceManager& resources, ShaderHandle shader);
@@ -45,30 +69,63 @@ public:
 
     void SetDirectionalLight(const DirectionalLight& light);
     void SetPointLights(std::span<const PointLight> lights);
+    void SetSpotLights(std::span<const SpotLight> lights);
+    // Null hides the sky and falls back to a flat ambient term.
+    void SetSkybox(const SkyboxComponent* sky, const glm::vec3& sunDirection);
 
     void Begin(const Camera& camera);
+    const Camera& ViewCamera() const { return m_Camera; }
+    void RenderShadows(std::span<const ShadowCaster> casters);
+    void DrawSkybox();
     // `shader` replaces the built-in lit shader when it is valid.
-    // A null albedo samples a white texture, so `material.albedo` still tints the mesh.
+    // A null map samples a white (or flat-normal) texture, so scalar factors still apply.
+    // Transparent draws leave the depth buffer unchanged.
     void Draw(
         const Mesh& mesh,
         const glm::mat4& model,
         const MaterialComponent& material,
         const Texture* albedo,
-        const Shader* shader);
+        const Texture* normal,
+        const Texture* metallicRoughness,
+        const Texture* ao,
+        const Texture* emissive,
+        const Shader* shader,
+        bool transparent);
     void End();
 
 private:
     void ApplyFrameUniforms(const Shader& shader) const;
-    void ApplyMaterial(const Shader& shader, const MaterialComponent& material, const Texture* albedo) const;
+    void ApplyMaterial(
+        const Shader& shader,
+        const MaterialComponent& material,
+        const Texture* albedo,
+        const Texture* normal,
+        const Texture* metallicRoughness,
+        const Texture* ao,
+        const Texture* emissive) const;
+    void DrawDepth(const Shader& shader, const glm::mat4& viewProjection, std::span<const ShadowCaster> casters) const;
 
     ResourceManager& m_Resources;
     ShaderHandle m_Shader;
+    ShaderHandle m_DepthShader;
+    ShaderHandle m_PointShader;
+    Environment m_Environment;
+    ShadowMap m_Shadows;
     Camera m_Camera;
     DirectionalLight m_Directional;
     std::array<PointLight, kMaxPointLights> m_Points{};
+    std::array<SpotLight, kMaxSpotLights> m_Spots{};
     int m_PointCount = 0;
+    int m_SpotCount = 0;
+    bool m_DirShadow = false;
+    std::array<glm::mat4, kCascadeCount> m_CascadeMatrices{};
+    std::array<float, kCascadeCount> m_CascadeSplits{};
+    std::array<int, kMaxPointLights> m_PointShadowIndex{};
+    std::array<int, kMaxSpotLights> m_SpotShadowIndex{};
+    std::array<glm::mat4, ShadowMap::kSpotShadows> m_SpotMatrices{};
     bool m_Active = false;
     Texture m_White;
+    Texture m_FlatNormal;
 };
 
 }  // namespace hyko

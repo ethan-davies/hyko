@@ -11,9 +11,11 @@ add_library(hyko STATIC
     src/Application.cpp
     src/AssetPath.cpp
     src/EventBus.cpp
+    src/Environment.cpp
     src/Audio.cpp
     src/Font.cpp
     src/Framebuffer.cpp
+    src/Frustum.cpp
     src/Input.cpp
     src/Lighting2D.cpp
     src/Log.cpp
@@ -31,6 +33,7 @@ add_library(hyko STATIC
     src/SceneSerializer.cpp
     src/ScriptRuntime.cpp
     src/Shader.cpp
+    src/ShadowMap.cpp
     src/SpriteAsset.cpp
     src/SpriteSheet.cpp
     src/Texture.cpp

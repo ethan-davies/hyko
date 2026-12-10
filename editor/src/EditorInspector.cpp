@@ -851,6 +851,90 @@ void Editor::DrawProperties() {
             ImGui::PopID();
         }
 
+        if (entity->light3D) {
+            ImGui::PushID("Light3D");
+            const SectionMenu menu = DrawSectionHeader("Light 3D", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::Light3D);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->light3D = hyko::Light3DComponent{};
+                }
+                hyko::Light3DComponent& light = *entity->light3D;
+                const char* types[] = {"Directional", "Point", "Spot"};
+                int typeIdx = static_cast<int>(light.type);
+                if (ImGui::Combo("Type", &typeIdx, types, 3)) {
+                    light.type = static_cast<hyko::Light3DType>(typeIdx);
+                }
+                ImGui::ColorEdit3("Color", &light.color.x);
+                ImGui::DragFloat("Intensity", &light.intensity, 0.05f, 0.0f, 50.0f);
+                if (light.type != hyko::Light3DType::Directional) {
+                    ImGui::DragFloat("Range", &light.range, 0.1f, 0.05f, 500.0f);
+                }
+                if (light.type == hyko::Light3DType::Spot) {
+                    ImGui::DragFloat("Inner Angle", &light.innerAngleDegrees, 0.5f, 0.0f, 89.0f, "%.1f deg");
+                    ImGui::DragFloat("Outer Angle", &light.outerAngleDegrees, 0.5f, 0.0f, 89.0f, "%.1f deg");
+                    if (light.outerAngleDegrees < light.innerAngleDegrees) {
+                        light.outerAngleDegrees = light.innerAngleDegrees;
+                    }
+                }
+                ImGui::Checkbox("Cast Shadows", &light.castShadows);
+                SectionNote("The light points along the entity's local down axis. Rotate the entity to aim it.");
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->skybox) {
+            ImGui::PushID("Skybox");
+            const SectionMenu menu = DrawSectionHeader("Skybox", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::Skybox);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->skybox = hyko::SkyboxComponent{};
+                }
+                hyko::SkyboxComponent& sky = *entity->skybox;
+                const char* modes[] = {"Procedural", "HDRI"};
+                int mode = static_cast<int>(sky.mode);
+                if (ImGui::Combo("Mode", &mode, modes, 2)) {
+                    sky.mode = static_cast<hyko::SkyboxMode>(mode);
+                }
+                if (sky.mode == hyko::SkyboxMode::Procedural) {
+                    ImGui::ColorEdit3("Zenith", &sky.zenith.x);
+                    ImGui::ColorEdit3("Horizon", &sky.horizon.x);
+                    ImGui::ColorEdit3("Ground", &sky.ground.x);
+                    ImGui::DragFloat("Sun Size", &sky.sunSize, 0.001f, 0.001f, 0.5f, "%.3f rad");
+                    SectionNote("The sun disc follows the first directional light.");
+                } else {
+                    ImGui::TextUnformatted("Equirectangular image");
+                    if (EditText("##hdri-path", sky.hdriPath, 512)) {
+                        sky.resolvedHdri = sky.hdriPath.empty() ? std::filesystem::path{} : ResolveAsset(sky.hdriPath);
+                    }
+                    if (ImGui::BeginDragDropTarget()) {
+                        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kAssetPayload)) {
+                            const char* text = static_cast<const char*>(payload->Data);
+                            if (text != nullptr) {
+                                const std::filesystem::path file(text);
+                                if (IsImagePath(file)) {
+                                    sky.hdriPath = MakeAssetId(file);
+                                    sky.resolvedHdri = file;
+                                }
+                            }
+                        }
+                        ImGui::EndDragDropTarget();
+                    }
+                    if (!sky.hdriPath.empty() && ImGui::SmallButton("Clear HDRI")) {
+                        sky.hdriPath.clear();
+                        sky.resolvedHdri.clear();
+                    }
+                    SectionNote("Drop an .hdr or image equirectangular map.");
+                }
+                ImGui::DragFloat("Exposure", &sky.exposure, 0.01f, 0.0f, 20.0f, "%.2f");
+                ImGui::Checkbox("Image-based lighting", &sky.ibl);
+            }
+            ImGui::PopID();
+        }
+
         if (entity->shadowCaster2D) {
             ImGui::PushID("ShadowCaster2D");
             const SectionMenu menu = DrawSectionHeader("Shadow Caster 2D", true);
@@ -1240,36 +1324,49 @@ void Editor::DrawProperties() {
                     *entity->material = hyko::MaterialComponent{};
                 }
                 hyko::MaterialComponent& material = *entity->material;
+                const auto textureSlot = [&](const char* label, const char* id, std::string& path, hyko::TextureHandle& handle) {
+                    ImGui::TextUnformatted(label);
+                    if (EditText(id, path, 512)) {
+                        handle = path.empty() ? hyko::TextureHandle{} : m_Resources.LoadTexture(ResolveAsset(path));
+                    }
+                    if (ImGui::BeginDragDropTarget()) {
+                        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kAssetPayload)) {
+                            const char* text = static_cast<const char*>(payload->Data);
+                            if (text != nullptr) {
+                                const std::filesystem::path file(text);
+                                if (IsImagePath(file)) {
+                                    path = MakeAssetId(file);
+                                    handle = m_Resources.LoadTexture(file);
+                                }
+                            }
+                        }
+                        ImGui::EndDragDropTarget();
+                    }
+                    ImGui::PushID(id);
+                    if (!path.empty() && ImGui::SmallButton("Clear")) {
+                        path.clear();
+                        handle = {};
+                    }
+                    ImGui::PopID();
+                };
                 ImGui::TextUnformatted("Albedo");
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 ImGui::ColorEdit4("##albedo", &material.albedo.x, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_NoLabel);
-                ImGui::TextUnformatted("Albedo texture");
-                if (EditText("##albedo-path", material.albedoPath, 512)) {
-                    material.albedoTexture = material.albedoPath.empty() ? hyko::TextureHandle{}
-                                                                         : m_Resources.LoadTexture(ResolveAsset(material.albedoPath));
-                }
-                if (ImGui::BeginDragDropTarget()) {
-                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kAssetPayload)) {
-                        const char* text = static_cast<const char*>(payload->Data);
-                        if (text != nullptr) {
-                            const std::filesystem::path path(text);
-                            if (IsImagePath(path)) {
-                                material.albedoPath = MakeAssetId(path);
-                                material.albedoTexture = m_Resources.LoadTexture(path);
-                            }
-                        }
-                    }
-                    ImGui::EndDragDropTarget();
-                }
-                if (!material.albedoPath.empty() && ImGui::SmallButton("Clear texture")) {
-                    material.albedoPath.clear();
-                    material.albedoTexture = {};
-                }
+                textureSlot("Albedo texture", "##albedo-path", material.albedoPath, material.albedoTexture);
+                textureSlot("Normal map", "##normal-path", material.normalPath, material.normalTexture);
                 DragInputFloat("metallic", "Metallic", &material.metallic, 0.01f, 0.0f, 1.0f, "%.2f");
                 DragInputFloat("roughness", "Roughness", &material.roughness, 0.01f, 0.0f, 1.0f, "%.2f");
+                textureSlot(
+                    "Metallic / roughness",
+                    "##mr-path",
+                    material.metallicRoughnessPath,
+                    material.metallicRoughnessTexture);
+                textureSlot("Ambient occlusion", "##ao-path", material.aoPath, material.aoTexture);
                 ImGui::TextUnformatted("Emissive");
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 ImGui::ColorEdit3("##emissive", &material.emissive.x, ImGuiColorEditFlags_NoLabel);
+                textureSlot("Emissive map", "##emissive-path", material.emissivePath, material.emissiveTexture);
+                SectionNote("Metallic/roughness uses the green and blue channels. Occlusion uses red. Albedo alpha below 1 draws back to front.");
                 const auto reloadShader = [&]() {
                     if (material.shaderVertex.empty() || material.shaderFragment.empty()) {
                         material.shader = {};
@@ -1928,6 +2025,18 @@ void Editor::DrawProperties() {
                 builtinListed = true;
                 if (ImGui::MenuItem("Light 2D")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::Light2D);
+                }
+            }
+            if (!entity->light3D && matches("Light 3D")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Light 3D")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::Light3D);
+                }
+            }
+            if (!entity->skybox && matches("Skybox")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Skybox")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::Skybox);
                 }
             }
             if (!entity->shadowCaster2D && matches("Shadow Caster 2D")) {

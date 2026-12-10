@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -530,19 +531,74 @@ struct CharacterController3DComponent {
     friend bool operator==(const CharacterController3DComponent&, const CharacterController3DComponent&) = default;
 };
 
-// Empty shader paths use the built-in lit shader. `albedoTexture` is resolved from `albedoPath`.
+// Empty shader paths use the built-in lit shader.
+// Scalar factors multiply the matching textures. Metallic-roughness maps use the
+// glTF layout: G is roughness, B is metallic. Occlusion is read from the red channel.
+// An albedo alpha below 1 draws in the transparent pass.
 struct MaterialComponent {
     glm::vec4 albedo{1.0f, 1.0f, 1.0f, 1.0f};
     std::string albedoPath;
     TextureHandle albedoTexture;
+    std::string normalPath;
+    TextureHandle normalTexture;
     float metallic = 0.0f;
     float roughness = 0.5f;
+    std::string metallicRoughnessPath;
+    TextureHandle metallicRoughnessTexture;
+    std::string aoPath;
+    TextureHandle aoTexture;
     glm::vec3 emissive{0.0f};
+    std::string emissivePath;
+    TextureHandle emissiveTexture;
     std::string shaderVertex;
     std::string shaderFragment;
     ShaderHandle shader;
 
     friend bool operator==(const MaterialComponent&, const MaterialComponent&) = default;
+};
+
+enum class Light3DType {
+    Directional,
+    Point,
+    Spot,
+};
+
+// Direction is the entity's local down axis, so an unrotated light points down.
+struct Light3DComponent {
+    Light3DType type = Light3DType::Directional;
+    glm::vec3 color{1.0f, 1.0f, 1.0f};
+    float intensity = 1.0f;
+    float range = 10.0f;
+    float innerAngleDegrees = 20.0f;
+    float outerAngleDegrees = 35.0f;
+    bool castShadows = true;
+
+    friend bool operator==(const Light3DComponent&, const Light3DComponent&) = default;
+};
+
+enum class SkyboxMode {
+    Procedural,
+    Hdri,
+};
+
+// One active skybox fills the background and, when `ibl` is set, reflections.
+// `resolvedHdri` is the file behind `hdriPath` and is not saved.
+struct SkyboxComponent {
+    SkyboxMode mode = SkyboxMode::Procedural;
+    glm::vec3 zenith{0.32f, 0.55f, 0.92f};
+    glm::vec3 horizon{0.75f, 0.78f, 0.82f};
+    glm::vec3 ground{0.22f, 0.20f, 0.18f};
+    float sunSize = 0.04f;
+    std::string hdriPath;
+    std::filesystem::path resolvedHdri;
+    float exposure = 1.0f;
+    bool ibl = true;
+
+    bool operator==(const SkyboxComponent& other) const {
+        return mode == other.mode && zenith == other.zenith && horizon == other.horizon &&
+            ground == other.ground && sunSize == other.sunSize && hdriPath == other.hdriPath &&
+            exposure == other.exposure && ibl == other.ibl;
+    }
 };
 
 // Positional or non-positional audio source attached to an entity.

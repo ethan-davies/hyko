@@ -259,15 +259,12 @@ bool DecodeImage(const unsigned char* bytes, int size, MeshImage& image) {
     return true;
 }
 
-void TakeAlbedo(const cgltf_primitive& primitive, const std::filesystem::path& directory, MeshData& mesh) {
-    if (!mesh.albedoPath.empty() || mesh.embeddedAlbedo || primitive.material == nullptr) {
-        return;
-    }
-    if (!primitive.material->has_pbr_metallic_roughness) {
-        return;
-    }
-    const cgltf_texture* texture = primitive.material->pbr_metallic_roughness.base_color_texture.texture;
-    if (texture == nullptr || texture->image == nullptr) {
+void TakeTexture(
+    const cgltf_texture* texture,
+    const std::filesystem::path& directory,
+    std::string& path,
+    std::optional<MeshImage>& imageSlot) {
+    if (!path.empty() || imageSlot || texture == nullptr || texture->image == nullptr) {
         return;
     }
     const cgltf_image* image = texture->image;
@@ -275,7 +272,7 @@ void TakeAlbedo(const cgltf_primitive& primitive, const std::filesystem::path& d
         const auto* bytes = static_cast<const unsigned char*>(image->buffer_view->buffer->data) + image->buffer_view->offset;
         MeshImage decoded;
         if (DecodeImage(bytes, static_cast<int>(image->buffer_view->size), decoded)) {
-            mesh.embeddedAlbedo = std::move(decoded);
+            imageSlot = std::move(decoded);
         }
         return;
     }
@@ -308,12 +305,31 @@ void TakeAlbedo(const cgltf_primitive& primitive, const std::filesystem::path& d
         const bool ok = DecodeImage(static_cast<const unsigned char*>(bytes), static_cast<int>(decodedSize), decoded);
         std::free(bytes);
         if (ok) {
-            mesh.embeddedAlbedo = std::move(decoded);
+            imageSlot = std::move(decoded);
         }
         return;
     }
     const std::filesystem::path file(uri.c_str());
-    mesh.albedoPath = (file.is_absolute() ? file : directory / file).generic_string();
+    path = (file.is_absolute() ? file : directory / file).generic_string();
+}
+
+void TakeMaterialMaps(const cgltf_primitive& primitive, const std::filesystem::path& directory, MeshData& mesh) {
+    const cgltf_material* material = primitive.material;
+    if (material == nullptr) {
+        return;
+    }
+    if (material->has_pbr_metallic_roughness) {
+        const cgltf_pbr_metallic_roughness& pbr = material->pbr_metallic_roughness;
+        TakeTexture(pbr.base_color_texture.texture, directory, mesh.albedoPath, mesh.embeddedAlbedo);
+        TakeTexture(
+            pbr.metallic_roughness_texture.texture,
+            directory,
+            mesh.metallicRoughnessPath,
+            mesh.embeddedMetallicRoughness);
+    }
+    TakeTexture(material->normal_texture.texture, directory, mesh.normalPath, mesh.embeddedNormal);
+    TakeTexture(material->occlusion_texture.texture, directory, mesh.occlusionPath, mesh.embeddedOcclusion);
+    TakeTexture(material->emissive_texture.texture, directory, mesh.emissivePath, mesh.embeddedEmissive);
 }
 
 bool AppendPrimitive(const cgltf_primitive& primitive, const glm::mat4& world, const std::filesystem::path& directory, MeshData& mesh) {
@@ -326,6 +342,7 @@ bool AppendPrimitive(const cgltf_primitive& primitive, const glm::mat4& world, c
     }
     const cgltf_accessor* normals = FindAttribute(primitive, cgltf_attribute_type_normal, 0);
     const cgltf_accessor* uvs = FindAttribute(primitive, cgltf_attribute_type_texcoord, 0);
+    const cgltf_accessor* tangents = FindAttribute(primitive, cgltf_attribute_type_tangent, 0);
 
     glm::mat3 normalMatrix(1.0f);
     const glm::mat3 linear(world);
@@ -366,6 +383,20 @@ bool AppendPrimitive(const cgltf_primitive& primitive, const glm::mat4& world, c
             }
         }
         AddVertex(mesh, position, normal, uv);
+        if (tangents != nullptr && index < tangents->count) {
+            cgltf_float value[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+            if (cgltf_accessor_read_float(tangents, index, value, 4)) {
+                glm::vec3 tangent = glm::mat3(world) * glm::vec3(value[0], value[1], value[2]);
+                if (glm::dot(tangent, tangent) > 1.0e-12f) {
+                    tangent = glm::normalize(tangent);
+                }
+                float handedness = value[3] >= 0.0f ? 1.0f : -1.0f;
+                if (glm::determinant(glm::mat3(world)) < 0.0f) {
+                    handedness = -handedness;
+                }
+                mesh.vertices.back().tangent = glm::vec4(tangent, handedness);
+            }
+        }
     }
 
     const std::size_t indexBegin = mesh.indices.size();
@@ -384,7 +415,7 @@ bool AppendPrimitive(const cgltf_primitive& primitive, const glm::mat4& world, c
     if (normals == nullptr) {
         AccumulateNormals(mesh, indexBegin, base, count);
     }
-    TakeAlbedo(primitive, directory, mesh);
+    TakeMaterialMaps(primitive, directory, mesh);
     return true;
 }
 
@@ -462,19 +493,26 @@ MeshBounds MeshData::PrimitiveBounds(MeshPrimitive kind) {
 }
 
 MeshData MeshData::Primitive(MeshPrimitive kind) {
+    MeshData mesh;
     switch (kind) {
     case MeshPrimitive::Cube:
-        return MakeCube();
+        mesh = MakeCube();
+        break;
     case MeshPrimitive::Sphere:
-        return MakeSphere();
+        mesh = MakeSphere();
+        break;
     case MeshPrimitive::Plane:
-        return MakePlane();
+        mesh = MakePlane();
+        break;
     case MeshPrimitive::Capsule:
-        return MakeCapsule();
+        mesh = MakeCapsule();
+        break;
     case MeshPrimitive::Cylinder:
-        return MakeCylinder();
+        mesh = MakeCylinder();
+        break;
     }
-    return MakeCube();
+    mesh.GenerateTangents();
+    return mesh;
 }
 
 void MeshData::RecalculateBounds() {
@@ -531,7 +569,81 @@ std::optional<MeshData> MeshData::TryLoad(const std::filesystem::path& path) {
         return std::nullopt;
     }
     mesh.RecalculateBounds();
+    mesh.GenerateTangents();
     return mesh;
+}
+
+void MeshData::GenerateTangents() {
+    const std::size_t count = vertices.size();
+    if (count == 0 || indices.size() < 3) {
+        return;
+    }
+    std::vector<glm::vec3> tangentSum(count);
+    std::vector<glm::vec3> bitangentSum(count);
+    std::vector<char> needs(count, 0);
+    bool any = false;
+    for (std::size_t index = 0; index < count; ++index) {
+        const glm::vec3 tangent(vertices[index].tangent);
+        needs[index] = glm::dot(tangent, tangent) < 1.0e-8f ? 1 : 0;
+        any = any || needs[index] != 0;
+    }
+    if (!any) {
+        return;
+    }
+
+    for (std::size_t index = 0; index + 2 < indices.size(); index += 3) {
+        const std::uint32_t i0 = indices[index];
+        const std::uint32_t i1 = indices[index + 1];
+        const std::uint32_t i2 = indices[index + 2];
+        if (i0 >= count || i1 >= count || i2 >= count) {
+            continue;
+        }
+        if (needs[i0] == 0 && needs[i1] == 0 && needs[i2] == 0) {
+            continue;
+        }
+        const glm::vec3 edge1 = vertices[i1].position - vertices[i0].position;
+        const glm::vec3 edge2 = vertices[i2].position - vertices[i0].position;
+        const glm::vec2 uv1 = vertices[i1].uv - vertices[i0].uv;
+        const glm::vec2 uv2 = vertices[i2].uv - vertices[i0].uv;
+        const float det = uv1.x * uv2.y - uv2.x * uv1.y;
+        if (std::abs(det) < 1.0e-8f) {
+            continue;
+        }
+        const float inv = 1.0f / det;
+        const glm::vec3 tangent = (edge1 * uv2.y - edge2 * uv1.y) * inv;
+        const glm::vec3 bitangent = (edge2 * uv1.x - edge1 * uv2.x) * inv;
+        const std::uint32_t ids[3] = {i0, i1, i2};
+        for (const std::uint32_t id : ids) {
+            if (needs[id] == 0) {
+                continue;
+            }
+            tangentSum[id] += tangent;
+            bitangentSum[id] += bitangent;
+        }
+    }
+
+    for (std::size_t index = 0; index < count; ++index) {
+        if (needs[index] == 0) {
+            continue;
+        }
+        const glm::vec3 normal = vertices[index].normal;
+        const glm::vec3 axis = std::abs(normal.y) < 0.9f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+        glm::vec3 tangent = tangentSum[index];
+        if (glm::dot(tangent, tangent) < 1.0e-12f) {
+            tangent = glm::cross(axis, normal);
+        }
+        tangent -= normal * glm::dot(normal, tangent);
+        if (glm::dot(tangent, tangent) < 1.0e-12f) {
+            tangent = glm::cross(axis, normal);
+        }
+        if (glm::dot(tangent, tangent) < 1.0e-12f) {
+            tangent = glm::vec3(1.0f, 0.0f, 0.0f);
+        } else {
+            tangent = glm::normalize(tangent);
+        }
+        const float handedness = glm::dot(glm::cross(normal, tangent), bitangentSum[index]) < 0.0f ? -1.0f : 1.0f;
+        vertices[index].tangent = glm::vec4(tangent, handedness);
+    }
 }
 
 Mesh::Mesh(const MeshData& data) {
@@ -549,12 +661,12 @@ Mesh::Mesh(Mesh&& other) noexcept
     , m_IndexCount(other.m_IndexCount)
     , m_Bounds(other.m_Bounds)
     , m_AlbedoPath(std::move(other.m_AlbedoPath))
-    , m_DefaultAlbedo(other.m_DefaultAlbedo) {
+    , m_Maps(other.m_Maps) {
     other.m_Vao = 0;
     other.m_Vbo = 0;
     other.m_Ebo = 0;
     other.m_IndexCount = 0;
-    other.m_DefaultAlbedo = {};
+    other.m_Maps = {};
 }
 
 Mesh& Mesh::operator=(Mesh&& other) noexcept {
@@ -568,13 +680,29 @@ Mesh& Mesh::operator=(Mesh&& other) noexcept {
     m_IndexCount = other.m_IndexCount;
     m_Bounds = other.m_Bounds;
     m_AlbedoPath = std::move(other.m_AlbedoPath);
-    m_DefaultAlbedo = other.m_DefaultAlbedo;
+    m_Maps = other.m_Maps;
     other.m_Vao = 0;
     other.m_Vbo = 0;
     other.m_Ebo = 0;
     other.m_IndexCount = 0;
-    other.m_DefaultAlbedo = {};
+    other.m_Maps = {};
     return *this;
+}
+
+TextureHandle Mesh::DefaultMap(MeshMap map) const {
+    const auto slot = static_cast<std::size_t>(map);
+    if (slot >= m_Maps.size()) {
+        return {};
+    }
+    return m_Maps[slot];
+}
+
+void Mesh::SetDefaultMap(MeshMap map, TextureHandle handle) {
+    const auto slot = static_cast<std::size_t>(map);
+    if (slot >= m_Maps.size()) {
+        return;
+    }
+    m_Maps[slot] = handle;
 }
 
 bool Mesh::Upload(const MeshData& data) {
@@ -607,6 +735,8 @@ bool Mesh::Upload(const MeshData& data) {
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(offsetof(MeshVertex, normal)));
     glEnableVertexAttribArray(2);
     glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(offsetof(MeshVertex, uv)));
+    glEnableVertexAttribArray(3);
+    glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(offsetof(MeshVertex, tangent)));
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 

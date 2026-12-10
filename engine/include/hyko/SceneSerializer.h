@@ -16,6 +16,7 @@ struct SceneAssetLookup {
     std::function<SpriteHandle(std::string_view)> spriteFromId;
     std::function<MeshHandle(std::string_view)> meshFromId;
     std::function<TextureHandle(std::string_view)> textureFromId;
+    std::function<std::filesystem::path(std::string_view)> pathFromId;
     std::function<ShaderHandle(std::string_view vertex, std::string_view fragment)> shaderFromPaths;
     std::function<SoundHandle(std::string_view)> soundFromId;
 };

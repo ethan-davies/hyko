@@ -6,6 +6,7 @@
 #include "hyko/Events.h"
 #include "hyko/Font.h"
 #include "hyko/Camera.h"
+#include "hyko/Frustum.h"
 #include "hyko/Mesh.h"
 #include "hyko/Renderer2D.h"
 #include "hyko/Renderer3D.h"
@@ -589,6 +590,18 @@ bool Scene::AddComponent(EntityId id, ComponentType type) {
         }
         entity->character3D = CharacterController3DComponent{};
         return true;
+    case ComponentType::Light3D:
+        if (entity->light3D) {
+            return false;
+        }
+        entity->light3D = Light3DComponent{};
+        return true;
+    case ComponentType::Skybox:
+        if (entity->skybox) {
+            return false;
+        }
+        entity->skybox = SkyboxComponent{};
+        return true;
     }
     return false;
 }
@@ -768,6 +781,18 @@ bool Scene::RemoveComponent(EntityId id, ComponentType type) {
             return false;
         }
         entity->character3D.reset();
+        return true;
+    case ComponentType::Light3D:
+        if (!entity->light3D) {
+            return false;
+        }
+        entity->light3D.reset();
+        return true;
+    case ComponentType::Skybox:
+        if (!entity->skybox) {
+            return false;
+        }
+        entity->skybox.reset();
         return true;
     }
     return false;
@@ -1734,6 +1759,25 @@ void Scene::Render(
 }
 
 void Scene::RenderMeshes(Renderer3D& renderer, ResourceManager& resources) const {
+    struct DrawItem {
+        const Mesh* mesh = nullptr;
+        glm::mat4 model{1.0f};
+        MaterialComponent material;
+        const Texture* albedo = nullptr;
+        const Texture* normal = nullptr;
+        const Texture* metallicRoughness = nullptr;
+        const Texture* ao = nullptr;
+        const Texture* emissive = nullptr;
+        const Shader* shader = nullptr;
+        DrawOrder order;
+        Aabb3 bounds;
+    };
+
+    const Camera& camera = renderer.ViewCamera();
+    const Frustum frustum = Frustum::FromViewProjection(camera.ViewProjection());
+    std::vector<DrawItem> draws;
+    draws.reserve(m_Entities.size());
+
     for (const Entity& entity : m_Entities) {
         if (!entity.mesh || !IsActiveInHierarchy(entity.id)) {
             continue;
@@ -1746,18 +1790,155 @@ void Scene::RenderMeshes(Renderer3D& renderer, ResourceManager& resources) const
             continue;
         }
 
-        MaterialComponent material;
-        const Texture* albedo = nullptr;
-        const Shader* shader = nullptr;
+        DrawItem item;
+        item.mesh = mesh;
+        item.model = GetWorldTransform(entity.id).matrix;
+        const MeshBounds& local = mesh->Bounds();
+        item.bounds = TransformedBounds(local.min, local.max, item.model);
+        const Sphere sphere = BoundingSphere(item.bounds);
+        if (!frustum.Intersects(sphere) && !frustum.Intersects(item.bounds)) {
+            continue;
+        }
+
         if (entity.material) {
-            material = *entity.material;
-            albedo = resources.Get(material.albedoTexture);
-            shader = resources.Get(material.shader);
+            item.material = *entity.material;
+            item.albedo = resources.Get(item.material.albedoTexture);
+            item.normal = resources.Get(item.material.normalTexture);
+            item.metallicRoughness = resources.Get(item.material.metallicRoughnessTexture);
+            item.ao = resources.Get(item.material.aoTexture);
+            item.emissive = resources.Get(item.material.emissiveTexture);
+            item.shader = resources.Get(item.material.shader);
         }
-        if (albedo == nullptr) {
-            albedo = resources.Get(mesh->DefaultAlbedo());
+        if (item.albedo == nullptr) {
+            item.albedo = resources.Get(mesh->DefaultMap(MeshMap::Albedo));
         }
-        renderer.Draw(*mesh, GetWorldTransform(entity.id).matrix, material, albedo, shader);
+        if (item.normal == nullptr) {
+            item.normal = resources.Get(mesh->DefaultMap(MeshMap::Normal));
+        }
+        if (item.metallicRoughness == nullptr) {
+            item.metallicRoughness = resources.Get(mesh->DefaultMap(MeshMap::MetallicRoughness));
+        }
+        if (item.ao == nullptr) {
+            item.ao = resources.Get(mesh->DefaultMap(MeshMap::Occlusion));
+        }
+        if (item.emissive == nullptr) {
+            item.emissive = resources.Get(mesh->DefaultMap(MeshMap::Emissive));
+        }
+
+        item.order.transparent = item.material.albedo.a < 0.999f;
+        item.order.id = entity.id;
+        const glm::vec4 view = camera.View() * glm::vec4(sphere.center, 1.0f);
+        item.order.viewDepth = -view.z;
+        draws.push_back(std::move(item));
+    }
+
+    std::sort(draws.begin(), draws.end(), [](const DrawItem& a, const DrawItem& b) {
+        return DrawPrecedes(a.order, b.order);
+    });
+
+    Renderer3D::DirectionalLight directional;
+    directional.intensity = 0.0f;
+    directional.castShadows = false;
+    bool anyLight = false;
+    bool haveDirectional = false;
+    std::array<Renderer3D::PointLight, Renderer3D::kMaxPointLights> points{};
+    std::array<Renderer3D::SpotLight, Renderer3D::kMaxSpotLights> spots{};
+    int pointCount = 0;
+    int spotCount = 0;
+
+    const SkyboxComponent* sky = nullptr;
+    for (const Entity& entity : m_Entities) {
+        if (!IsActiveInHierarchy(entity.id)) {
+            continue;
+        }
+        if (sky == nullptr && entity.skybox) {
+            sky = &(*entity.skybox);
+        }
+        if (!entity.light3D) {
+            continue;
+        }
+        const WorldTransform world = GetWorldTransform(entity.id);
+        glm::vec3 direction = world.rotation * glm::vec3(0.0f, -1.0f, 0.0f);
+        if (glm::dot(direction, direction) > 1.0e-8f) {
+            direction = glm::normalize(direction);
+        } else {
+            direction = glm::vec3(0.0f, -1.0f, 0.0f);
+        }
+        const Light3DComponent& light = *entity.light3D;
+        anyLight = true;
+        if (light.type == Light3DType::Directional) {
+            if (haveDirectional) {
+                continue;
+            }
+            haveDirectional = true;
+            directional.direction = direction;
+            directional.color = light.color;
+            directional.intensity = light.intensity;
+            directional.castShadows = light.castShadows;
+        } else if (light.type == Light3DType::Point) {
+            if (pointCount >= Renderer3D::kMaxPointLights) {
+                continue;
+            }
+            Renderer3D::PointLight& slot = points[static_cast<std::size_t>(pointCount++)];
+            slot.position = world.position;
+            slot.color = light.color;
+            slot.intensity = light.intensity;
+            slot.range = light.range;
+            slot.castShadows = light.castShadows;
+        } else if (pointCount >= 0 && spotCount < Renderer3D::kMaxSpotLights) {
+            float inner = std::cos(glm::radians(light.innerAngleDegrees));
+            float outer = std::cos(glm::radians(light.outerAngleDegrees));
+            if (inner < outer) {
+                std::swap(inner, outer);
+            }
+            Renderer3D::SpotLight& slot = spots[static_cast<std::size_t>(spotCount++)];
+            slot.position = world.position;
+            slot.direction = direction;
+            slot.color = light.color;
+            slot.intensity = light.intensity;
+            slot.range = light.range;
+            slot.innerCos = inner;
+            slot.outerCos = outer;
+            slot.castShadows = light.castShadows;
+        }
+    }
+
+    if (!anyLight) {
+        directional = Renderer3D::DirectionalLight{};
+        directional.castShadows = false;
+    }
+    renderer.SetDirectionalLight(directional);
+    renderer.SetPointLights(std::span<const Renderer3D::PointLight>(points.data(), static_cast<std::size_t>(pointCount)));
+    renderer.SetSpotLights(std::span<const Renderer3D::SpotLight>(spots.data(), static_cast<std::size_t>(spotCount)));
+    const glm::vec3 sun = haveDirectional || !anyLight ? directional.direction : glm::vec3(0.0f, -1.0f, 0.0f);
+    renderer.SetSkybox(sky, sun);
+
+    std::vector<Renderer3D::ShadowCaster> casters;
+    casters.reserve(draws.size());
+    for (const DrawItem& item : draws) {
+        if (item.order.transparent || item.mesh == nullptr) {
+            continue;
+        }
+        Renderer3D::ShadowCaster caster;
+        caster.mesh = item.mesh;
+        caster.model = item.model;
+        caster.bounds = item.bounds;
+        casters.push_back(caster);
+    }
+    renderer.RenderShadows(casters);
+    renderer.DrawSkybox();
+    for (const DrawItem& item : draws) {
+        renderer.Draw(
+            *item.mesh,
+            item.model,
+            item.material,
+            item.albedo,
+            item.normal,
+            item.metallicRoughness,
+            item.ao,
+            item.emissive,
+            item.shader,
+            item.order.transparent);
     }
 }
 

@@ -78,6 +78,8 @@ enum class ComponentType {
     Rigidbody3D,
     Joint3D,
     CharacterController3D,
+    Light3D,
+    Skybox,
 };
 
 // Pointer state for the frame, filled by the editor while playing.
@@ -118,6 +120,8 @@ struct Entity {
     std::optional<ShadowCaster2DComponent> shadowCaster2D;
     std::optional<MeshComponent> mesh;
     std::optional<MaterialComponent> material;
+    std::optional<Light3DComponent> light3D;
+    std::optional<SkyboxComponent> skybox;
     std::optional<AudioSourceComponent> audioSource;
     std::optional<ParticleEmitterComponent> particles;
     std::optional<BoxCollider3DComponent> boxCollider3D;
