@@ -221,6 +221,103 @@ void CheckTilemapAutoColliders() {
     CHECK(y < 1.6f);
 }
 
+void CheckTilemapColliderGeneration() {
+    // 1. Solid 4x2 block merges into one shape (single hit for a ray crossing multiple cells).
+    {
+        hyko::Scene scene;
+        hyko::PhysicsWorld world;
+        const hyko::EntityId mapId = scene.CreateEntity("MergedMap");
+        CHECK(scene.AddComponent(mapId, hyko::ComponentType::Tilemap));
+        hyko::TilemapComponent& tm = *scene.Find(mapId)->tilemap;
+        tm.Resize(4, 2);
+        tm.tileSize = 1.0f;
+        tm.generateColliders = true;
+        for (int y = 0; y < 2; ++y) {
+            for (int x = 0; x < 4; ++x) {
+                tm.Set(x, y, 1);
+            }
+        }
+        world.Step(scene, 1.0f / 60.0f, nullptr);
+        const auto hits = world.RaycastAll({-1.0f, 1.0f}, {6.0f, 0.0f});
+        CHECK(hits.size() == 1);
+        if (hits.size() == 1) {
+            CHECK(hits[0].entity == mapId);
+        }
+    }
+
+    // 2. Two solid cells with a gap return two hits; a ray through the gap misses.
+    {
+        hyko::Scene scene;
+        hyko::PhysicsWorld world;
+        const hyko::EntityId mapId = scene.CreateEntity("GapMap");
+        CHECK(scene.AddComponent(mapId, hyko::ComponentType::Tilemap));
+        hyko::TilemapComponent& tm = *scene.Find(mapId)->tilemap;
+        tm.Resize(3, 1);
+        tm.tileSize = 1.0f;
+        tm.generateColliders = true;
+        tm.Set(0, 0, 1);
+        tm.Set(2, 0, 1);
+        world.Step(scene, 1.0f / 60.0f, nullptr);
+
+        const auto hits = world.RaycastAll({-1.0f, 0.5f}, {5.0f, 0.0f});
+        CHECK(hits.size() == 2);
+        const auto gapRay = world.Raycast({1.5f, 3.0f}, {0.0f, -6.0f});
+        CHECK(!gapRay.hit);
+    }
+
+    // 3. generateColliders = false produces no hit.
+    {
+        hyko::Scene scene;
+        hyko::PhysicsWorld world;
+        const hyko::EntityId mapId = scene.CreateEntity("DisabledMap");
+        CHECK(scene.AddComponent(mapId, hyko::ComponentType::Tilemap));
+        hyko::TilemapComponent& tm = *scene.Find(mapId)->tilemap;
+        tm.Resize(2, 2);
+        tm.tileSize = 1.0f;
+        tm.generateColliders = false;
+        tm.Set(0, 0, 1);
+        world.Step(scene, 1.0f / 60.0f, nullptr);
+        CHECK(!world.Raycast({-1.0f, 0.5f}, {4.0f, 0.0f}).hit);
+    }
+
+    // 4. categoryBits excludes a ray whose mask does not include that category.
+    {
+        hyko::Scene scene;
+        hyko::PhysicsWorld world;
+        const hyko::EntityId mapId = scene.CreateEntity("MaskedMap");
+        CHECK(scene.AddComponent(mapId, hyko::ComponentType::Tilemap));
+        hyko::TilemapComponent& tm = *scene.Find(mapId)->tilemap;
+        tm.Resize(2, 1);
+        tm.tileSize = 1.0f;
+        tm.generateColliders = true;
+        tm.categoryBits = hyko::PhysicsLayer2D::Enemy;
+        tm.Set(0, 0, 1);
+        world.Step(scene, 1.0f / 60.0f, nullptr);
+
+        CHECK(!world.Raycast({-1.0f, 0.5f}, {4.0f, 0.0f}, hyko::PhysicsLayer2D::Player).hit);
+        CHECK(world.Raycast({-1.0f, 0.5f}, {4.0f, 0.0f}, hyko::PhysicsLayer2D::Enemy).hit);
+    }
+
+    // 5. Non-uniform entity scale stretches the merged box.
+    {
+        hyko::Scene scene;
+        hyko::PhysicsWorld world;
+        const hyko::EntityId mapId = scene.CreateEntity("ScaledMap");
+        scene.Find(mapId)->transform->scale = glm::vec3(3.0f, 2.0f, 1.0f);
+        CHECK(scene.AddComponent(mapId, hyko::ComponentType::Tilemap));
+        hyko::TilemapComponent& tm = *scene.Find(mapId)->tilemap;
+        tm.Resize(1, 1);
+        tm.tileSize = 1.0f;
+        tm.generateColliders = true;
+        tm.Set(0, 0, 1);
+        world.Step(scene, 1.0f / 60.0f, nullptr);
+
+        // Unscaled box would cover [0..1] x [0..1]; scaled box covers [0..3] x [0..2].
+        CHECK(world.Raycast({2.5f, 3.0f}, {0.0f, -4.0f}).hit);
+        CHECK(!world.Raycast({3.5f, 3.0f}, {0.0f, -4.0f}).hit);
+    }
+}
+
 void CheckShapesLayersAndQueries() {
     hyko::Scene scene;
     hyko::Physics2DSettings settings;
@@ -336,6 +433,7 @@ int main() {
     CheckCollisionEvent();
     CheckConfigurableGravity();
     CheckTilemapAutoColliders();
+    CheckTilemapColliderGeneration();
     CheckShapesLayersAndQueries();
     CheckJoints();
     CheckInterpolation();

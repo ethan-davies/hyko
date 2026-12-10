@@ -300,6 +300,201 @@ void CheckRoundTrip() {
     std::filesystem::remove(path);
 }
 
+void CheckJoints3D() {
+    // Fixed joint holds an offset even under gravity.
+    {
+        hyko::Scene scene;
+        hyko::PhysicsWorld3D world;
+
+        const hyko::EntityId anchor = scene.CreateEntity("Anchor");
+        scene.Find(anchor)->transform->position = glm::vec3(0.0f, 5.0f, 0.0f);
+        CHECK(scene.AddComponent(anchor, hyko::ComponentType::BoxCollider3D));
+
+        const hyko::EntityId attached = scene.CreateEntity("Attached");
+        scene.Find(attached)->transform->position = glm::vec3(2.0f, 5.0f, 0.0f);
+        CHECK(scene.AddComponent(attached, hyko::ComponentType::BoxCollider3D));
+        CHECK(scene.AddComponent(attached, hyko::ComponentType::Rigidbody3D));
+        CHECK(scene.AddComponent(attached, hyko::ComponentType::Joint3D));
+        hyko::Joint3DComponent& joint = *scene.Find(attached)->joint3D;
+        joint.type = hyko::Joint3DType::Fixed;
+        joint.connectedEntity = anchor;
+        joint.localAnchorA = glm::vec3(-2.0f, 0.0f, 0.0f);
+
+        for (int step = 0; step < 60; ++step) {
+            world.Step(scene, 1.0f / 60.0f, nullptr);
+        }
+        const glm::vec3 pos = scene.Find(attached)->transform->position;
+        CHECK(std::abs(pos.x - 2.0f) < 0.1f);
+        CHECK(std::abs(pos.y - 5.0f) < 0.1f);
+        CHECK(std::abs(pos.z) < 0.1f);
+    }
+
+    // Point joint keeps the body at a constant distance from the anchor.
+    {
+        hyko::Scene scene;
+        hyko::PhysicsWorld3D world;
+
+        const hyko::EntityId anchor = scene.CreateEntity("Pivot");
+        scene.Find(anchor)->transform->position = glm::vec3(0.0f, 5.0f, 0.0f);
+        CHECK(scene.AddComponent(anchor, hyko::ComponentType::SphereCollider3D));
+
+        const hyko::EntityId bob = scene.CreateEntity("Bob");
+        scene.Find(bob)->transform->position = glm::vec3(2.0f, 5.0f, 0.0f);
+        CHECK(scene.AddComponent(bob, hyko::ComponentType::SphereCollider3D));
+        CHECK(scene.AddComponent(bob, hyko::ComponentType::Rigidbody3D));
+        CHECK(scene.AddComponent(bob, hyko::ComponentType::Joint3D));
+        hyko::Joint3DComponent& joint = *scene.Find(bob)->joint3D;
+        joint.type = hyko::Joint3DType::Point;
+        joint.connectedEntity = anchor;
+        joint.localAnchorA = glm::vec3(-2.0f, 0.0f, 0.0f);
+        joint.localAnchorB = glm::vec3(0.0f);
+
+        for (int step = 0; step < 60; ++step) {
+            world.Step(scene, 1.0f / 60.0f, nullptr);
+        }
+        const float dist = glm::length(scene.Find(bob)->transform->position - glm::vec3(0.0f, 5.0f, 0.0f));
+        CHECK(dist > 1.7f && dist < 2.3f);
+    }
+
+    // Slider with limits stays on its X axis.
+    {
+        hyko::Scene scene;
+        hyko::Physics3DSettings settings;
+        settings.gravity = glm::vec3(0.0f);
+        scene.SetPhysics3D(settings);
+        hyko::PhysicsWorld3D world;
+
+        const hyko::EntityId rail = scene.CreateEntity("Rail");
+        CHECK(scene.AddComponent(rail, hyko::ComponentType::BoxCollider3D));
+
+        const hyko::EntityId carriage = scene.CreateEntity("Carriage");
+        CHECK(scene.AddComponent(carriage, hyko::ComponentType::BoxCollider3D));
+        CHECK(scene.AddComponent(carriage, hyko::ComponentType::Rigidbody3D));
+        CHECK(scene.AddComponent(carriage, hyko::ComponentType::Joint3D));
+        hyko::Joint3DComponent& joint = *scene.Find(carriage)->joint3D;
+        joint.type = hyko::Joint3DType::Slider;
+        joint.connectedEntity = rail;
+        joint.localAxis = glm::vec3(1.0f, 0.0f, 0.0f);
+        joint.enableLimit = true;
+        joint.lowerLimit = -1.0f;
+        joint.upperLimit = 1.0f;
+
+        world.Step(scene, 1.0f / 60.0f, nullptr);
+        world.SetVelocity(carriage, glm::vec3(10.0f, 5.0f, 5.0f));
+        for (int step = 0; step < 60; ++step) {
+            world.Step(scene, 1.0f / 60.0f, nullptr);
+        }
+        const glm::vec3 pos = scene.Find(carriage)->transform->position;
+        CHECK(pos.x >= -1.15f && pos.x <= 1.15f);
+        CHECK(std::abs(pos.y) < 0.15f);
+        CHECK(std::abs(pos.z) < 0.15f);
+    }
+
+    // Hinge rotates around its axis without translating off the anchor.
+    {
+        hyko::Scene scene;
+        hyko::Physics3DSettings settings;
+        settings.gravity = glm::vec3(0.0f);
+        scene.SetPhysics3D(settings);
+        hyko::PhysicsWorld3D world;
+
+        const hyko::EntityId frame = scene.CreateEntity("Frame");
+        CHECK(scene.AddComponent(frame, hyko::ComponentType::BoxCollider3D));
+
+        const hyko::EntityId door = scene.CreateEntity("Door");
+        CHECK(scene.AddComponent(door, hyko::ComponentType::BoxCollider3D));
+        CHECK(scene.AddComponent(door, hyko::ComponentType::Rigidbody3D));
+        CHECK(scene.AddComponent(door, hyko::ComponentType::Joint3D));
+        hyko::Joint3DComponent& joint = *scene.Find(door)->joint3D;
+        joint.type = hyko::Joint3DType::Hinge;
+        joint.connectedEntity = frame;
+        joint.localAxis = glm::vec3(0.0f, 1.0f, 0.0f);
+
+        world.Step(scene, 1.0f / 60.0f, nullptr);
+        const glm::quat initialRot = scene.Find(door)->transform->rotation;
+        world.SetAngularVelocity(door, glm::vec3(0.0f, 4.0f, 0.0f));
+        for (int step = 0; step < 30; ++step) {
+            world.Step(scene, 1.0f / 60.0f, nullptr);
+        }
+        const glm::vec3 pos = scene.Find(door)->transform->position;
+        const glm::quat finalRot = scene.Find(door)->transform->rotation;
+        CHECK(glm::length(pos) < 0.15f);
+        CHECK(std::abs(glm::dot(initialRot, finalRot)) < 0.99f);
+    }
+}
+
+void CheckShapes3D() {
+    auto dropSphereOn = [](auto addFloorCollider) {
+        hyko::Scene scene;
+        hyko::PhysicsWorld3D world;
+
+        const hyko::EntityId floor = scene.CreateEntity("Floor");
+        addFloorCollider(scene, floor);
+
+        const hyko::EntityId ball = scene.CreateEntity("Ball");
+        scene.Find(ball)->transform->position = glm::vec3(0.0f, 3.0f, 0.0f);
+        CHECK(scene.AddComponent(ball, hyko::ComponentType::SphereCollider3D));
+        scene.Find(ball)->sphereCollider3D->radius = 0.4f;
+        CHECK(scene.AddComponent(ball, hyko::ComponentType::Rigidbody3D));
+
+        for (int step = 0; step < 180; ++step) {
+            world.Step(scene, 1.0f / 60.0f, nullptr);
+        }
+        const float y = scene.Find(ball)->transform->position.y;
+        CHECK(y > 0.5f && y < 1.6f);
+        CHECK(std::abs(world.Velocity(ball).y) < 0.5f);
+    };
+
+    dropSphereOn([](hyko::Scene& scene, hyko::EntityId floor) {
+        CHECK(scene.AddComponent(floor, hyko::ComponentType::CapsuleCollider3D));
+        scene.Find(floor)->capsuleCollider3D->radius = 0.5f;
+        scene.Find(floor)->capsuleCollider3D->height = 1.2f;
+    });
+
+    dropSphereOn([](hyko::Scene& scene, hyko::EntityId floor) {
+        CHECK(scene.AddComponent(floor, hyko::ComponentType::ConvexHullCollider3D));
+        scene.Find(floor)->convexHullCollider3D->fromMesh = false;
+    });
+
+    dropSphereOn([](hyko::Scene& scene, hyko::EntityId floor) {
+        CHECK(scene.AddComponent(floor, hyko::ComponentType::MeshCollider3D));
+        scene.Find(floor)->meshCollider3D->primitive = hyko::MeshPrimitive::Cube;
+    });
+}
+
+void CheckRaycastAllAndOverlapBox3D() {
+    hyko::Scene scene;
+    hyko::Physics3DSettings settings;
+    settings.gravity = glm::vec3(0.0f);
+    scene.SetPhysics3D(settings);
+    hyko::PhysicsWorld3D world;
+
+    const hyko::EntityId nearSphere = scene.CreateEntity("Near");
+    scene.Find(nearSphere)->transform->position = glm::vec3(0.0f, 0.0f, 0.0f);
+    CHECK(scene.AddComponent(nearSphere, hyko::ComponentType::SphereCollider3D));
+    scene.Find(nearSphere)->sphereCollider3D->radius = 0.5f;
+
+    const hyko::EntityId farSphere = scene.CreateEntity("Far");
+    scene.Find(farSphere)->transform->position = glm::vec3(3.0f, 0.0f, 0.0f);
+    CHECK(scene.AddComponent(farSphere, hyko::ComponentType::SphereCollider3D));
+    scene.Find(farSphere)->sphereCollider3D->radius = 0.5f;
+
+    world.Step(scene, 1.0f / 60.0f, nullptr);
+
+    const auto hits = world.RaycastAll({-2.0f, 0.0f, 0.0f}, {8.0f, 0.0f, 0.0f});
+    CHECK(hits.size() == 2);
+    if (hits.size() == 2) {
+        CHECK(hits[0].entity == nearSphere);
+        CHECK(hits[1].entity == farSphere);
+    }
+
+    const auto both = world.OverlapBox({1.5f, 0.0f, 0.0f}, {2.5f, 1.0f, 1.0f}, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    CHECK(both.size() == 2);
+
+    const auto onlyNear = world.OverlapBox({0.0f, 0.0f, 0.0f}, {0.8f, 1.0f, 1.0f}, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    CHECK(onlyNear.size() == 1 && onlyNear[0] == nearSphere);
+}
+
 }  // namespace
 
 int main() {
@@ -309,6 +504,9 @@ int main() {
     CheckCharacter();
     CheckRoundTrip();
     CheckInterpolation();
+    CheckJoints3D();
+    CheckShapes3D();
+    CheckRaycastAllAndOverlapBox3D();
     if (g_Failures != 0) {
         std::cerr << g_Failures << " physics3d checks failed\n";
         return 1;

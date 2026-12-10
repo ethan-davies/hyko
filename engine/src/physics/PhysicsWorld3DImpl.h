@@ -688,15 +688,14 @@ struct PhysicsWorld3D::Impl {
             }
             const JPH::BodyID idA = first->body;
             const JPH::BodyID idB = second->body;
-            const bool swap = idB.GetIndex() < idA.GetIndex();
-            JPH::BodyLockWrite lock1(locks, swap ? idB : idA);
-            JPH::BodyLockWrite lock2(locks, swap ? idA : idB);
-            if (!lock1.Succeeded() || !lock2.Succeeded()) {
+            const JPH::BodyID ids[2] = {idA, idB};
+            JPH::BodyLockMultiWrite multiLock(locks, ids, 2);
+            JPH::Body* bodyAPtr = multiLock.GetBody(0);
+            JPH::Body* bodyBPtr = multiLock.GetBody(1);
+            if (bodyAPtr == nullptr || bodyBPtr == nullptr) {
                 continue;
             }
-            JPH::Body& bodyA = idA == lock1.GetBody().GetID() ? lock1.GetBody() : lock2.GetBody();
-            JPH::Body& bodyB = idB == lock1.GetBody().GetID() ? lock1.GetBody() : lock2.GetBody();
-            JPH::Constraint* constraint = CreateConstraint(spec, scene, bodyA, bodyB);
+            JPH::Constraint* constraint = CreateConstraint(spec, scene, *bodyAPtr, *bodyBPtr);
             if (constraint == nullptr) {
                 continue;
             }

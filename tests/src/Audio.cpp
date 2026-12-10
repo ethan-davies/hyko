@@ -279,6 +279,66 @@ void CheckSpatialAndScene(const std::filesystem::path& wav, const std::filesyste
     CHECK(!scene.Find(id)->audioSource.has_value());
 }
 
+void CheckStreamsAndVoicePool(const std::filesystem::path& wav) {
+    const std::unique_ptr<hyko::Sound> sound = hyko::Sound::TryLoad(wav);
+    CHECK(sound != nullptr);
+    if (sound == nullptr) {
+        return;
+    }
+
+    hyko::AudioEngine engine;
+    engine.SetBusVolume(hyko::AudioBus::Master, 0.7f);
+    engine.SetBusMuted(hyko::AudioBus::Master, true);
+    CHECK(engine.BusMuted(hyko::AudioBus::Master));
+    CHECK(engine.BusVolume(hyko::AudioBus::Master) == 0.7f);
+    engine.SetBusMuted(hyko::AudioBus::Master, false);
+    CHECK(!engine.BusMuted(hyko::AudioBus::Master));
+    CHECK(engine.BusVolume(hyko::AudioBus::Master) == 0.7f);
+
+    if (!engine.IsReady()) {
+        return;
+    }
+
+    const hyko::VoiceHandle stream = engine.PlayStream(wav, 0.8f, true);
+    CHECK(!stream.IsNull());
+    bool foundStream = false;
+    for (const hyko::VoiceInfo& info : engine.ActiveVoices()) {
+        if (info.handle == stream) {
+            foundStream = true;
+            CHECK(info.bus == hyko::AudioBus::Music);
+            CHECK(info.streaming);
+            CHECK(info.looping);
+        }
+    }
+    CHECK(foundStream);
+
+    const hyko::VoiceHandle crossfaded = engine.CrossfadeMusic(wav, 0.2f, 0.6f);
+    CHECK(!crossfaded.IsNull());
+    CHECK(crossfaded != stream);
+
+    engine.FadeOut(crossfaded, 0.0f);
+    CHECK(!engine.IsPlaying(crossfaded));
+
+    engine.StopAll();
+    CHECK(engine.ActiveVoices().empty());
+
+    for (int i = 0; i < 33; ++i) {
+        const hyko::VoiceHandle voice = engine.Play(*sound, 0.5f, "sfx");
+        CHECK(!voice.IsNull());
+        engine.SetLooping(voice, true);
+    }
+    int activeSfx = 0;
+    for (const hyko::VoiceInfo& info : engine.ActiveVoices()) {
+        if (info.bus == hyko::AudioBus::Sfx) {
+            ++activeSfx;
+        }
+    }
+    CHECK(activeSfx == 32);
+
+    engine.StopAll();
+    CHECK(engine.ActiveVoices().empty());
+}
+
 }  // namespace
 
 int main() {
@@ -294,6 +354,7 @@ int main() {
     CheckClip(wav);
     CheckBuses(settings, garbage);
     CheckSpatialAndScene(wav, scenePath);
+    CheckStreamsAndVoicePool(wav);
 
     std::filesystem::remove_all(root, error);
     if (g_Failures != 0) {

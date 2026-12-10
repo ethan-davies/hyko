@@ -181,6 +181,49 @@ hyko_set_warnings(debug_draw)
 hyko_set_sanitizers(debug_draw)
 hyko_copy_runtime_dlls(debug_draw)
 
+add_executable(scene_serializer src/SceneSerializer.cpp)
+target_link_libraries(scene_serializer PRIVATE hyko nlohmann_json::nlohmann_json)
+target_compile_features(scene_serializer PRIVATE cxx_std_20)
+hyko_set_warnings(scene_serializer)
+hyko_set_sanitizers(scene_serializer)
+hyko_copy_runtime_dlls(scene_serializer)
+
+add_executable(exporter
+    src/Exporter.cpp
+    ${CMAKE_SOURCE_DIR}/editor/src/session/Exporter.cpp
+    ${CMAKE_SOURCE_DIR}/editor/src/session/Project.cpp
+)
+target_include_directories(exporter PRIVATE ${CMAKE_SOURCE_DIR}/editor/src)
+target_link_libraries(exporter PRIVATE hyko nlohmann_json::nlohmann_json)
+if(WIN32)
+    target_link_libraries(exporter PRIVATE shell32)
+endif()
+target_compile_features(exporter PRIVATE cxx_std_20)
+file(TO_CMAKE_PATH "${CMAKE_CXX_COMPILER}" HYKO_TEST_CXX_COMPILER_PATH)
+file(TO_CMAKE_PATH "${CMAKE_C_COMPILER}" HYKO_TEST_C_COMPILER_PATH)
+file(TO_CMAKE_PATH "${CMAKE_SOURCE_DIR}/engine/include" HYKO_TEST_ENGINE_INCLUDE)
+file(TO_CMAKE_PATH "${CMAKE_SOURCE_DIR}/editor/templates/scripts" HYKO_TEST_SCRIPT_TEMPLATE)
+get_property(HYKO_TEST_IS_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(HYKO_TEST_IS_MULTI_CONFIG)
+    set(HYKO_TEST_MULTI_CONFIG_VALUE 1)
+else()
+    set(HYKO_TEST_MULTI_CONFIG_VALUE 0)
+endif()
+target_compile_definitions(exporter PRIVATE
+    HYKO_MULTI_CONFIG=${HYKO_TEST_MULTI_CONFIG_VALUE}
+    "HYKO_GENERATOR=\"${CMAKE_GENERATOR}\""
+    "HYKO_CXX_COMPILER=\"${HYKO_TEST_CXX_COMPILER_PATH}\""
+    "HYKO_C_COMPILER=\"${HYKO_TEST_C_COMPILER_PATH}\""
+    "HYKO_INCLUDE_DIR=\"${HYKO_TEST_ENGINE_INCLUDE}\""
+    "HYKO_SCRIPT_TEMPLATE=\"${HYKO_TEST_SCRIPT_TEMPLATE}\""
+    "HYKO_BUILD_CONFIG=\"$<CONFIG>\""
+    "HYKO_RUNTIME_EXE=\"$<TARGET_FILE:hyko_runtime>\""
+)
+hyko_set_warnings(exporter)
+hyko_set_sanitizers(exporter)
+hyko_copy_runtime_dlls(exporter)
+add_dependencies(exporter hyko_runtime)
+
 # sample_behaviors is a script library loaded by the scripts test, not a test itself.
 set(HYKO_ENGINE_TESTS
     lifetime
@@ -206,6 +249,8 @@ set(HYKO_ENGINE_TESTS
     debug_draw
     packaging
     platform
+    scene_serializer
+    exporter
 )
 
 foreach(hyko_test IN LISTS HYKO_ENGINE_TESTS)

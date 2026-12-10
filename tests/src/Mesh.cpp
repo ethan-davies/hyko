@@ -460,6 +460,89 @@ void CheckSkin() {
     std::filesystem::remove(binPath);
 }
 
+std::string Base64Encode(const std::vector<unsigned char>& input) {
+    static constexpr char kAlphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((input.size() + 2) / 3) * 4);
+    for (std::size_t i = 0; i < input.size(); i += 3) {
+        const std::uint32_t b0 = input[i];
+        const std::uint32_t b1 = (i + 1 < input.size()) ? input[i + 1] : 0;
+        const std::uint32_t b2 = (i + 2 < input.size()) ? input[i + 2] : 0;
+        const std::uint32_t triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push_back(kAlphabet[(triple >> 18) & 0x3F]);
+        out.push_back(kAlphabet[(triple >> 12) & 0x3F]);
+        out.push_back(i + 1 < input.size() ? kAlphabet[(triple >> 6) & 0x3F] : '=');
+        out.push_back(i + 2 < input.size() ? kAlphabet[triple & 0x3F] : '=');
+    }
+    return out;
+}
+
+void CheckGltfEmbeddedAndErrors() {
+    const std::filesystem::path directory = std::filesystem::temp_directory_path();
+    const std::filesystem::path embeddedPath = directory / "hyko-embedded-scaled.gltf";
+    const std::filesystem::path brokenJsonPath = directory / "hyko-truncated.gltf";
+    const std::filesystem::path missingBufPath = directory / "hyko-missing-buf.gltf";
+
+    std::vector<unsigned char> bytes;
+    AppendFloat(bytes, 0.0f);
+    AppendFloat(bytes, 0.0f);
+    AppendFloat(bytes, 0.0f);
+    AppendFloat(bytes, 1.0f);
+    AppendFloat(bytes, 0.0f);
+    AppendFloat(bytes, 0.0f);
+    AppendFloat(bytes, 0.0f);
+    AppendFloat(bytes, 1.0f);
+    AppendFloat(bytes, 0.0f);
+    const std::string encoded = Base64Encode(bytes);
+
+    std::ostringstream json;
+    json << "{\n"
+         << "  \"asset\": {\"version\": \"2.0\"},\n"
+         << "  \"scene\": 0,\n"
+         << "  \"scenes\": [{\"nodes\": [0]}],\n"
+         << "  \"nodes\": [{\"mesh\": 0, \"scale\": [2.0, 2.0, 2.0]}],\n"
+         << "  \"images\": [{\"uri\": \"textures/albedo.png\"}],\n"
+         << "  \"textures\": [{\"source\": 0}],\n"
+         << "  \"materials\": [{\"pbrMetallicRoughness\": {\"baseColorTexture\": {\"index\": 0}}}],\n"
+         << "  \"meshes\": [{\"primitives\": [{\"attributes\": {\"POSITION\": 0}, \"material\": 0}]}],\n"
+         << "  \"accessors\": [{\"bufferView\": 0, \"componentType\": 5126, \"count\": 3, \"type\": \"VEC3\"}],\n"
+         << "  \"bufferViews\": [{\"buffer\": 0, \"byteOffset\": 0, \"byteLength\": 36}],\n"
+         << "  \"buffers\": [{\"uri\": \"data:application/octet-stream;base64," << encoded << "\", \"byteLength\": 36}]\n"
+         << "}\n";
+    CHECK(WriteText(embeddedPath, json.str()));
+
+    const std::optional<hyko::MeshData> loaded = hyko::MeshData::TryLoad(embeddedPath);
+    CHECK(loaded.has_value());
+    if (loaded) {
+        CHECK(loaded->vertices.size() == 3);
+        CHECK(Near(loaded->vertices[0].position, glm::vec3(0.0f, 0.0f, 0.0f), 1.0e-4f));
+        CHECK(Near(loaded->vertices[1].position, glm::vec3(2.0f, 0.0f, 0.0f), 1.0e-4f));
+        CHECK(Near(loaded->vertices[2].position, glm::vec3(0.0f, 2.0f, 0.0f), 1.0e-4f));
+        CheckNormals(*loaded);
+        CHECK(loaded->albedoPath.ends_with("textures/albedo.png"));
+    }
+
+    CHECK(WriteText(brokenJsonPath, R"({"asset": {"version": "2.0"}, "meshes": [)"));
+    CHECK(!hyko::MeshData::TryLoad(brokenJsonPath).has_value());
+
+    const char* missingBuf = R"({
+  "asset": {"version": "2.0"},
+  "scene": 0,
+  "scenes": [{"nodes": [0]}],
+  "nodes": [{"mesh": 0}],
+  "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+  "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}],
+  "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 36}],
+  "buffers": [{"uri": "definitely_missing_buffer.bin", "byteLength": 36}]
+})";
+    CHECK(WriteText(missingBufPath, missingBuf));
+    CHECK(!hyko::MeshData::TryLoad(missingBufPath).has_value());
+
+    std::filesystem::remove(embeddedPath);
+    std::filesystem::remove(brokenJsonPath);
+    std::filesystem::remove(missingBufPath);
+}
+
 }  // namespace
 
 int main() {
@@ -467,6 +550,7 @@ int main() {
     CheckGltf();
     CheckSceneRoundTrip();
     CheckSkin();
+    CheckGltfEmbeddedAndErrors();
     if (g_Failures != 0) {
         std::cerr << g_Failures << " checks failed\n";
         return 1;
