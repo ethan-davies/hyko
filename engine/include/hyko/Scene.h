@@ -46,6 +46,30 @@ struct CameraPass {
     bool ScreenToWorld(int framebufferHeight, const glm::vec2& mouseTopLeft, glm::vec2& world) const;
 };
 
+// One field on a prefab instance that differs from the asset.
+// `valueJson` is a compact JSON value. `removed` deletes that field instead.
+struct PrefabOverride {
+    EntityId localId = kNullEntity;
+    std::string path;
+    std::string valueJson;
+    bool removed = false;
+
+    friend bool operator==(const PrefabOverride&, const PrefabOverride&) = default;
+};
+
+// Set on entities that were spawned from a `.prefab`.
+// `asset` is set only on the instance root. Children keep `localId` from that
+// asset. A nested root also stores `outerLocalId`, its id inside the parent prefab.
+struct PrefabLink {
+    std::string asset;
+    EntityId localId = kNullEntity;
+    EntityId outerLocalId = kNullEntity;
+    std::vector<EntityId> removed;
+    std::vector<PrefabOverride> overrides;
+
+    friend bool operator==(const PrefabLink&, const PrefabLink&) = default;
+};
+
 // Ids start at 1 and are never reused. Store an EntityId, not an Entity*.
 // Find returns null after DestroyEntity. A pointer from Find is valid only
 // until the next call that adds, removes, or reorders entities.
@@ -108,6 +132,7 @@ struct Entity {
     // When true, this entity and all of its descendants persist across
     // runtime scene switches.
     bool persistent = false;
+    PrefabLink prefab;
     std::optional<TransformComponent> transform;
     std::optional<SpriteComponent> sprite;
     std::optional<ShapeComponent> shape;

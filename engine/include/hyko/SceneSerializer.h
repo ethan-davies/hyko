@@ -22,9 +22,10 @@ struct SceneAssetLookup {
     std::function<FontHandle(std::string_view)> fontFromId;
 };
 
-// Writes a versioned .hyko file. False when the file cannot be written.
+// Writes a versioned .hyko file. Refreshes prefab overrides before writing.
+// False when the file cannot be written.
 bool SaveScene(
-    const Scene& scene,
+    Scene& scene,
     const std::filesystem::path& path,
     const SceneAssetLookup& assets,
     const glm::vec4& clearColor);

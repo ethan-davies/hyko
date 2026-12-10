@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "panels/InspectorWidgets.h"
 
@@ -174,6 +175,101 @@ void Editor::EditShaderSurface(
     }
 }
 
+void Editor::DrawPrefabLink(hyko::EntityId id) {
+    const hyko::EntityId nearest = hyko::PrefabRoot(m_Scene, id);
+    if (nearest == hyko::kNullEntity) {
+        return;
+    }
+    if (!m_Playing) {
+        hyko::CapturePrefabOverrides(m_Scene, AssetLookup());
+    }
+    const hyko::Entity* entity = m_Scene.Find(id);
+    const hyko::Entity* root = m_Scene.Find(nearest);
+    if (entity == nullptr || root == nullptr || root->prefab.asset.empty()) {
+        return;
+    }
+
+    const auto overridesFor = [](const hyko::Entity& owner, hyko::EntityId localId) {
+        std::vector<hyko::PrefabOverride> matches;
+        for (const hyko::PrefabOverride& over : owner.prefab.overrides) {
+            if (over.localId == localId) {
+                matches.push_back(over);
+            }
+        }
+        return matches;
+    };
+
+    ImGui::SeparatorText("Prefab");
+    ImGui::TextWrapped("%s", root->prefab.asset.c_str());
+    if (ImGui::Button("Apply to Prefab")) {
+        hyko::ApplyPrefab(m_Scene, nearest, AssetLookup());
+        return;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Revert")) {
+        hyko::RevertPrefab(m_Scene, nearest, AssetLookup());
+        return;
+    }
+
+    const hyko::EntityId localId = entity->prefab.localId;
+    for (const hyko::PrefabOverride& over : overridesFor(*root, localId)) {
+        ImGui::PushID(over.path.c_str());
+        const std::string label = over.removed ? over.path + " removed" : over.path;
+        ImGui::TextUnformatted(label.c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Apply")) {
+            hyko::ApplyPrefabOverride(m_Scene, nearest, over.localId, over.path, AssetLookup());
+            ImGui::PopID();
+            return;
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Revert")) {
+            hyko::RevertPrefabOverride(m_Scene, nearest, over.localId, over.path, AssetLookup());
+            ImGui::PopID();
+            return;
+        }
+        ImGui::PopID();
+    }
+
+    const hyko::EntityId outerId = hyko::OuterPrefabRoot(m_Scene, nearest);
+    const hyko::Entity* outer = m_Scene.Find(outerId);
+    if (outer == nullptr || outer->prefab.asset.empty()) {
+        return;
+    }
+    ImGui::SeparatorText("Nested In");
+    ImGui::TextWrapped("%s", outer->prefab.asset.c_str());
+    if (ImGui::Button("Apply to Nested Prefab")) {
+        hyko::ApplyPrefab(m_Scene, outerId, AssetLookup());
+        return;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Revert Nested")) {
+        hyko::RevertPrefab(m_Scene, outerId, AssetLookup());
+        return;
+    }
+    if (entity->prefab.outerLocalId == hyko::kNullEntity) {
+        return;
+    }
+    for (const hyko::PrefabOverride& over : overridesFor(*outer, entity->prefab.outerLocalId)) {
+        ImGui::PushID(over.path.c_str());
+        const std::string label = over.removed ? over.path + " removed" : over.path;
+        ImGui::TextUnformatted(label.c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Apply##outer")) {
+            hyko::ApplyPrefabOverride(m_Scene, outerId, over.localId, over.path, AssetLookup());
+            ImGui::PopID();
+            return;
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Revert##outer")) {
+            hyko::RevertPrefabOverride(m_Scene, outerId, over.localId, over.path, AssetLookup());
+            ImGui::PopID();
+            return;
+        }
+        ImGui::PopID();
+    }
+}
+
 void Editor::DrawProperties() {
     ImGui::Begin("Properties");
     if (m_Playing) {
@@ -213,6 +309,16 @@ void Editor::DrawProperties() {
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::InputText("##tag", tagBuffer, sizeof(tagBuffer))) {
             m_Scene.SetTag(entity->id, tagBuffer);
+        }
+
+        DrawPrefabLink(entity->id);
+        entity = m_Scene.Find(m_Selected);
+        if (entity == nullptr) {
+            if (m_Playing) {
+                ImGui::EndDisabled();
+            }
+            ImGui::End();
+            return;
         }
 
         if (!m_Playing && !entity->transform) {

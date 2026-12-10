@@ -401,7 +401,8 @@ private:
                 m_Scene,
                 ResolveAsset(id),
                 AssetLookup(),
-                glm::vec2(position.x, position.y));
+                glm::vec2(position.x, position.y),
+                id);
         };
         services.spriteFromId = [this](std::string_view id) {
             if (id.empty()) {

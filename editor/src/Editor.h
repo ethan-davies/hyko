@@ -178,6 +178,7 @@ private:
     void DrawCreateEntityMenu(hyko::EntityId parent);
     void HandleHierarchyDrop(hyko::EntityId target, bool allowInsertAfter);
     void DrawProperties();
+    void DrawPrefabLink(hyko::EntityId id);
     void DrawInspectorTransform(hyko::Entity* entity);
     void DrawInspectorSprite(hyko::Entity* entity);
     void DrawInspectorRender(hyko::Entity* entity);

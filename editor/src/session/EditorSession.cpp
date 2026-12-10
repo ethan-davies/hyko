@@ -113,7 +113,7 @@ void Editor::NewDocument() {
 }
 
 bool Editor::SaveDocument(const std::filesystem::path& path) {
-    const hyko::Scene& scene = m_Playing ? m_PlaySnapshot : m_Scene;
+    hyko::Scene& scene = m_Playing ? m_PlaySnapshot : m_Scene;
     if (!hyko::SaveScene(scene, path, AssetLookup(), ClearColorVec())) {
         return false;
     }
@@ -392,7 +392,8 @@ void Editor::BindScriptHost() {
             m_Scene,
             ResolveAsset(id),
             AssetLookup(),
-            glm::vec2(position.x, position.y));
+            glm::vec2(position.x, position.y),
+            id);
     };
     services.spriteFromId = [this](std::string_view id) {
         if (id.empty()) {
@@ -548,7 +549,7 @@ void Editor::DropPrefab(const std::filesystem::path& path, const glm::vec2& worl
     if (m_Playing) {
         return;
     }
-    const hyko::EntityId id = hyko::InstantiatePrefab(m_Scene, path, AssetLookup(), world);
+    const hyko::EntityId id = hyko::InstantiatePrefab(m_Scene, path, AssetLookup(), world, MakeAssetId(path));
     if (id == hyko::kNullEntity) {
         return;
     }
@@ -577,7 +578,7 @@ void Editor::ServicePrefabDialog() {
     if (path.extension().empty()) {
         path += ".prefab";
     }
-    if (hyko::SavePrefab(m_Scene, entity->id, path, AssetLookup())) {
+    if (hyko::SavePrefab(m_Scene, entity->id, path, AssetLookup(), MakeAssetId(path))) {
         hyko::Info("Saved prefab {}", path.generic_string());
     }
 }

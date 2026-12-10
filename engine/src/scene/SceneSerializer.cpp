@@ -5,6 +5,7 @@
 
 #include "hyko/Log.h"
 #include "hyko/Mesh.h"
+#include "hyko/Prefab.h"
 
 #include <nlohmann/json.hpp>
 
@@ -30,6 +31,41 @@ json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
     }
     if (entity.persistent) {
         node["persistent"] = true;
+    }
+    if (!entity.prefab.asset.empty()) {
+        node["prefab"] = entity.prefab.asset;
+    }
+    if (entity.prefab.localId != kNullEntity) {
+        node["prefabLocalId"] = entity.prefab.localId;
+    }
+    if (entity.prefab.outerLocalId != kNullEntity) {
+        node["prefabOuterLocalId"] = entity.prefab.outerLocalId;
+    }
+    if (!entity.prefab.removed.empty()) {
+        json removed = json::array();
+        for (EntityId id : entity.prefab.removed) {
+            removed.push_back(id);
+        }
+        node["prefabRemoved"] = std::move(removed);
+    }
+    if (!entity.prefab.overrides.empty()) {
+        json overrides = json::array();
+        for (const PrefabOverride& over : entity.prefab.overrides) {
+            json item;
+            item["localId"] = over.localId;
+            item["path"] = over.path;
+            if (over.removed) {
+                item["removed"] = true;
+            } else if (!over.valueJson.empty()) {
+                try {
+                    item["value"] = json::parse(over.valueJson);
+                } catch (const json::exception&) {
+                    item["value"] = over.valueJson;
+                }
+            }
+            overrides.push_back(std::move(item));
+        }
+        node["prefabOverrides"] = std::move(overrides);
     }
 
     if (entity.transform) {
@@ -69,6 +105,51 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
     entity.tag = ReadString(node, "tag");
     entity.active = node.contains("active") && node.at("active").is_boolean() ? node.at("active").get<bool>() : true;
     entity.persistent = node.contains("persistent") && node.at("persistent").is_boolean() ? node.at("persistent").get<bool>() : false;
+    entity.prefab.asset = ReadString(node, "prefab");
+    entity.prefab.localId = kNullEntity;
+    if (node.contains("prefabLocalId")) {
+        EntityId localId = kNullEntity;
+        if (ReadId(node.at("prefabLocalId"), localId)) {
+            entity.prefab.localId = localId;
+        }
+    }
+    entity.prefab.outerLocalId = kNullEntity;
+    if (node.contains("prefabOuterLocalId")) {
+        EntityId outerId = kNullEntity;
+        if (ReadId(node.at("prefabOuterLocalId"), outerId)) {
+            entity.prefab.outerLocalId = outerId;
+        }
+    }
+    entity.prefab.removed.clear();
+    if (node.contains("prefabRemoved") && node.at("prefabRemoved").is_array()) {
+        for (const json& removed : node.at("prefabRemoved")) {
+            EntityId localId = kNullEntity;
+            if (ReadId(removed, localId) && localId != kNullEntity) {
+                entity.prefab.removed.push_back(localId);
+            }
+        }
+    }
+    entity.prefab.overrides.clear();
+    if (node.contains("prefabOverrides") && node.at("prefabOverrides").is_array()) {
+        for (const json& item : node.at("prefabOverrides")) {
+            if (!item.is_object()) {
+                continue;
+            }
+            PrefabOverride over;
+            if (!item.contains("localId") || !ReadId(item.at("localId"), over.localId)) {
+                continue;
+            }
+            over.path = ReadString(item, "path");
+            if (over.path.empty()) {
+                continue;
+            }
+            over.removed = item.contains("removed") && item.at("removed").is_boolean() && item.at("removed").get<bool>();
+            if (!over.removed && item.contains("value")) {
+                over.valueJson = item.at("value").dump();
+            }
+            entity.prefab.overrides.push_back(std::move(over));
+        }
+    }
 
     TransformComponent transform;
     if (node.contains("transform") && node.at("transform").is_object()) {
@@ -95,10 +176,11 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
 }
 
 bool SaveScene(
-    const Scene& scene,
+    Scene& scene,
     const std::filesystem::path& path,
     const SceneAssetLookup& assets,
     const glm::vec4& clearColor) {
+    CapturePrefabOverrides(scene, assets);
     std::error_code error;
     if (path.has_parent_path()) {
         std::filesystem::create_directories(path.parent_path(), error);
@@ -387,6 +469,7 @@ bool LoadScene(Scene& scene, const std::filesystem::path& path, const SceneAsset
         }
         scene.SetPostProcess(std::move(post));
         scene.ClearScreenTransition();
+        SyncPrefabInstances(scene, assets);
         return true;
     } catch (const json::exception& ex) {
         Error("Could not read scene {}: {}", path.generic_string(), ex.what());

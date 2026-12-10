@@ -135,7 +135,7 @@ bool SameOptional(const std::optional<CameraComponent>& a, const std::optional<C
 
 bool SameEntity(const Entity& a, const Entity& b) {
     if (a.id != b.id || a.parent != b.parent || a.name != b.name || a.tag != b.tag || a.active != b.active ||
-        a.persistent != b.persistent || !SameOptional(a.transform, b.transform)) {
+        a.persistent != b.persistent || a.prefab != b.prefab || !SameOptional(a.transform, b.transform)) {
         return false;
     }
     if (a.sprite.has_value() != b.sprite.has_value() || (a.sprite && !SameSprite(*a.sprite, *b.sprite))) {

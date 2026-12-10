@@ -52,6 +52,7 @@ add_library(hyko STATIC
     src/render/ShadowMap.cpp
     src/render/Texture.cpp
     src/scene/Prefab.cpp
+    src/scene/PrefabInstance.cpp
     src/scene/SceneCamera.cpp
     src/scene/SceneComponents.cpp
     src/scene/SceneEquality.cpp

@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -350,12 +351,15 @@ void Editor::DrawHierarchyNode(hyko::EntityId id) {
     }
 
     const bool activeInHierarchy = m_Scene.IsActiveInHierarchy(id);
+    const bool inPrefab = hyko::PrefabRoot(m_Scene, id) != hyko::kNullEntity;
     if (!activeInHierarchy) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    } else if (inPrefab) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.62f, 0.82f, 1.0f, 1.0f));
     }
     const std::string label = (renaming ? std::string() : name) + "###" + std::to_string(id);
     const bool opened = ImGui::TreeNodeEx(label.c_str(), flags);
-    if (!activeInHierarchy) {
+    if (!activeInHierarchy || inPrefab) {
         ImGui::PopStyleColor();
     }
 
@@ -818,6 +822,16 @@ hyko::EntityId Editor::PasteEntity(hyko::EntityId parent) {
             entry.parentIndex >= 0 ? createdIds[static_cast<std::size_t>(entry.parentIndex)] : parent;
         if (targetParent != hyko::kNullEntity) {
             m_Scene.Reparent(newId, targetParent);
+        }
+    }
+
+    std::unordered_map<hyko::EntityId, hyko::EntityId> remap;
+    for (std::size_t index = 0; index < createdIds.size(); ++index) {
+        remap.emplace(m_EntityClipboard[index].entity.id, createdIds[index]);
+    }
+    for (hyko::EntityId created : createdIds) {
+        if (hyko::Entity* dst = m_Scene.Find(created)) {
+            hyko::RemapEntityReferences(*dst, remap, false);
         }
     }
 
