@@ -223,6 +223,9 @@ void Renderer3D::RenderShadows(std::span<const ShadowCaster> casters) {
     m_DirShadow = false;
     m_PointShadowIndex.fill(-1);
     m_SpotShadowIndex.fill(-1);
+    if (m_ViewMode == ViewMode::Unlit || m_ViewMode == ViewMode::Normals) {
+        return;
+    }
     if (!m_Shadows.Ready()) {
         return;
     }
@@ -378,6 +381,7 @@ void Renderer3D::ApplyFrameUniforms(const Shader& shader) const {
         shader.SetMat4("u_SpotShadowMatrices[" + std::to_string(index) + "]", m_SpotMatrices[static_cast<std::size_t>(index)]);
     }
 
+    shader.SetInt("u_ViewMode", static_cast<int>(m_ViewMode));
     shader.SetInt("u_AlbedoMap", 0);
     shader.SetInt("u_NormalMap", 1);
     shader.SetInt("u_MetallicRoughnessMap", 2);

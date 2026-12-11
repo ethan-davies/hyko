@@ -413,7 +413,7 @@ private:
     bool m_HandledViewportClick = false;
     int m_PaintButton = -1;
     bool m_VSync = true;
-    bool m_Wireframe = false;
+    hyko::ViewMode m_ViewMode = hyko::ViewMode::Lit;
     bool m_ShowColliders = false;
     bool m_ShowAnimatorStates = true;
     bool m_ShowUiInViewport = true;

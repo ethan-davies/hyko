@@ -366,13 +366,14 @@ void Editor::RenderScene() {
     glClearColor(m_ClearColor[0], m_ClearColor[1], m_ClearColor[2], m_ClearColor[3]);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 
+    m_Renderer3D.SetViewMode(m_ViewMode);
     if (!m_Playing) {
         SyncEditorCamera(width, height);
         glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
         if (m_ViewportMode == ViewportMode::View3D) {
             DrawGroundGrid();
         }
-        if (m_Wireframe) {
+        if (m_ViewMode == hyko::ViewMode::Wireframe) {
             glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
         }
         const float shaderTime = static_cast<float>(hyko::Window::GetTime());
@@ -387,7 +388,9 @@ void Editor::RenderScene() {
         m_Scene.Render(m_Renderer, m_Resources, m_HiddenLayers, font);
         DrawColliderOverlay(m_Camera);
         m_Renderer.End();
-        m_Lighting2D.RenderAndComposite(m_Scene, m_Camera, m_Renderer, m_Resources, 0, 0, width, height);
+        if (m_ViewMode != hyko::ViewMode::Unlit) {
+            m_Lighting2D.RenderAndComposite(m_Scene, m_Camera, m_Renderer, m_Resources, 0, 0, width, height);
+        }
 
         if (m_ShowUiInViewport && font != nullptr) {
             const hyko::Camera gameView = GameCamera(width, height);
@@ -401,7 +404,7 @@ void Editor::RenderScene() {
             hyko::Warn("No primary camera. Using a camera at the origin.");
             m_WarnedMissingCamera = true;
         }
-        if (m_Wireframe) {
+        if (m_ViewMode == hyko::ViewMode::Wireframe) {
             glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
         }
         const std::vector<hyko::CameraPass> passes = m_Scene.CameraPasses(width, height);
@@ -422,15 +425,17 @@ void Editor::RenderScene() {
             DrawColliderOverlay(pass.camera);
             DrawAnimatorLabels(pass.camera);
             m_Renderer.End();
-            m_Lighting2D.RenderAndComposite(
-                m_Scene,
-                pass.camera,
-                m_Renderer,
-                m_Resources,
-                pass.x,
-                pass.y,
-                pass.width,
-                pass.height);
+            if (m_ViewMode != hyko::ViewMode::Unlit) {
+                m_Lighting2D.RenderAndComposite(
+                    m_Scene,
+                    pass.camera,
+                    m_Renderer,
+                    m_Resources,
+                    pass.x,
+                    pass.y,
+                    pass.width,
+                    pass.height);
+            }
             m_DebugRenderer.Draw(m_Scripts.DebugOverlay(), pass.camera.ViewProjection());
             if (pass.drawUi && font != nullptr) {
                 const hyko::Camera uiView = hyko::MakeUiCamera(pass.camera);

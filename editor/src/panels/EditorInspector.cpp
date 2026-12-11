@@ -892,7 +892,10 @@ void Editor::DrawDebugWindow() {
     if (ImGui::Checkbox("VSync", &m_VSync)) {
         m_Window.SetVSync(m_VSync);
     }
-    ImGui::Checkbox("Wireframe", &m_Wireframe);
+    bool wireframe = m_ViewMode == hyko::ViewMode::Wireframe;
+    if (ImGui::Checkbox("Wireframe", &wireframe)) {
+        m_ViewMode = wireframe ? hyko::ViewMode::Wireframe : hyko::ViewMode::Lit;
+    }
     if (ImGui::Button("Reload Shader", ImVec2(-FLT_MIN, 0.0f))) {
         if (m_Renderer.ReloadShader()) {
             hyko::Info("Shader reloaded");

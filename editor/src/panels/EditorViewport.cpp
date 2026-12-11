@@ -794,21 +794,39 @@ void Editor::DrawViewport() {
             "Stamp the palette selection. Dragging tiles the stamp.",
         };
         const TileTool toolValues[] = {TileTool::Brush, TileTool::Rectangle, TileTool::Bucket, TileTool::Eyedropper, TileTool::Stamp};
+        const ImGuiStyle& style = ImGui::GetStyle();
         float toolsWidth = 0.0f;
         if (tileTools) {
-            const ImGuiStyle& style = ImGui::GetStyle();
             for (const char* label : toolLabels) {
                 toolsWidth += ImGui::CalcTextSize(label).x + style.FramePadding.x * 2.0f + style.ItemSpacing.x;
             }
         }
-        const float rightWidth = toolsWidth;
-        const float modeX = ImGui::GetWindowWidth() - rightWidth - ImGui::GetStyle().WindowPadding.x;
+        const char* viewModeLabels[] = {"Lit", "Unlit", "Wireframe", "Normals", "Lighting Only"};
+        const char* viewModeTips[] = {
+            "Full PBR lighting, shadows, IBL, and 2D lighting.",
+            "Flat albedo and emissive without lighting or shadows.",
+            "Render geometry in wireframe mode.",
+            "Visualize world-space surface normals.",
+            "Show lighting and shadows on a neutral white surface.",
+        };
+        const hyko::ViewMode viewModeValues[] = {
+            hyko::ViewMode::Lit,
+            hyko::ViewMode::Unlit,
+            hyko::ViewMode::Wireframe,
+            hyko::ViewMode::Normals,
+            hyko::ViewMode::LightingOnly,
+        };
+        const int currentModeIndex = std::clamp(static_cast<int>(m_ViewMode), 0, 4);
+        const float viewModeWidth =
+            ImGui::CalcTextSize("Lighting Only").x + style.FramePadding.x * 2.0f + ImGui::GetFrameHeight();
+        const float rightWidth = toolsWidth + viewModeWidth;
+        const float modeX = ImGui::GetWindowWidth() - rightWidth - style.WindowPadding.x;
+        if (modeX > ImGui::GetCursorPosX()) {
+            ImGui::SameLine(modeX);
+        } else {
+            ImGui::SameLine();
+        }
         if (tileTools) {
-            if (modeX > ImGui::GetCursorPosX()) {
-                ImGui::SameLine(modeX);
-            } else {
-                ImGui::SameLine();
-            }
             for (int index = 0; index < 5; ++index) {
                 if (ToolButton(toolLabels[index], m_TileTool == toolValues[index])) {
                     m_TileTool = toolValues[index];
@@ -816,10 +834,27 @@ void Editor::DrawViewport() {
                 if (ImGui::IsItemHovered()) {
                     ImGui::SetTooltip("%s", toolTips[index]);
                 }
-                if (index + 1 < 5) {
-                    ImGui::SameLine();
+                ImGui::SameLine();
+            }
+        }
+        ImGui::SetNextItemWidth(viewModeWidth);
+        if (ImGui::BeginCombo("##ViewMode", viewModeLabels[currentModeIndex])) {
+            for (int index = 0; index < 5; ++index) {
+                const bool selected = m_ViewMode == viewModeValues[index];
+                if (ImGui::Selectable(viewModeLabels[index], selected)) {
+                    m_ViewMode = viewModeValues[index];
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", viewModeTips[index]);
+                }
+                if (selected) {
+                    ImGui::SetItemDefaultFocus();
                 }
             }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Viewport shading mode (%s)", viewModeLabels[currentModeIndex]);
         }
         if (m_ScriptBuild.Running()) {
             ImGui::SameLine();

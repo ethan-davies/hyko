@@ -21,6 +21,14 @@ class Mesh;
 class ResourceManager;
 class Shader;
 
+enum class ViewMode {
+    Lit = 0,
+    Unlit = 1,
+    Wireframe = 2,
+    Normals = 3,
+    LightingOnly = 4,
+};
+
 // One depth-tested pass. Begin turns on depth testing and backface culling.
 // Sprites are drawn afterward with the depth test off.
 class Renderer3D {
@@ -75,6 +83,8 @@ public:
     void SetSpotLights(std::span<const SpotLight> lights);
     // Null hides the sky and falls back to a flat ambient term.
     void SetSkybox(const SkyboxComponent* sky, const glm::vec3& sunDirection);
+    void SetViewMode(ViewMode mode) { m_ViewMode = mode; }
+    ViewMode GetViewMode() const { return m_ViewMode; }
 
     void Begin(const Camera& camera, float timeSeconds = 0.0f);
     const Camera& ViewCamera() const { return m_Camera; }
@@ -129,6 +139,7 @@ private:
     std::array<int, kMaxSpotLights> m_SpotShadowIndex{};
     std::array<glm::mat4, ShadowMap::kSpotShadows> m_SpotMatrices{};
     bool m_Active = false;
+    ViewMode m_ViewMode = ViewMode::Lit;
     float m_Time = 0.0f;
     Texture m_White;
     Texture m_FlatNormal;

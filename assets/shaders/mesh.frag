@@ -18,6 +18,7 @@ uniform sampler2D u_EmissiveMap;
 
 uniform vec3 u_CameraPosition;
 uniform mat4 u_View;
+uniform int u_ViewMode;
 uniform float u_Ibl;
 uniform float u_PrefilterMaxMip;
 uniform samplerCube u_IrradianceMap;
@@ -223,6 +224,20 @@ void main() {
     float roughness = clamp(u_Roughness * mr.g, 0.045, 1.0);
     float ao = texture(u_AoMap, v_TexCoord).r;
     vec3 emissive = u_Emissive * texture(u_EmissiveMap, v_TexCoord).rgb;
+
+    if (u_ViewMode == 1) {
+        FragColor = vec4(albedo + emissive, alpha);
+        return;
+    }
+    if (u_ViewMode == 3) {
+        FragColor = vec4(N * 0.5 + 0.5, alpha);
+        return;
+    }
+    if (u_ViewMode == 4) {
+        albedo = vec3(1.0);
+        emissive = vec3(0.0);
+    }
+
     vec3 F0 = mix(vec3(0.04), albedo, metallic);
 
     vec3 color = vec3(0.0);
