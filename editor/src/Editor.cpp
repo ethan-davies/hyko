@@ -336,6 +336,19 @@ void Editor::Run() {
         const hyko::Renderer2D::Statistics renderStats = m_Renderer.Stats();
         profile.drawCalls = renderStats.drawCalls;
         profile.quads = renderStats.quadCount;
+        const hyko::Renderer3D::Statistics render3DStats = m_Renderer3D.Stats();
+        profile.drawCalls3D = render3DStats.drawCalls;
+        profile.opaqueDraws3D = render3DStats.opaqueDraws;
+        profile.transparentDraws3D = render3DStats.transparentDraws;
+        profile.skinnedDraws3D = render3DStats.skinnedDraws;
+        profile.triangles3D = render3DStats.triangles;
+        profile.vertices3D = render3DStats.vertices;
+        profile.shadowDrawCalls3D = render3DStats.shadowDrawCalls;
+        profile.shadowTriangles3D = render3DStats.shadowTriangles;
+        profile.pointLights3D = render3DStats.pointLights;
+        profile.spotLights3D = render3DStats.spotLights;
+        profile.shadowLights3D = render3DStats.shadowLights;
+        profile.skyboxDrawn3D = render3DStats.skyboxDrawn;
         m_Performance.Record(profile);
 
         if (m_Smoke && ++frames >= 3) {
@@ -450,7 +463,7 @@ void Editor::RenderScene() {
             glViewport(pass.x, pass.y, pass.width, pass.height);
             glScissor(pass.x, pass.y, pass.width, pass.height);
             glClear(GL_DEPTH_BUFFER_BIT);
-            m_Renderer3D.Begin(pass.camera, shaderTime);
+            m_Renderer3D.Begin(pass.camera, shaderTime, resetStats);
             m_Scene.RenderMeshes(m_Renderer3D, m_Resources);
             m_Renderer3D.End();
             m_Renderer.Begin(pass.camera, resetStats, shaderTime);
@@ -530,7 +543,8 @@ void Editor::RenderUi() {
     graph.playSelected = m_PlaySelected;
     m_AnimatorGraph.Draw(graph);
     m_AudioManager.Draw(m_Audio, [this] { PersistEditorMix(); });
-    m_Performance.Draw(m_Scene, m_Resources);
+    const bool is3DProject = m_Project.has_value() && m_Project->Is3D();
+    m_Performance.Draw(m_Scene, m_Resources, is3DProject);
     DrawContentBrowser();
     DrawConsole();
     DrawDocumentPopups();

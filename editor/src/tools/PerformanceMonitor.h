@@ -19,6 +19,18 @@ struct FrameProfileSample {
     float swapMs = 0.0f;
     std::uint32_t drawCalls = 0;
     std::uint32_t quads = 0;
+    std::uint32_t drawCalls3D = 0;
+    std::uint32_t opaqueDraws3D = 0;
+    std::uint32_t transparentDraws3D = 0;
+    std::uint32_t skinnedDraws3D = 0;
+    std::uint32_t triangles3D = 0;
+    std::uint32_t vertices3D = 0;
+    std::uint32_t shadowDrawCalls3D = 0;
+    std::uint32_t shadowTriangles3D = 0;
+    std::uint32_t pointLights3D = 0;
+    std::uint32_t spotLights3D = 0;
+    std::uint32_t shadowLights3D = 0;
+    bool skyboxDrawn3D = false;
 };
 
 class PerformanceMonitor {
@@ -26,7 +38,7 @@ public:
     static constexpr std::size_t kHistorySize = 240;
 
     void Record(const FrameProfileSample& sample);
-    void Draw(const hyko::Scene& scene, const hyko::ResourceManager& resources);
+    void Draw(const hyko::Scene& scene, const hyko::ResourceManager& resources, bool is3D);
 
     bool IsTimingOpen() const { return m_TimingOpen; }
     void SetTimingOpen(bool open) { m_TimingOpen = open; }
@@ -34,16 +46,21 @@ public:
     void SetRendererOpen(bool open) { m_RendererOpen = open; }
 
 private:
+    void ClearHistory();
     void DrawTimingWindow();
-    void DrawRendererWindow(const hyko::Scene& scene, const hyko::ResourceManager& resources);
+    void DrawRendererWindow(const hyko::Scene& scene, const hyko::ResourceManager& resources, bool is3D);
 
     bool m_TimingOpen = false;
     bool m_RendererOpen = false;
     bool m_Paused = false;
+    bool m_HideEmptySceneRows = false;
     std::array<float, kHistorySize> m_FrameMs{};
     std::array<float, kHistorySize> m_Fps{};
     std::array<float, kHistorySize> m_DrawCalls{};
     std::array<float, kHistorySize> m_Quads{};
+    std::array<float, kHistorySize> m_DrawCalls3D{};
+    std::array<float, kHistorySize> m_Triangles3D{};
+    std::array<float, kHistorySize> m_ShadowDraws3D{};
     std::size_t m_Cursor = 0;
     std::size_t m_Count = 0;
     FrameProfileSample m_Last{};

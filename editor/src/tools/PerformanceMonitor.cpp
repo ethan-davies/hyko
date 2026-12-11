@@ -3,9 +3,46 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <vector>
 
 namespace {
+
+struct SeriesStats {
+    float avg = 0.0f;
+    float peak = 0.0f;
+};
+
+SeriesStats ComputeSeriesStats(
+    const std::array<float, PerformanceMonitor::kHistorySize>& series,
+    std::size_t count) {
+    SeriesStats out{};
+    if (count == 0) {
+        return out;
+    }
+    float sum = 0.0f;
+    float peak = series[0];
+    for (std::size_t i = 0; i < count; ++i) {
+        const float v = series[i];
+        sum += v;
+        peak = std::max(peak, v);
+    }
+    out.avg = sum / static_cast<float>(count);
+    out.peak = peak;
+    return out;
+}
+
+void FormatCompactCount(std::uint64_t value, char* buf, std::size_t size) {
+    if (value >= 1'000'000ULL) {
+        std::snprintf(buf, size, "%.2fM", static_cast<double>(value) / 1'000'000.0);
+    } else if (value >= 10'000ULL) {
+        std::snprintf(buf, size, "%.1fk", static_cast<double>(value) / 1'000.0);
+    } else if (value >= 1'000ULL) {
+        std::snprintf(buf, size, "%.2fk", static_cast<double>(value) / 1'000.0);
+    } else {
+        std::snprintf(buf, size, "%llu", static_cast<unsigned long long>(value));
+    }
+}
 
 void DrawPhaseBar(const char* label, float ms, float totalMs, ImVec4 color) {
     const float fraction = totalMs > 0.0001f ? std::clamp(ms / totalMs, 0.0f, 1.0f) : 0.0f;
@@ -18,7 +55,169 @@ void DrawPhaseBar(const char* label, float ms, float totalMs, ImVec4 color) {
     ImGui::PopStyleColor();
 }
 
+void DrawModeBadge(bool is3D) {
+    const char* label = is3D ? "3D Project" : "2D Project";
+    const ImVec4 bgColor = is3D
+        ? ImVec4(0.18f, 0.42f, 0.68f, 0.90f)
+        : ImVec4(0.20f, 0.52f, 0.36f, 0.90f);
+    ImGui::PushStyleColor(ImGuiCol_Button, bgColor);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, bgColor);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, bgColor);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+    ImGui::SmallButton(label);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(3);
+}
+
+void DrawKpiCard(
+    const char* id,
+    const char* label,
+    const char* valueText,
+    const char* subtitle,
+    const char* tooltip,
+    ImVec4 accentColor) {
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 5.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 6.0f));
+    if (ImGui::BeginChild(
+            id,
+            ImVec2(0.0f, 68.0f),
+            ImGuiChildFlags_Borders,
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        ImGui::TextDisabled("%s", label);
+        ImGui::PushStyleColor(ImGuiCol_Text, accentColor);
+        ImGui::SetWindowFontScale(1.25f);
+        ImGui::TextUnformatted(valueText);
+        ImGui::SetWindowFontScale(1.0f);
+        ImGui::PopStyleColor();
+        if (subtitle != nullptr && subtitle[0] != '\0') {
+            ImGui::TextDisabled("%s", subtitle);
+        }
+    }
+    ImGui::EndChild();
+    if (tooltip != nullptr && tooltip[0] != '\0' && ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", tooltip);
+    }
+    ImGui::PopStyleVar(2);
+}
+
+void DrawSparklineSection(
+    const char* title,
+    const char* plotId,
+    const float* values,
+    int count,
+    int offset,
+    float current,
+    const SeriesStats& stats,
+    float minScale,
+    ImVec4 lineColor,
+    float height = 56.0f) {
+    char curBuf[32];
+    char avgBuf[32];
+    char peakBuf[32];
+    FormatCompactCount(static_cast<std::uint64_t>(std::max(0.0f, current + 0.5f)), curBuf, sizeof(curBuf));
+    FormatCompactCount(static_cast<std::uint64_t>(std::max(0.0f, stats.avg + 0.5f)), avgBuf, sizeof(avgBuf));
+    FormatCompactCount(static_cast<std::uint64_t>(std::max(0.0f, stats.peak + 0.5f)), peakBuf, sizeof(peakBuf));
+
+    char summary[96];
+    std::snprintf(summary, sizeof(summary), "Cur %s  |  Avg %s  |  Peak %s", curBuf, avgBuf, peakBuf);
+
+    ImGui::TextUnformatted(title);
+    const float summaryWidth = ImGui::CalcTextSize(summary).x;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    if (avail > summaryWidth + 16.0f) {
+        ImGui::SameLine(ImGui::GetCursorPosX() + avail - summaryWidth);
+        ImGui::TextDisabled("%s", summary);
+    }
+
+    const float scaleMax = std::max(minScale, stats.peak * 1.2f);
+    ImGui::PushStyleColor(ImGuiCol_PlotLines, lineColor);
+    ImGui::PlotLines(
+        plotId,
+        values,
+        count,
+        offset,
+        nullptr,
+        0.0f,
+        scaleMax,
+        ImVec2(-FLT_MIN, height));
+    ImGui::PopStyleColor();
+}
+
+void DrawKeyValueRow(const char* label, const char* value, const char* tooltip = nullptr) {
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted(label);
+    if (tooltip != nullptr && tooltip[0] != '\0' && ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", tooltip);
+    }
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted(value);
+    if (tooltip != nullptr && tooltip[0] != '\0' && ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", tooltip);
+    }
+}
+
+void DrawCountRow(const char* label, std::size_t value, bool hideEmpty, const char* tooltip = nullptr) {
+    if (hideEmpty && value == 0) {
+        return;
+    }
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    if (value == 0) {
+        ImGui::TextDisabled("%s", label);
+    } else {
+        ImGui::TextUnformatted(label);
+    }
+    if (tooltip != nullptr && tooltip[0] != '\0' && ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", tooltip);
+    }
+    ImGui::TableNextColumn();
+    if (value == 0) {
+        ImGui::TextDisabled("%zu", value);
+    } else {
+        ImGui::Text("%zu", value);
+    }
+    if (tooltip != nullptr && tooltip[0] != '\0' && ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", tooltip);
+    }
+}
+
+void DrawResourceBarRow(const char* label, std::size_t count, std::size_t total, ImVec4 color) {
+    const float fraction = total > 0 ? static_cast<float>(count) / static_cast<float>(total) : 0.0f;
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    if (count == 0) {
+        ImGui::TextDisabled("%s", label);
+    } else {
+        ImGui::TextUnformatted(label);
+    }
+    ImGui::TableNextColumn();
+    if (count == 0) {
+        ImGui::TextDisabled("%zu", count);
+    } else {
+        ImGui::Text("%zu", count);
+    }
+    ImGui::TableNextColumn();
+    char overlay[32];
+    std::snprintf(overlay, sizeof(overlay), "%.0f%%", static_cast<double>(fraction * 100.0f));
+    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, color);
+    ImGui::ProgressBar(fraction, ImVec2(-FLT_MIN, 0.0f), count > 0 ? overlay : "");
+    ImGui::PopStyleColor();
+}
+
 }  // namespace
+
+void PerformanceMonitor::ClearHistory() {
+    m_FrameMs.fill(0.0f);
+    m_Fps.fill(0.0f);
+    m_DrawCalls.fill(0.0f);
+    m_Quads.fill(0.0f);
+    m_DrawCalls3D.fill(0.0f);
+    m_Triangles3D.fill(0.0f);
+    m_ShadowDraws3D.fill(0.0f);
+    m_Cursor = 0;
+    m_Count = 0;
+}
 
 void PerformanceMonitor::Record(const FrameProfileSample& sample) {
     if (m_Paused) {
@@ -29,18 +228,21 @@ void PerformanceMonitor::Record(const FrameProfileSample& sample) {
     m_Fps[m_Cursor] = sample.fps;
     m_DrawCalls[m_Cursor] = static_cast<float>(sample.drawCalls);
     m_Quads[m_Cursor] = static_cast<float>(sample.quads);
+    m_DrawCalls3D[m_Cursor] = static_cast<float>(sample.drawCalls3D);
+    m_Triangles3D[m_Cursor] = static_cast<float>(sample.triangles3D);
+    m_ShadowDraws3D[m_Cursor] = static_cast<float>(sample.shadowDrawCalls3D);
     m_Cursor = (m_Cursor + 1) % kHistorySize;
     if (m_Count < kHistorySize) {
         ++m_Count;
     }
 }
 
-void PerformanceMonitor::Draw(const hyko::Scene& scene, const hyko::ResourceManager& resources) {
+void PerformanceMonitor::Draw(const hyko::Scene& scene, const hyko::ResourceManager& resources, bool is3D) {
     if (m_TimingOpen) {
         DrawTimingWindow();
     }
     if (m_RendererOpen) {
-        DrawRendererWindow(scene, resources);
+        DrawRendererWindow(scene, resources, is3D);
     }
 }
 
@@ -58,12 +260,7 @@ void PerformanceMonitor::DrawTimingWindow() {
     }
     ImGui::SameLine();
     if (ImGui::Button("Clear History")) {
-        m_FrameMs.fill(0.0f);
-        m_Fps.fill(0.0f);
-        m_DrawCalls.fill(0.0f);
-        m_Quads.fill(0.0f);
-        m_Cursor = 0;
-        m_Count = 0;
+        ClearHistory();
     }
 
     float minMs = 0.0f;
@@ -148,119 +345,547 @@ void PerformanceMonitor::DrawTimingWindow() {
     ImGui::End();
 }
 
-void PerformanceMonitor::DrawRendererWindow(const hyko::Scene& scene, const hyko::ResourceManager& resources) {
+void PerformanceMonitor::DrawRendererWindow(const hyko::Scene& scene, const hyko::ResourceManager& resources, bool is3D) {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + 700.0f, viewport->Pos.y + 110.0f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(440.0f, 460.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(520.0f, 560.0f), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Renderer & Scene Monitor###HykoPerfRenderer", &m_RendererOpen, ImGuiWindowFlags_NoDocking)) {
         ImGui::End();
         return;
     }
 
+    // Header toolbar: project mode badge + sampling controls.
+    DrawModeBadge(is3D);
+    ImGui::SameLine();
+    if (ImGui::SmallButton(m_Paused ? "Resume" : "Pause")) {
+        m_Paused = !m_Paused;
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Clear History")) {
+        ClearHistory();
+    }
+    if (m_Paused) {
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.28f, 1.0f), "PAUSED");
+    }
+    ImGui::Spacing();
+
     const int offset = m_Count < kHistorySize ? 0 : static_cast<int>(m_Cursor);
     const int count = static_cast<int>(m_Count);
 
-    float maxDraws = 10.0f;
-    float maxQuads = 64.0f;
-    for (std::size_t i = 0; i < m_Count; ++i) {
-        maxDraws = std::max(maxDraws, m_DrawCalls[i]);
-        maxQuads = std::max(maxQuads, m_Quads[i]);
-    }
-
-    ImGui::SeparatorText("2D Renderer");
-    if (ImGui::BeginTable("RenderCounts", 4, ImGuiTableFlags_SizingStretchSame)) {
-        ImGui::TableNextColumn();
-        ImGui::Text("Draw Calls\n%u", m_Last.drawCalls);
-        ImGui::TableNextColumn();
-        ImGui::Text("Quads\n%u", m_Last.quads);
-        ImGui::TableNextColumn();
-        ImGui::Text("Triangles\n%u", m_Last.quads * 2u);
-        ImGui::TableNextColumn();
-        ImGui::Text("Vertices\n%u", m_Last.quads * 4u);
-        ImGui::EndTable();
-    }
-
-    ImGui::TextUnformatted("Draw Calls");
-    ImGui::PlotLines(
-        "##draws-plot",
-        m_DrawCalls.data(),
-        count,
-        offset,
-        nullptr,
-        0.0f,
-        maxDraws * 1.2f,
-        ImVec2(-FLT_MIN, 64.0f));
-
-    ImGui::TextUnformatted("Quads");
-    ImGui::PlotLines(
-        "##quads-plot",
-        m_Quads.data(),
-        count,
-        offset,
-        nullptr,
-        0.0f,
-        maxQuads * 1.2f,
-        ImVec2(-FLT_MIN, 64.0f));
-
+    // Pre-collect scene counts once so both Renderer and Scene tabs can use them.
+    std::size_t activeEntities = 0;
+    std::size_t inactiveEntities = 0;
+    std::size_t prefabCount = 0;
+    std::size_t cameraCount = 0;
     std::size_t spriteCount = 0;
-    std::size_t colliderCount = 0;
-    std::size_t rigidbodyCount = 0;
+    std::size_t shapeCount = 0;
+    std::size_t tilemapCount = 0;
+    std::size_t light2DCount = 0;
+    std::size_t shadowCaster2DCount = 0;
+    std::size_t collider2DBox = 0;
+    std::size_t collider2DCircle = 0;
+    std::size_t collider2DCapsule = 0;
+    std::size_t collider2DPolygon = 0;
+    std::size_t rigidbody2DCount = 0;
+    std::size_t joint2DCount = 0;
+    std::size_t meshCount = 0;
+    std::size_t materialCount = 0;
+    std::size_t light3DCount = 0;
+    std::size_t skyboxCount = 0;
+    std::size_t collider3DBox = 0;
+    std::size_t collider3DSphere = 0;
+    std::size_t collider3DCapsule = 0;
+    std::size_t collider3DConvex = 0;
+    std::size_t collider3DMesh = 0;
+    std::size_t rigidbody3DCount = 0;
+    std::size_t character3DCount = 0;
+    std::size_t joint3DCount = 0;
     std::size_t emitterCount = 0;
     std::size_t activeParticles = 0;
+    std::size_t animatorCount = 0;
+    std::size_t audioSourceCount = 0;
+    std::size_t uiCount = 0;
+    std::size_t textCount = 0;
     std::size_t scriptCount = 0;
+
     for (const hyko::Entity& entity : scene.Entities()) {
+        if (entity.active) {
+            ++activeEntities;
+        } else {
+            ++inactiveEntities;
+        }
+        if (!entity.prefab.asset.empty()) {
+            ++prefabCount;
+        }
+        if (entity.camera) {
+            ++cameraCount;
+        }
         if (entity.sprite) {
             ++spriteCount;
         }
+        if (entity.shape) {
+            ++shapeCount;
+        }
+        if (entity.tilemap) {
+            ++tilemapCount;
+        }
+        if (entity.light2D) {
+            ++light2DCount;
+        }
+        if (entity.shadowCaster2D) {
+            ++shadowCaster2DCount;
+        }
         if (entity.collider) {
-            ++colliderCount;
+            ++collider2DBox;
+        }
+        if (entity.circleCollider) {
+            ++collider2DCircle;
+        }
+        if (entity.capsuleCollider) {
+            ++collider2DCapsule;
+        }
+        if (entity.polygonCollider) {
+            ++collider2DPolygon;
         }
         if (entity.rigidbody) {
-            ++rigidbodyCount;
+            ++rigidbody2DCount;
+        }
+        if (entity.joint2D) {
+            ++joint2DCount;
+        }
+        if (entity.mesh) {
+            ++meshCount;
+        }
+        if (entity.material) {
+            ++materialCount;
+        }
+        if (entity.light3D) {
+            ++light3DCount;
+        }
+        if (entity.skybox) {
+            ++skyboxCount;
+        }
+        if (entity.boxCollider3D) {
+            ++collider3DBox;
+        }
+        if (entity.sphereCollider3D) {
+            ++collider3DSphere;
+        }
+        if (entity.capsuleCollider3D) {
+            ++collider3DCapsule;
+        }
+        if (entity.convexHullCollider3D) {
+            ++collider3DConvex;
+        }
+        if (entity.meshCollider3D) {
+            ++collider3DMesh;
+        }
+        if (entity.rigidbody3D) {
+            ++rigidbody3DCount;
+        }
+        if (entity.character3D) {
+            ++character3DCount;
+        }
+        if (entity.joint3D) {
+            ++joint3DCount;
         }
         if (entity.particles) {
             ++emitterCount;
             activeParticles += scene.ActiveParticleCount(entity.id);
         }
+        if (entity.animator) {
+            ++animatorCount;
+        }
+        if (entity.audioSource) {
+            ++audioSourceCount;
+        }
+        if (entity.ui) {
+            ++uiCount;
+        }
+        if (entity.text) {
+            ++textCount;
+        }
         scriptCount += entity.scripts.size();
     }
 
-    ImGui::SeparatorText("Scene");
-    if (ImGui::BeginTable("SceneCounts", 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
-        auto row = [](const char* label, std::size_t value) {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(label);
-            ImGui::TableNextColumn();
-            ImGui::Text("%zu", value);
-        };
-        row("Entities", scene.Entities().size());
-        row("Sprites", spriteCount);
-        row("Colliders", colliderCount);
-        row("Rigidbodies", rigidbodyCount);
-        row("Particle Emitters", emitterCount);
-        row("Active Particles", activeParticles);
-        row("Attached Scripts", scriptCount);
-        row("Sorting Layers", scene.Layers().size());
-        ImGui::EndTable();
-    }
+    if (ImGui::BeginTabBar("RendererMonitorTabs")) {
+        // Tab 1: Renderer (switches automatically between 3D and 2D based on project mode)
+        const char* rendererTabLabel = is3D ? "3D Renderer###RendererTab" : "2D Renderer###RendererTab";
+        if (ImGui::BeginTabItem(rendererTabLabel)) {
+            if (is3D) {
+                char drawsVal[32];
+                char drawsSub[48];
+                char drawsTip[96];
+                char trisVal[32];
+                char trisSub[48];
+                char trisTip[96];
+                char vertsVal[32];
+                char vertsTip[64];
+                char splitVal[32];
+                char splitSub[48];
+                char splitTip[96];
 
-    const hyko::ResourceManager::ResourceCounts counts = resources.Counts();
-    ImGui::SeparatorText("Loaded Resources");
-    if (ImGui::BeginTable("ResourceCounts", 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
-        auto row = [](const char* label, std::size_t value) {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(label);
-            ImGui::TableNextColumn();
-            ImGui::Text("%zu", value);
-        };
-        row("Textures", counts.textures);
-        row("Sprites", counts.sprites);
-        row("Shaders", counts.shaders);
-        row("Sounds", counts.sounds);
-        row("Meshes", counts.meshes);
-        ImGui::EndTable();
+                FormatCompactCount(m_Last.drawCalls3D, drawsVal, sizeof(drawsVal));
+                std::snprintf(drawsSub, sizeof(drawsSub), "+%u shadow", m_Last.shadowDrawCalls3D);
+                std::snprintf(
+                    drawsTip,
+                    sizeof(drawsTip),
+                    "Main pass: %u draw calls\nShadow pass: %u draw calls\nTotal: %u",
+                    m_Last.drawCalls3D,
+                    m_Last.shadowDrawCalls3D,
+                    m_Last.drawCalls3D + m_Last.shadowDrawCalls3D);
+
+                FormatCompactCount(m_Last.triangles3D, trisVal, sizeof(trisVal));
+                char shadowTrisCompact[32];
+                FormatCompactCount(m_Last.shadowTriangles3D, shadowTrisCompact, sizeof(shadowTrisCompact));
+                std::snprintf(trisSub, sizeof(trisSub), "+%s shadow", shadowTrisCompact);
+                std::snprintf(
+                    trisTip,
+                    sizeof(trisTip),
+                    "Main pass: %u triangles\nShadow pass: %u triangles",
+                    m_Last.triangles3D,
+                    m_Last.shadowTriangles3D);
+
+                FormatCompactCount(m_Last.vertices3D, vertsVal, sizeof(vertsVal));
+                std::snprintf(vertsTip, sizeof(vertsTip), "Main pass vertices: %u", m_Last.vertices3D);
+
+                std::snprintf(splitVal, sizeof(splitVal), "%u / %u", m_Last.opaqueDraws3D, m_Last.transparentDraws3D);
+                std::snprintf(splitSub, sizeof(splitSub), "%u skinned", m_Last.skinnedDraws3D);
+                std::snprintf(
+                    splitTip,
+                    sizeof(splitTip),
+                    "Opaque draws: %u\nTransparent draws: %u\nSkinned draws: %u",
+                    m_Last.opaqueDraws3D,
+                    m_Last.transparentDraws3D,
+                    m_Last.skinnedDraws3D);
+
+                if (ImGui::BeginTable("Render3DKpi", 4, ImGuiTableFlags_SizingStretchSame)) {
+                    ImGui::TableNextColumn();
+                    DrawKpiCard("##kpi-3d-draws", "Draw Calls", drawsVal, drawsSub, drawsTip, ImVec4(0.45f, 0.78f, 1.0f, 1.0f));
+                    ImGui::TableNextColumn();
+                    DrawKpiCard("##kpi-3d-tris", "Triangles", trisVal, trisSub, trisTip, ImVec4(0.95f, 0.76f, 0.35f, 1.0f));
+                    ImGui::TableNextColumn();
+                    DrawKpiCard("##kpi-3d-verts", "Vertices", vertsVal, "main pass", vertsTip, ImVec4(0.76f, 0.62f, 0.98f, 1.0f));
+                    ImGui::TableNextColumn();
+                    DrawKpiCard("##kpi-3d-split", "Opaque / Alpha", splitVal, splitSub, splitTip, ImVec4(0.48f, 0.88f, 0.56f, 1.0f));
+                    ImGui::EndTable();
+                }
+
+                ImGui::Spacing();
+                const SeriesStats drawStats = ComputeSeriesStats(m_DrawCalls3D, m_Count);
+                DrawSparklineSection(
+                    "3D Draw Calls",
+                    "##draws3d-plot",
+                    m_DrawCalls3D.data(),
+                    count,
+                    offset,
+                    static_cast<float>(m_Last.drawCalls3D),
+                    drawStats,
+                    10.0f,
+                    ImVec4(0.45f, 0.78f, 1.0f, 1.0f));
+
+                ImGui::Spacing();
+                const SeriesStats triStats = ComputeSeriesStats(m_Triangles3D, m_Count);
+                DrawSparklineSection(
+                    "3D Triangles",
+                    "##tris3d-plot",
+                    m_Triangles3D.data(),
+                    count,
+                    offset,
+                    static_cast<float>(m_Last.triangles3D),
+                    triStats,
+                    100.0f,
+                    ImVec4(0.95f, 0.76f, 0.35f, 1.0f));
+
+                ImGui::Spacing();
+                const SeriesStats shadowStats = ComputeSeriesStats(m_ShadowDraws3D, m_Count);
+                DrawSparklineSection(
+                    "Shadow Pass Draws",
+                    "##shadow3d-plot",
+                    m_ShadowDraws3D.data(),
+                    count,
+                    offset,
+                    static_cast<float>(m_Last.shadowDrawCalls3D),
+                    shadowStats,
+                    10.0f,
+                    ImVec4(0.92f, 0.48f, 0.45f, 1.0f),
+                    44.0f);
+
+                ImGui::SeparatorText("3D Pipeline Breakdown");
+                if (ImGui::BeginTable("Pipeline3D", 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+                    char buf[96];
+                    std::snprintf(buf, sizeof(buf), "%u opaque, %u transparent, %u skinned", m_Last.opaqueDraws3D, m_Last.transparentDraws3D, m_Last.skinnedDraws3D);
+                    DrawKeyValueRow("Mesh Passes", buf);
+
+                    char shadowTrisBuf[32];
+                    FormatCompactCount(m_Last.shadowTriangles3D, shadowTrisBuf, sizeof(shadowTrisBuf));
+                    std::snprintf(buf, sizeof(buf), "%u draws (%s tris)", m_Last.shadowDrawCalls3D, shadowTrisBuf);
+                    DrawKeyValueRow("Shadow Pass", buf);
+
+                    std::snprintf(
+                        buf,
+                        sizeof(buf),
+                        "%u point, %u spot (%u shadow-casting)",
+                        m_Last.pointLights3D,
+                        m_Last.spotLights3D,
+                        m_Last.shadowLights3D);
+                    DrawKeyValueRow("Active Lights", buf);
+
+                    DrawKeyValueRow("Skybox / IBL", m_Last.skyboxDrawn3D ? "Active" : "None");
+                    ImGui::EndTable();
+                }
+
+                if (m_Last.drawCalls > 0 || m_Last.quads > 0) {
+                    ImGui::SeparatorText("2D & UI Overlay");
+                    if (ImGui::BeginTable("Overlay2DIn3D", 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+                        char buf[96];
+                        std::snprintf(buf, sizeof(buf), "%u draws, %u quads (%u tris)", m_Last.drawCalls, m_Last.quads, m_Last.quads * 2u);
+                        DrawKeyValueRow("Overlay Pass", buf, "Sprites, billboards, gizmos, and UI rendered via Renderer2D");
+                        ImGui::EndTable();
+                    }
+                }
+            } else {
+                const std::uint32_t tris2D = m_Last.quads * 2u;
+                const std::uint32_t verts2D = m_Last.quads * 4u;
+                const float quadsPerDraw = m_Last.drawCalls > 0
+                    ? static_cast<float>(m_Last.quads) / static_cast<float>(m_Last.drawCalls)
+                    : 0.0f;
+
+                char drawsVal[32];
+                char drawsSub[48];
+                char drawsTip[64];
+                char quadsVal[32];
+                char quadsTip[64];
+                char trisVal[32];
+                char trisTip[64];
+                char vertsVal[32];
+                char vertsTip[64];
+
+                FormatCompactCount(m_Last.drawCalls, drawsVal, sizeof(drawsVal));
+                std::snprintf(drawsSub, sizeof(drawsSub), "%.1f quads/draw", static_cast<double>(quadsPerDraw));
+                std::snprintf(drawsTip, sizeof(drawsTip), "2D draw calls: %u", m_Last.drawCalls);
+
+                FormatCompactCount(m_Last.quads, quadsVal, sizeof(quadsVal));
+                std::snprintf(quadsTip, sizeof(quadsTip), "Quads submitted: %u", m_Last.quads);
+
+                FormatCompactCount(tris2D, trisVal, sizeof(trisVal));
+                std::snprintf(trisTip, sizeof(trisTip), "Triangles: %u", tris2D);
+
+                FormatCompactCount(verts2D, vertsVal, sizeof(vertsVal));
+                std::snprintf(vertsTip, sizeof(vertsTip), "Vertices: %u", verts2D);
+
+                if (ImGui::BeginTable("Render2DKpi", 4, ImGuiTableFlags_SizingStretchSame)) {
+                    ImGui::TableNextColumn();
+                    DrawKpiCard("##kpi-2d-draws", "Draw Calls", drawsVal, drawsSub, drawsTip, ImVec4(0.45f, 0.78f, 1.0f, 1.0f));
+                    ImGui::TableNextColumn();
+                    DrawKpiCard("##kpi-2d-quads", "Quads", quadsVal, "batched", quadsTip, ImVec4(0.48f, 0.88f, 0.56f, 1.0f));
+                    ImGui::TableNextColumn();
+                    DrawKpiCard("##kpi-2d-tris", "Triangles", trisVal, "2 / quad", trisTip, ImVec4(0.95f, 0.76f, 0.35f, 1.0f));
+                    ImGui::TableNextColumn();
+                    DrawKpiCard("##kpi-2d-verts", "Vertices", vertsVal, "4 / quad", vertsTip, ImVec4(0.76f, 0.62f, 0.98f, 1.0f));
+                    ImGui::EndTable();
+                }
+
+                ImGui::Spacing();
+                const SeriesStats drawStats = ComputeSeriesStats(m_DrawCalls, m_Count);
+                DrawSparklineSection(
+                    "2D Draw Calls",
+                    "##draws-plot",
+                    m_DrawCalls.data(),
+                    count,
+                    offset,
+                    static_cast<float>(m_Last.drawCalls),
+                    drawStats,
+                    10.0f,
+                    ImVec4(0.45f, 0.78f, 1.0f, 1.0f));
+
+                ImGui::Spacing();
+                const SeriesStats quadStats = ComputeSeriesStats(m_Quads, m_Count);
+                DrawSparklineSection(
+                    "Quads",
+                    "##quads-plot",
+                    m_Quads.data(),
+                    count,
+                    offset,
+                    static_cast<float>(m_Last.quads),
+                    quadStats,
+                    64.0f,
+                    ImVec4(0.48f, 0.88f, 0.56f, 1.0f));
+
+                ImGui::SeparatorText("Batching & 2D Pipeline");
+                constexpr float kBatchCapacity = 10000.0f;
+                const float batchFill = std::clamp(quadsPerDraw / kBatchCapacity, 0.0f, 1.0f);
+                char batchOverlay[64];
+                std::snprintf(
+                    batchOverlay,
+                    sizeof(batchOverlay),
+                    "%.1f / %.0f quads per draw (%.1f%%)",
+                    static_cast<double>(quadsPerDraw),
+                    static_cast<double>(kBatchCapacity),
+                    static_cast<double>(batchFill * 100.0f));
+                ImGui::TextDisabled("Avg Batch Fill");
+                ImGui::ProgressBar(batchFill, ImVec2(-FLT_MIN, 0.0f), batchOverlay);
+
+                if (ImGui::BeginTable("Pipeline2D", 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+                    char buf[64];
+                    std::snprintf(buf, sizeof(buf), "%zu lights, %zu shadow casters", light2DCount, shadowCaster2DCount);
+                    DrawKeyValueRow("2D Lighting", buf);
+                    std::snprintf(buf, sizeof(buf), "%zu layers", scene.Layers().size());
+                    DrawKeyValueRow("Sorting Layers", buf);
+                    ImGui::EndTable();
+                }
+            }
+            ImGui::EndTabItem();
+        }
+
+        // Tab 2: Scene (mode-aware entity & component breakdown)
+        if (ImGui::BeginTabItem("Scene")) {
+            const std::size_t totalEntities = scene.Entities().size();
+            const float activeRatio = totalEntities > 0
+                ? static_cast<float>(activeEntities) / static_cast<float>(totalEntities)
+                : 0.0f;
+
+            char totalBuf[32];
+            char activeSub[48];
+            char camBuf[32];
+            char prefabBuf[32];
+            char scriptBuf[32];
+            FormatCompactCount(totalEntities, totalBuf, sizeof(totalBuf));
+            std::snprintf(activeSub, sizeof(activeSub), "%zu active / %zu off", activeEntities, inactiveEntities);
+            FormatCompactCount(cameraCount, camBuf, sizeof(camBuf));
+            FormatCompactCount(prefabCount, prefabBuf, sizeof(prefabBuf));
+            FormatCompactCount(scriptCount, scriptBuf, sizeof(scriptBuf));
+
+            if (ImGui::BeginTable("SceneOverviewKpi", 4, ImGuiTableFlags_SizingStretchSame)) {
+                ImGui::TableNextColumn();
+                DrawKpiCard("##kpi-ent", "Entities", totalBuf, activeSub, nullptr, ImVec4(0.45f, 0.78f, 1.0f, 1.0f));
+                ImGui::TableNextColumn();
+                DrawKpiCard("##kpi-cam", "Cameras", camBuf, "in scene", nullptr, ImVec4(0.48f, 0.88f, 0.56f, 1.0f));
+                ImGui::TableNextColumn();
+                DrawKpiCard("##kpi-prefab", "Prefabs", prefabBuf, "instances", nullptr, ImVec4(0.76f, 0.62f, 0.98f, 1.0f));
+                ImGui::TableNextColumn();
+                DrawKpiCard("##kpi-scripts", "Scripts", scriptBuf, "attached", nullptr, ImVec4(0.95f, 0.76f, 0.35f, 1.0f));
+                ImGui::EndTable();
+            }
+
+            char activeBarLabel[64];
+            std::snprintf(
+                activeBarLabel,
+                sizeof(activeBarLabel),
+                "%zu / %zu active (%.0f%%)",
+                activeEntities,
+                totalEntities,
+                static_cast<double>(activeRatio * 100.0f));
+            ImGui::ProgressBar(activeRatio, ImVec2(-FLT_MIN, 0.0f), activeBarLabel);
+            ImGui::Checkbox("Hide zero-count components", &m_HideEmptySceneRows);
+
+            if (is3D) {
+                ImGui::SeparatorText("3D Components");
+                const std::size_t totalColliders3D =
+                    collider3DBox + collider3DSphere + collider3DCapsule + collider3DConvex + collider3DMesh;
+                char collider3DTip[128];
+                std::snprintf(
+                    collider3DTip,
+                    sizeof(collider3DTip),
+                    "Box: %zu\nSphere: %zu\nCapsule: %zu\nConvex Hull: %zu\nMesh: %zu",
+                    collider3DBox,
+                    collider3DSphere,
+                    collider3DCapsule,
+                    collider3DConvex,
+                    collider3DMesh);
+
+                if (ImGui::BeginTable("Scene3DComponents", 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+                    DrawCountRow("Meshes", meshCount, m_HideEmptySceneRows);
+                    DrawCountRow("Materials", materialCount, m_HideEmptySceneRows);
+                    DrawCountRow("3D Lights", light3DCount, m_HideEmptySceneRows);
+                    DrawCountRow("Skyboxes", skyboxCount, m_HideEmptySceneRows);
+                    DrawCountRow("3D Colliders", totalColliders3D, m_HideEmptySceneRows, collider3DTip);
+                    DrawCountRow("3D Rigidbodies", rigidbody3DCount, m_HideEmptySceneRows);
+                    DrawCountRow("Character Controllers", character3DCount, m_HideEmptySceneRows);
+                    DrawCountRow("3D Joints", joint3DCount, m_HideEmptySceneRows);
+                    ImGui::EndTable();
+                }
+            } else {
+                ImGui::SeparatorText("2D Components");
+                const std::size_t totalColliders2D =
+                    collider2DBox + collider2DCircle + collider2DCapsule + collider2DPolygon;
+                char collider2DTip[128];
+                std::snprintf(
+                    collider2DTip,
+                    sizeof(collider2DTip),
+                    "Box: %zu\nCircle: %zu\nCapsule: %zu\nPolygon: %zu",
+                    collider2DBox,
+                    collider2DCircle,
+                    collider2DCapsule,
+                    collider2DPolygon);
+
+                if (ImGui::BeginTable("Scene2DComponents", 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+                    DrawCountRow("Sprites", spriteCount, m_HideEmptySceneRows);
+                    DrawCountRow("Shapes", shapeCount, m_HideEmptySceneRows);
+                    DrawCountRow("Tilemaps", tilemapCount, m_HideEmptySceneRows);
+                    DrawCountRow("2D Lights", light2DCount, m_HideEmptySceneRows);
+                    DrawCountRow("2D Shadow Casters", shadowCaster2DCount, m_HideEmptySceneRows);
+                    DrawCountRow("2D Colliders", totalColliders2D, m_HideEmptySceneRows, collider2DTip);
+                    DrawCountRow("2D Rigidbodies", rigidbody2DCount, m_HideEmptySceneRows);
+                    DrawCountRow("2D Joints", joint2DCount, m_HideEmptySceneRows);
+                    DrawCountRow("Sorting Layers", scene.Layers().size(), m_HideEmptySceneRows);
+                    ImGui::EndTable();
+                }
+            }
+
+            ImGui::SeparatorText("Shared Components");
+            if (ImGui::BeginTable("SceneSharedComponents", 2, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+                DrawCountRow("Particle Emitters", emitterCount, m_HideEmptySceneRows);
+                DrawCountRow("Active Particles", activeParticles, m_HideEmptySceneRows);
+                DrawCountRow("Animators", animatorCount, m_HideEmptySceneRows);
+                DrawCountRow("Audio Sources", audioSourceCount, m_HideEmptySceneRows);
+                DrawCountRow("UI Elements", uiCount, m_HideEmptySceneRows);
+                DrawCountRow("Text Elements", textCount, m_HideEmptySceneRows);
+                DrawCountRow("Attached Scripts", scriptCount, m_HideEmptySceneRows);
+                ImGui::EndTable();
+            }
+
+            ImGui::EndTabItem();
+        }
+
+        // Tab 3: Loaded Resources
+        if (ImGui::BeginTabItem("Resources")) {
+            const hyko::ResourceManager::ResourceCounts counts = resources.Counts();
+            const std::size_t totalResources =
+                counts.textures + counts.meshes + counts.sprites + counts.shaders + counts.sounds + counts.fonts;
+
+            ImGui::Text("Total Loaded Assets: %zu", totalResources);
+            ImGui::Spacing();
+
+            if (ImGui::BeginTable("ResourceBreakdown", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupColumn("Asset Type", ImGuiTableColumnFlags_WidthFixed, 100.0f);
+                ImGui::TableSetupColumn("Count", ImGuiTableColumnFlags_WidthFixed, 56.0f);
+                ImGui::TableSetupColumn("Share", ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableHeadersRow();
+
+                if (is3D) {
+                    DrawResourceBarRow("Meshes", counts.meshes, totalResources, ImVec4(0.45f, 0.78f, 1.0f, 1.0f));
+                    DrawResourceBarRow("Textures", counts.textures, totalResources, ImVec4(0.48f, 0.88f, 0.56f, 1.0f));
+                    DrawResourceBarRow("Shaders", counts.shaders, totalResources, ImVec4(0.95f, 0.76f, 0.35f, 1.0f));
+                    DrawResourceBarRow("Sounds", counts.sounds, totalResources, ImVec4(0.76f, 0.62f, 0.98f, 1.0f));
+                    DrawResourceBarRow("Sprites", counts.sprites, totalResources, ImVec4(0.35f, 0.82f, 0.82f, 1.0f));
+                    DrawResourceBarRow("Fonts", counts.fonts, totalResources, ImVec4(0.92f, 0.52f, 0.48f, 1.0f));
+                } else {
+                    DrawResourceBarRow("Sprites", counts.sprites, totalResources, ImVec4(0.48f, 0.88f, 0.56f, 1.0f));
+                    DrawResourceBarRow("Textures", counts.textures, totalResources, ImVec4(0.45f, 0.78f, 1.0f, 1.0f));
+                    DrawResourceBarRow("Shaders", counts.shaders, totalResources, ImVec4(0.95f, 0.76f, 0.35f, 1.0f));
+                    DrawResourceBarRow("Sounds", counts.sounds, totalResources, ImVec4(0.76f, 0.62f, 0.98f, 1.0f));
+                    DrawResourceBarRow("Fonts", counts.fonts, totalResources, ImVec4(0.92f, 0.52f, 0.48f, 1.0f));
+                    DrawResourceBarRow("Meshes", counts.meshes, totalResources, ImVec4(0.35f, 0.82f, 0.82f, 1.0f));
+                }
+                ImGui::EndTable();
+            }
+
+            ImGui::EndTabItem();
+        }
+
+        ImGui::EndTabBar();
     }
 
     ImGui::End();

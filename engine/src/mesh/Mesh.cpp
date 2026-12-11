@@ -41,6 +41,7 @@ Mesh::Mesh(Mesh&& other) noexcept
     , m_Vbo(other.m_Vbo)
     , m_Ebo(other.m_Ebo)
     , m_IndexCount(other.m_IndexCount)
+    , m_VertexCount(other.m_VertexCount)
     , m_Bounds(other.m_Bounds)
     , m_Skeleton(std::move(other.m_Skeleton))
     , m_AlbedoPath(std::move(other.m_AlbedoPath))
@@ -49,6 +50,7 @@ Mesh::Mesh(Mesh&& other) noexcept
     other.m_Vbo = 0;
     other.m_Ebo = 0;
     other.m_IndexCount = 0;
+    other.m_VertexCount = 0;
     other.m_Maps = {};
 }
 
@@ -61,6 +63,7 @@ Mesh& Mesh::operator=(Mesh&& other) noexcept {
     m_Vbo = other.m_Vbo;
     m_Ebo = other.m_Ebo;
     m_IndexCount = other.m_IndexCount;
+    m_VertexCount = other.m_VertexCount;
     m_Bounds = other.m_Bounds;
     m_Skeleton = std::move(other.m_Skeleton);
     m_AlbedoPath = std::move(other.m_AlbedoPath);
@@ -69,6 +72,7 @@ Mesh& Mesh::operator=(Mesh&& other) noexcept {
     other.m_Vbo = 0;
     other.m_Ebo = 0;
     other.m_IndexCount = 0;
+    other.m_VertexCount = 0;
     other.m_Maps = {};
     return *this;
 }
@@ -129,6 +133,7 @@ bool Mesh::Upload(const MeshData& data) {
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 
     m_IndexCount = static_cast<std::uint32_t>(data.indices.size());
+    m_VertexCount = static_cast<std::uint32_t>(data.vertices.size());
     m_Bounds = data.bounds;
     m_Skeleton = data.skeleton;
     m_AlbedoPath = data.albedoPath;
@@ -158,5 +163,6 @@ void Mesh::Destroy() {
         m_Vao = 0;
     }
     m_IndexCount = 0;
+    m_VertexCount = 0;
 }
 }  // namespace hyko

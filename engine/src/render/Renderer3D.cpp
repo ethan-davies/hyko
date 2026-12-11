@@ -169,7 +169,10 @@ void Renderer3D::SetSkybox(const SkyboxComponent* sky, const glm::vec3& sunDirec
     m_Environment.Sync(sky, sunDirection);
 }
 
-void Renderer3D::Begin(const Camera& camera, float timeSeconds) {
+void Renderer3D::Begin(const Camera& camera, float timeSeconds, bool resetStats) {
+    if (resetStats) {
+        m_Stats = {};
+    }
     m_Camera = camera;
     m_Time = timeSeconds;
     glEnable(GL_DEPTH_TEST);
@@ -187,7 +190,7 @@ void Renderer3D::Begin(const Camera& camera, float timeSeconds) {
     m_Active = shader != nullptr && shader->IsValid();
 }
 
-void Renderer3D::DrawDepth(const Shader& shader, const glm::mat4& viewProjection, std::span<const ShadowCaster> casters) const {
+void Renderer3D::DrawDepth(const Shader& shader, const glm::mat4& viewProjection, std::span<const ShadowCaster> casters) {
     const Frustum frustum = Frustum::FromViewProjection(viewProjection);
     shader.Bind();
     shader.SetMat4("u_LightViewProjection", viewProjection);
@@ -198,6 +201,8 @@ void Renderer3D::DrawDepth(const Shader& shader, const glm::mat4& viewProjection
         shader.SetMat4("u_Model", caster.model);
         ApplyBones(shader, caster.bones);
         caster.mesh->Draw();
+        ++m_Stats.shadowDrawCalls;
+        m_Stats.shadowTriangles += caster.mesh->IndexCount() / 3u;
     }
 }
 
@@ -321,15 +326,23 @@ void Renderer3D::RenderShadows(std::span<const ShadowCaster> casters) {
                 }
                 point->SetMat4("u_Model", caster.model);
                 caster.mesh->Draw();
+                ++m_Stats.shadowDrawCalls;
+                m_Stats.shadowTriangles += caster.mesh->IndexCount() / 3u;
             }
         }
         ++pointShadow;
     }
 
+    const std::uint32_t shadowLightCount =
+        static_cast<std::uint32_t>((m_DirShadow ? 1 : 0) + spotShadow + pointShadow);
+    m_Stats.shadowLights = std::max(m_Stats.shadowLights, shadowLightCount);
     saved.Restore();
 }
 
 void Renderer3D::DrawSkybox() {
+    if (m_Environment.Active()) {
+        m_Stats.skyboxDrawn = true;
+    }
     m_Environment.Draw(m_Camera);
 }
 
@@ -466,6 +479,18 @@ void Renderer3D::Draw(
     program->SetMat3("u_NormalMatrix", normalMatrix);
     ApplyBones(*program, bones);
     mesh.Draw();
+
+    ++m_Stats.drawCalls;
+    if (transparent) {
+        ++m_Stats.transparentDraws;
+    } else {
+        ++m_Stats.opaqueDraws;
+    }
+    if (!bones.empty()) {
+        ++m_Stats.skinnedDraws;
+    }
+    m_Stats.triangles += mesh.IndexCount() / 3u;
+    m_Stats.vertices += mesh.VertexCount();
 }
 
 void Renderer3D::DrawOutline(
@@ -541,6 +566,8 @@ void Renderer3D::DrawOutline(
 }
 
 void Renderer3D::End() {
+    m_Stats.pointLights = std::max(m_Stats.pointLights, static_cast<std::uint32_t>(m_PointCount));
+    m_Stats.spotLights = std::max(m_Stats.spotLights, static_cast<std::uint32_t>(m_SpotCount));
     glDepthMask(GL_TRUE);
     glCullFace(GL_BACK);
     ApplyBlendMode(BlendMode::Alpha);

@@ -72,6 +72,21 @@ public:
         std::vector<glm::mat4> bones;
     };
 
+    struct Statistics {
+        std::uint32_t drawCalls = 0;
+        std::uint32_t opaqueDraws = 0;
+        std::uint32_t transparentDraws = 0;
+        std::uint32_t skinnedDraws = 0;
+        std::uint32_t triangles = 0;
+        std::uint32_t vertices = 0;
+        std::uint32_t shadowDrawCalls = 0;
+        std::uint32_t shadowTriangles = 0;
+        std::uint32_t pointLights = 0;
+        std::uint32_t spotLights = 0;
+        std::uint32_t shadowLights = 0;
+        bool skyboxDrawn = false;
+    };
+
     Renderer3D(ResourceManager& resources, ShaderHandle shader);
     ~Renderer3D();
 
@@ -86,8 +101,9 @@ public:
     void SetViewMode(ViewMode mode) { m_ViewMode = mode; }
     ViewMode GetViewMode() const { return m_ViewMode; }
 
-    void Begin(const Camera& camera, float timeSeconds = 0.0f);
+    void Begin(const Camera& camera, float timeSeconds = 0.0f, bool resetStats = true);
     const Camera& ViewCamera() const { return m_Camera; }
+    const Statistics& Stats() const { return m_Stats; }
     void RenderShadows(std::span<const ShadowCaster> casters);
     void DrawSkybox();
     // `shader` replaces the built-in lit shader when it is valid.
@@ -125,7 +141,7 @@ private:
         const Texture* metallicRoughness,
         const Texture* ao,
         const Texture* emissive) const;
-    void DrawDepth(const Shader& shader, const glm::mat4& viewProjection, std::span<const ShadowCaster> casters) const;
+    void DrawDepth(const Shader& shader, const glm::mat4& viewProjection, std::span<const ShadowCaster> casters);
     void ApplyBones(const Shader& shader, std::span<const glm::mat4> bones) const;
 
     ResourceManager& m_Resources;
@@ -153,6 +169,7 @@ private:
     Texture m_White;
     Texture m_FlatNormal;
     std::uint32_t m_BoneUbo = 0;
+    Statistics m_Stats{};
 };
 
 }  // namespace hyko

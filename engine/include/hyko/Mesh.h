@@ -187,6 +187,7 @@ public:
     TextureHandle DefaultAlbedo() const { return DefaultMap(MeshMap::Albedo); }
     void SetDefaultAlbedo(TextureHandle handle) { SetDefaultMap(MeshMap::Albedo, handle); }
     std::uint32_t IndexCount() const { return m_IndexCount; }
+    std::uint32_t VertexCount() const { return m_VertexCount; }
 
 private:
     void Destroy();
@@ -195,6 +196,7 @@ private:
     std::uint32_t m_Vbo = 0;
     std::uint32_t m_Ebo = 0;
     std::uint32_t m_IndexCount = 0;
+    std::uint32_t m_VertexCount = 0;
     MeshBounds m_Bounds;
     Skeleton m_Skeleton;
     std::string m_AlbedoPath;
