@@ -52,7 +52,8 @@ EntityId Scene::CreateEntity(std::string name, EntityId parent) {
     if (name.empty()) {
         name = "Entity";
     }
-    if (parent != kNullEntity && Find(parent) == nullptr) {
+    const Entity* parentEntity = parent != kNullEntity ? Find(parent) : nullptr;
+    if (parentEntity == nullptr) {
         parent = kNullEntity;
     }
 
@@ -60,6 +61,7 @@ EntityId Scene::CreateEntity(std::string name, EntityId parent) {
     entity.id = m_NextId++;
     entity.parent = parent;
     entity.name = std::move(name);
+    entity.sceneId = parentEntity != nullptr ? parentEntity->sceneId : m_ActiveSceneId;
     entity.transform = TransformComponent{};
     const EntityId id = entity.id;
     m_EntityIndex.emplace(id, m_Entities.size());
@@ -388,6 +390,8 @@ void Scene::ReplaceKeepingPersistent(Scene incoming) {
 
     m_Entities = std::move(result);
     RebuildEntityIndex();
+    m_LoadedScenes = std::move(incoming.m_LoadedScenes);
+    m_ActiveSceneId = std::move(incoming.m_ActiveSceneId);
     m_Layers = std::move(layers);
     m_PostProcess = incoming.m_PostProcess;
     m_NextId = nextId;
@@ -396,6 +400,195 @@ void Scene::ReplaceKeepingPersistent(Scene incoming) {
     }
     m_Pointer = {};
     m_ParticlePools.clear();
+}
+
+void Scene::SetPrimaryScene(std::string id, std::string name, std::filesystem::path path) {
+    const std::string oldPrimary = m_LoadedScenes.empty() ? std::string{} : m_LoadedScenes.front().id;
+    for (Entity& entity : m_Entities) {
+        if (entity.sceneId.empty() || entity.sceneId == oldPrimary) {
+            entity.sceneId = id;
+        }
+    }
+    if (m_LoadedScenes.empty()) {
+        m_LoadedScenes.push_back(LoadedScene{id, std::move(name), std::move(path)});
+    } else {
+        m_LoadedScenes.front() = LoadedScene{id, std::move(name), std::move(path)};
+    }
+    if (m_ActiveSceneId.empty() || m_ActiveSceneId == oldPrimary) {
+        m_ActiveSceneId = std::move(id);
+    }
+}
+
+bool Scene::LoadAdditive(Scene incoming, std::string id, std::string name, std::filesystem::path path) {
+    if (id.empty() || IsSceneLoaded(id)) {
+        return false;
+    }
+    if (m_LoadedScenes.empty()) {
+        m_LoadedScenes.push_back(LoadedScene{"", "Main Scene", {}});
+    }
+
+    EntityId nextId = m_NextId;
+    if (nextId == kNullEntity) {
+        nextId = 1;
+    }
+    std::unordered_map<EntityId, EntityId> remap;
+    remap.reserve(incoming.m_Entities.size());
+    for (const Entity& entity : incoming.m_Entities) {
+        remap.emplace(entity.id, nextId++);
+    }
+
+    m_Entities.reserve(m_Entities.size() + incoming.m_Entities.size());
+    for (Entity& entity : incoming.m_Entities) {
+        const auto it = remap.find(entity.id);
+        if (it == remap.end()) {
+            continue;
+        }
+        entity.id = it->second;
+        entity.sceneId = id;
+        if (entity.parent != kNullEntity) {
+            const auto pit = remap.find(entity.parent);
+            entity.parent = pit != remap.end() ? pit->second : kNullEntity;
+        }
+        if (entity.camera2D && entity.camera2D->followTarget != kNullEntity) {
+            const auto fit = remap.find(entity.camera2D->followTarget);
+            entity.camera2D->followTarget = fit != remap.end() ? fit->second : kNullEntity;
+        }
+        const auto remapField = [&](auto& self, ScriptField& field) -> void {
+            if (field.type == ScriptFieldType::Entity) {
+                if (field.entity == kNullEntity) {
+                    return;
+                }
+                const auto fit = remap.find(field.entity);
+                field.entity = fit != remap.end() ? fit->second : kNullEntity;
+                return;
+            }
+            if (field.type == ScriptFieldType::Vector) {
+                for (ScriptField& element : field.elements) {
+                    self(self, element);
+                }
+            }
+        };
+        for (ScriptComponent& script : entity.scripts) {
+            for (ScriptField& field : script.fields) {
+                remapField(remapField, field);
+            }
+        }
+        m_Entities.push_back(std::move(entity));
+    }
+
+    for (const SortingLayer& layer : incoming.m_Layers) {
+        if (!layer.name.empty() && LayerByName(m_Layers, layer.name) < 0) {
+            m_Layers.push_back(layer);
+        }
+    }
+
+    m_NextId = nextId;
+    m_LoadedScenes.push_back(LoadedScene{std::move(id), std::move(name), std::move(path)});
+    RebuildEntityIndex();
+    return true;
+}
+
+bool Scene::UnloadScene(std::string_view id) {
+    const auto slotIt = std::find_if(
+        m_LoadedScenes.begin(),
+        m_LoadedScenes.end(),
+        [&](const LoadedScene& slot) { return slot.id == id; });
+    if (slotIt == m_LoadedScenes.end()) {
+        return false;
+    }
+
+    // Persistent entities and their descendants survive unload.
+    std::vector<EntityId> keepList;
+    for (const Entity& entity : m_Entities) {
+        if (entity.persistent) {
+            CollectDescendants(entity.id, keepList);
+        }
+    }
+    std::unordered_set<EntityId> keepSet(keepList.begin(), keepList.end());
+
+    std::unordered_set<EntityId> removed;
+    for (const Entity& entity : m_Entities) {
+        if (entity.sceneId == id && !keepSet.contains(entity.id)) {
+            removed.insert(entity.id);
+        }
+    }
+
+    m_Entities.erase(
+        std::remove_if(
+            m_Entities.begin(),
+            m_Entities.end(),
+            [&](const Entity& entity) { return removed.contains(entity.id); }),
+        m_Entities.end());
+
+    m_LoadedScenes.erase(slotIt);
+    const std::string fallbackId = m_LoadedScenes.empty() ? std::string{} : m_LoadedScenes.front().id;
+    for (Entity& entity : m_Entities) {
+        if (removed.contains(entity.parent)) {
+            entity.parent = kNullEntity;
+        }
+        if (entity.sceneId == id) {
+            entity.sceneId = fallbackId;
+        }
+    }
+    if (m_ActiveSceneId == id) {
+        m_ActiveSceneId = fallbackId;
+    }
+    RebuildEntityIndex();
+    return true;
+}
+
+bool Scene::SetActiveScene(std::string_view id) {
+    if (!IsSceneLoaded(id)) {
+        return false;
+    }
+    m_ActiveSceneId = std::string(id);
+    return true;
+}
+
+bool Scene::IsSceneLoaded(std::string_view id) const {
+    return std::any_of(
+        m_LoadedScenes.begin(),
+        m_LoadedScenes.end(),
+        [&](const LoadedScene& slot) { return slot.id == id; });
+}
+
+bool Scene::MoveEntityToScene(EntityId id, std::string_view targetSceneId) {
+    Entity* root = Find(id);
+    if (root == nullptr) {
+        return false;
+    }
+    if (root->parent != kNullEntity) {
+        const Entity* parent = Find(root->parent);
+        if (parent == nullptr || parent->sceneId != targetSceneId) {
+            root->parent = kNullEntity;
+        }
+    }
+    std::vector<EntityId> subtree;
+    CollectDescendants(id, subtree);
+    for (EntityId memberId : subtree) {
+        if (Entity* member = Find(memberId)) {
+            member->sceneId = std::string(targetSceneId);
+        }
+    }
+    return true;
+}
+
+Scene Scene::ExtractSubScene(std::string_view id) const {
+    Scene out;
+    const bool isPrimary = !m_LoadedScenes.empty() && m_LoadedScenes.front().id == id;
+    std::vector<Entity> copied;
+    for (const Entity& entity : m_Entities) {
+        if (entity.sceneId == id || (isPrimary && entity.sceneId.empty())) {
+            copied.push_back(entity);
+        }
+    }
+    out.Reset(std::move(copied), m_NextId);
+    out.SetLayers(m_Layers);
+    out.SetPhysics2D(m_Physics2D);
+    out.SetPhysics3D(m_Physics3D);
+    out.SetLighting2D(m_Lighting2D);
+    out.SetPostProcess(m_PostProcess);
+    return out;
 }
 
 

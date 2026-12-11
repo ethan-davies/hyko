@@ -260,6 +260,9 @@ AssetType DetectAssetType(const std::filesystem::path& assetPath) {
     if (ext == ".ttf" || ext == ".otf") {
         return AssetType::Font;
     }
+    if (ext == ".asset") {
+        return AssetType::DataAsset;
+    }
     return AssetType::Unknown;
 }
 
@@ -281,6 +284,8 @@ const char* AssetTypeName(AssetType type) {
             return "scene";
         case AssetType::Font:
             return "font";
+        case AssetType::DataAsset:
+            return "data_asset";
         case AssetType::Unknown:
         default:
             return "other";
@@ -296,6 +301,7 @@ AssetType AssetTypeFromName(std::string_view name) {
     if (name == "prefab") return AssetType::Prefab;
     if (name == "scene") return AssetType::Scene;
     if (name == "font") return AssetType::Font;
+    if (name == "data_asset") return AssetType::DataAsset;
     return AssetType::Unknown;
 }
 

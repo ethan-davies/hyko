@@ -335,6 +335,7 @@ enum class AssetKind : int {
     Prefab = 3,
     Sound = 4,
     Scene = 5,
+    DataAsset = 6,
 };
 
 struct AssetRef {
@@ -343,6 +344,23 @@ struct AssetRef {
 
     bool operator==(const AssetRef&) const = default;
 };
+
+template <typename T>
+struct DataAssetRef {
+    using asset_type = T;
+    std::string path;
+
+    bool Empty() const { return path.empty(); }
+    bool operator==(const DataAssetRef&) const = default;
+};
+
+namespace detail {
+template <typename T>
+struct IsDataAssetRef : std::false_type {};
+
+template <typename T>
+struct IsDataAssetRef<DataAssetRef<T>> : std::true_type {};
+}  // namespace detail
 
 enum class Ease : int {
     Linear = 0,
@@ -782,6 +800,20 @@ struct HykoHost {
     int (*cursorVisible)(void* user) = nullptr;
     void (*setCursorLocked)(void* user, int locked) = nullptr;
     int (*cursorLocked)(void* user) = nullptr;
+    // Additive scene loading, persistence queries, and data assets. Appended so older hosts leave these null.
+    int (*loadSceneAdditive)(void* user, const char* id) = nullptr;
+    int (*unloadScene)(void* user, const char* id) = nullptr;
+    int (*loadedSceneCount)(void* user) = nullptr;
+    const char* (*loadedSceneAt)(void* user, int index) = nullptr;
+    int (*isSceneLoaded)(void* user, const char* id) = nullptr;
+    int (*isPersistent)(void* user, EntityId id) = nullptr;
+    int (*loadDataAsset)(
+        void* user,
+        const char* id,
+        const char* expectedType,
+        void* object,
+        const struct HykoFieldDesc* fields,
+        int fieldCount) = nullptr;
 };
 
 struct HykoContact2D {
@@ -840,12 +872,21 @@ struct HykoBehaviorDesc {
         nullptr;
 };
 
+struct HykoDataAssetDesc {
+    const char* name = nullptr;
+    void* (*create)() = nullptr;
+    void (*destroy)(void*) = nullptr;
+    const HykoFieldDesc* fields = nullptr;
+    int fieldCount = 0;
+};
+
 struct HykoRegisterApi {
     void* user = nullptr;
     void (*add)(void* user, const HykoBehaviorDesc* desc) = nullptr;
     // When set, exporters pass `sizeof(HykoBehaviorDesc)` and the host copies only those bytes.
     // Libraries built before a callback existed then leave the new function pointer null.
     void (*addSized)(void* user, const HykoBehaviorDesc* desc, int bytes) = nullptr;
+    void (*addDataAsset)(void* user, const HykoDataAssetDesc* desc) = nullptr;
 };
 
 struct PointerState {
@@ -1023,6 +1064,25 @@ public:
     std::string SceneLoadStatus() const;
     // Marks an entity to persist across runtime scene switches.
     void DontDestroy(EntityId id) const;
+    void DontDestroyOnLoad(EntityId id) const { DontDestroy(id); }
+    bool IsPersistent(EntityId id) const;
+    // Additive multi-scene loading and unloading.
+    bool LoadSceneAdditive(std::string_view id) const;
+    bool UnloadScene(std::string_view id) const;
+    int LoadedSceneCount() const;
+    std::string LoadedSceneAt(int index) const;
+    bool IsSceneLoaded(std::string_view id) const;
+    // Loads a reflected HYKO_DATA_ASSET from a `.asset` file by GUID or relative path.
+    template <typename T>
+    bool LoadDataAsset(std::string_view id, T& out) const;
+    template <typename T>
+    bool LoadDataAsset(const DataAssetRef<T>& ref, T& out) const {
+        return LoadDataAsset<T>(ref.path, out);
+    }
+    template <typename T>
+    bool LoadDataAsset(const AssetRef& ref, T& out) const {
+        return LoadDataAsset<T>(ref.path, out);
+    }
 
     void SetProgressBool(std::string_view key, bool value) const;
     void SetProgressInt(std::string_view key, int value) const;
@@ -1873,7 +1933,7 @@ constexpr int FieldTypeOf() {
         return HykoFieldVec3;
     } else if constexpr (std::is_same_v<M, Color>) {
         return HykoFieldColor;
-    } else if constexpr (std::is_same_v<M, AssetRef>) {
+    } else if constexpr (std::is_same_v<M, AssetRef> || IsDataAssetRef<M>::value) {
         return HykoFieldAsset;
     } else if constexpr (std::is_enum_v<M>) {
         static_assert(IsReflectedEnum<M>::value, "Declare enums with HYKO_ENUM before using them as a HYKO_FIELD");
@@ -1920,6 +1980,9 @@ void AppendElement(std::string& out, const T& value) {
     } else if constexpr (std::is_same_v<T, AssetRef>) {
         AppendI32(out, static_cast<std::int32_t>(value.kind));
         AppendString(out, value.path);
+    } else if constexpr (IsDataAssetRef<T>::value) {
+        AppendI32(out, static_cast<std::int32_t>(AssetKind::DataAsset));
+        AppendString(out, value.path);
     } else if constexpr (std::is_enum_v<T>) {
         AppendI32(out, static_cast<std::int32_t>(value));
     }
@@ -1951,6 +2014,9 @@ bool ReadElement(ByteReader& reader, T& value) {
         value = reader.U64();
     } else if constexpr (std::is_same_v<T, AssetRef>) {
         value.kind = static_cast<AssetKind>(reader.I32());
+        value.path = reader.String();
+    } else if constexpr (IsDataAssetRef<T>::value) {
+        (void)reader.I32();
         value.path = reader.String();
     } else if constexpr (std::is_enum_v<T>) {
         value = static_cast<T>(reader.I32());
@@ -1985,6 +2051,9 @@ void StoreMember(HykoValue* out, const M& value) {
         out->w = value.a;
     } else if constexpr (std::is_same_v<M, AssetRef>) {
         out->extra = static_cast<int>(value.kind);
+        out->string = value.path.c_str();
+    } else if constexpr (IsDataAssetRef<M>::value) {
+        out->extra = static_cast<int>(AssetKind::DataAsset);
         out->string = value.path.c_str();
     } else if constexpr (IsReflectedEnum<M>::value) {
         out->integer = static_cast<int>(value);
@@ -2037,6 +2106,8 @@ bool LoadMember(const HykoValue* in, M& value) {
         value.a = in->w;
     } else if constexpr (std::is_same_v<M, AssetRef>) {
         value.kind = static_cast<AssetKind>(in->extra);
+        value.path = in->string != nullptr ? in->string : "";
+    } else if constexpr (IsDataAssetRef<M>::value) {
         value.path = in->string != nullptr ? in->string : "";
     } else if constexpr (IsReflectedEnum<M>::value) {
         value = static_cast<M>(in->integer);
@@ -2129,6 +2200,36 @@ void RegisterBehavior(const char* name, std::initializer_list<HykoFieldDesc> fie
     RegisteredBehaviors().push_back(desc);
 }
 
+inline std::vector<HykoDataAssetDesc>& RegisteredDataAssets() {
+    static std::vector<HykoDataAssetDesc> assets;
+    return assets;
+}
+
+template <typename T>
+HykoDataAssetDesc*& DataAssetDescSlot() {
+    static HykoDataAssetDesc* slot = nullptr;
+    return slot;
+}
+
+template <typename T>
+const HykoDataAssetDesc* DataAssetDescFor() {
+    return DataAssetDescSlot<T>();
+}
+
+template <typename T>
+void RegisterDataAsset(const char* name, std::initializer_list<HykoFieldDesc> fields) {
+    std::vector<HykoFieldDesc>& stored = FieldStorage().emplace_back(fields.begin(), fields.end());
+    HykoDataAssetDesc desc;
+    desc.name = name;
+    desc.create = &CreateBehavior<T>;
+    desc.destroy = &DestroyBehavior<T>;
+    desc.fields = stored.empty() ? nullptr : stored.data();
+    desc.fieldCount = static_cast<int>(stored.size());
+    RegisteredDataAssets().push_back(desc);
+    static HykoDataAssetDesc persistentDesc = desc;
+    DataAssetDescSlot<T>() = &persistentDesc;
+}
+
 inline void ExportBehaviors(HykoRegisterApi* api) {
     if (api == nullptr) {
         return;
@@ -2138,6 +2239,11 @@ inline void ExportBehaviors(HykoRegisterApi* api) {
             api->addSized(api->user, &desc, static_cast<int>(sizeof(desc)));
         } else if (api->add != nullptr) {
             api->add(api->user, &desc);
+        }
+    }
+    if (api->addDataAsset != nullptr) {
+        for (const HykoDataAssetDesc& desc : RegisteredDataAssets()) {
+            api->addDataAsset(api->user, &desc);
         }
     }
 }
@@ -2469,6 +2575,65 @@ inline void Context::DontDestroy(EntityId id) const {
         return;
     }
     m_Host->dontDestroy(m_Host->user, id);
+}
+
+inline bool Context::IsPersistent(EntityId id) const {
+    if (m_Host == nullptr || m_Host->isPersistent == nullptr) {
+        return false;
+    }
+    return m_Host->isPersistent(m_Host->user, id) != 0;
+}
+
+inline bool Context::LoadSceneAdditive(std::string_view id) const {
+    if (m_Host == nullptr || m_Host->loadSceneAdditive == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(id);
+    return m_Host->loadSceneAdditive(m_Host->user, text.c_str()) != 0;
+}
+
+inline bool Context::UnloadScene(std::string_view id) const {
+    if (m_Host == nullptr || m_Host->unloadScene == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(id);
+    return m_Host->unloadScene(m_Host->user, text.c_str()) != 0;
+}
+
+inline int Context::LoadedSceneCount() const {
+    if (m_Host == nullptr || m_Host->loadedSceneCount == nullptr) {
+        return 0;
+    }
+    return m_Host->loadedSceneCount(m_Host->user);
+}
+
+inline std::string Context::LoadedSceneAt(int index) const {
+    if (m_Host == nullptr || m_Host->loadedSceneAt == nullptr) {
+        return {};
+    }
+    const char* text = m_Host->loadedSceneAt(m_Host->user, index);
+    return text != nullptr ? std::string(text) : std::string();
+}
+
+inline bool Context::IsSceneLoaded(std::string_view id) const {
+    if (m_Host == nullptr || m_Host->isSceneLoaded == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(id);
+    return m_Host->isSceneLoaded(m_Host->user, text.c_str()) != 0;
+}
+
+template <typename T>
+inline bool Context::LoadDataAsset(std::string_view id, T& out) const {
+    if (m_Host == nullptr || m_Host->loadDataAsset == nullptr || id.empty()) {
+        return false;
+    }
+    const HykoDataAssetDesc* desc = detail::DataAssetDescFor<T>();
+    if (desc == nullptr || desc->name == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(id);
+    return m_Host->loadDataAsset(m_Host->user, text.c_str(), desc->name, &out, desc->fields, desc->fieldCount) != 0;
 }
 
 inline void Context::SetProgressBool(std::string_view key, bool value) const {
@@ -3998,6 +4163,14 @@ inline void Context::Cancel(TimerId id) const {
         using self_type = Type; \
         static_cast<void>(sizeof(self_type)); \
         hyko::detail::RegisterBehavior<Type>(#Type, {__VA_ARGS__}); \
+        return true; \
+    }()
+
+#define HYKO_DATA_ASSET(Type, ...) \
+    [[maybe_unused]] static const bool hyko_data_asset_##Type##_registered = [] { \
+        using self_type = Type; \
+        static_cast<void>(sizeof(self_type)); \
+        hyko::detail::RegisterDataAsset<Type>(#Type, {__VA_ARGS__}); \
         return true; \
     }()
 

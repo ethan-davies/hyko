@@ -4,6 +4,7 @@
 
 #include "hyko/ActionMap.h"
 #include "hyko/AudioEngine.h"
+#include "hyko/DataAsset.h"
 #include "hyko/Log.h"
 #include "hyko/SceneSerializer.h"
 #include "hyko/PhysicsWorld.h"
@@ -24,8 +25,50 @@ int ScriptRuntime::Impl::LoadScene(const char* id) {
     if (!playing || services.scene == nullptr || id == nullptr || id[0] == '\0') {
         return 0;
     }
-    pendingSceneSwitches.emplace_back(id);
+    pendingSceneSwitches.push_back(PendingSceneOp{PendingSceneOp::Kind::Replace, id});
     return 1;
+}
+
+int ScriptRuntime::Impl::LoadSceneAdditive(const char* id) {
+    if (!playing || services.scene == nullptr || id == nullptr || id[0] == '\0') {
+        return 0;
+    }
+    pendingSceneSwitches.push_back(PendingSceneOp{PendingSceneOp::Kind::Additive, id});
+    return 1;
+}
+
+int ScriptRuntime::Impl::UnloadScene(const char* id) {
+    if (!playing || services.scene == nullptr || id == nullptr || id[0] == '\0') {
+        return 0;
+    }
+    pendingSceneSwitches.push_back(PendingSceneOp{PendingSceneOp::Kind::Unload, id});
+    return 1;
+}
+
+int ScriptRuntime::Impl::LoadedSceneCount() const {
+    if (services.scene == nullptr) {
+        return 0;
+    }
+    return static_cast<int>(services.scene->LoadedScenes().size());
+}
+
+const char* ScriptRuntime::Impl::LoadedSceneAt(int index) {
+    scratch.clear();
+    if (services.scene != nullptr && index >= 0) {
+        const auto& scenes = services.scene->LoadedScenes();
+        const auto idx = static_cast<std::size_t>(index);
+        if (idx < scenes.size()) {
+            scratch = scenes[idx].id;
+        }
+    }
+    return scratch.c_str();
+}
+
+int ScriptRuntime::Impl::IsSceneLoaded(const char* id) const {
+    if (services.scene == nullptr || id == nullptr || id[0] == '\0') {
+        return 0;
+    }
+    return services.scene->IsSceneLoaded(id) ? 1 : 0;
 }
 
 void ScriptRuntime::Impl::DontDestroy(EntityId id) {
@@ -33,6 +76,49 @@ void ScriptRuntime::Impl::DontDestroy(EntityId id) {
         return;
     }
     (void)services.scene->SetPersistent(id, true);
+}
+
+int ScriptRuntime::Impl::IsPersistent(EntityId id) const {
+    if (services.scene == nullptr || id == kNullEntity) {
+        return 0;
+    }
+    const Entity* entity = services.scene->Find(id);
+    return entity != nullptr && entity->persistent ? 1 : 0;
+}
+
+int ScriptRuntime::Impl::LoadDataAsset(
+    const char* id,
+    const char* expectedType,
+    void* object,
+    const HykoFieldDesc* fields,
+    int fieldCount) {
+    if (id == nullptr || id[0] == '\0' || object == nullptr) {
+        return 0;
+    }
+    const std::filesystem::path resolved = ResolveAssetPath(id);
+    DataAssetDocument doc;
+    if (!LoadDataAssetFile(resolved, doc)) {
+        return 0;
+    }
+    if (expectedType != nullptr && expectedType[0] != '\0' && doc.type != expectedType) {
+        return 0;
+    }
+    if (fields != nullptr && fieldCount > 0) {
+        for (int i = 0; i < fieldCount; ++i) {
+            const HykoFieldDesc& desc = fields[i];
+            if (desc.name == nullptr || desc.set == nullptr) {
+                continue;
+            }
+            for (const ScriptField& stored : doc.fields) {
+                if (stored.name == desc.name && static_cast<int>(stored.type) == desc.type) {
+                    const HykoValue value = ToValue(stored);
+                    desc.set(object, &value);
+                    break;
+                }
+            }
+        }
+    }
+    return 1;
 }
 
 SceneAssetLookup ScriptRuntime::Impl::MakeLookup(bool includeAudioAndPaths) const {
@@ -122,13 +208,64 @@ std::size_t ScriptRuntime::Impl::ApplySceneSwitches(std::size_t maxLoads, glm::v
     const SceneAssetLookup assets = MakeLookup(false);
 
     while (applied < maxLoads && !pendingSceneSwitches.empty()) {
-        const std::string id = std::move(pendingSceneSwitches.front());
+        const PendingSceneOp op = std::move(pendingSceneSwitches.front());
         pendingSceneSwitches.erase(pendingSceneSwitches.begin());
-        if (!services.resolve || id.empty()) {
+        if (op.id.empty()) {
             continue;
         }
-        if (InstallIncoming(services.resolve(id), assets, clearColor)) {
-            ++applied;
+        if (op.kind == PendingSceneOp::Kind::Replace) {
+            if (!services.resolve) {
+                continue;
+            }
+            if (InstallIncoming(services.resolve(op.id), assets, clearColor)) {
+                ++applied;
+            }
+        } else if (op.kind == PendingSceneOp::Kind::Additive) {
+            if (!services.resolve) {
+                continue;
+            }
+            const std::filesystem::path path = services.resolve(op.id);
+            Scene incoming;
+            glm::vec4 incomingClear = clearColor;
+            if (!path.empty() && hyko::LoadScene(incoming, path, assets, incomingClear)) {
+                const std::string displayName = path.stem().string();
+                if (services.scene->LoadAdditive(std::move(incoming), op.id, displayName, path)) {
+                    CreateMissing();
+                    Flush();
+                    ++applied;
+                }
+            }
+        } else if (op.kind == PendingSceneOp::Kind::Unload) {
+            if (services.scene->UnloadScene(op.id)) {
+                if (!instances.empty()) {
+                    std::vector<LiveInstance> doomed;
+                    std::vector<EntityId> removedEntities;
+                    for (auto it = instances.begin(); it != instances.end();) {
+                        const Entity* sceneEntity = services.scene->Find(it->entity);
+                        if (sceneEntity != nullptr && FindScript(*sceneEntity, it->behavior) != nullptr) {
+                            ++it;
+                            continue;
+                        }
+                        removedEntities.push_back(it->entity);
+                        doomed.push_back(*it);
+                        it = instances.erase(it);
+                    }
+                    for (EntityId entity : removedEntities) {
+                        ForgetOverlaps(entity);
+                        if (services.physics != nullptr) {
+                            services.physics->Forget(entity);
+                        }
+                        if (services.physics3D != nullptr) {
+                            services.physics3D->Forget(entity);
+                        }
+                    }
+                    if (!doomed.empty()) {
+                        Release(std::move(doomed), true);
+                    }
+                }
+                Flush();
+                ++applied;
+            }
         }
     }
 

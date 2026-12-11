@@ -54,6 +54,14 @@ struct FieldRecord {
     void (*set)(void*, const HykoValue*) = nullptr;
 };
 
+struct DataAssetRecord {
+    std::string name;
+    bool fromLibrary = false;
+    void* (*create)() = nullptr;
+    void (*destroy)(void*) = nullptr;
+    std::vector<FieldRecord> fields;
+};
+
 struct BehaviorRecord {
     std::string name;
     bool fromLibrary = false;
@@ -104,6 +112,32 @@ inline Pair MakePair(EntityId first, EntityId second) {
         std::swap(first, second);
     }
     return Pair{first, second};
+}
+
+inline std::unique_ptr<DataAssetRecord> MakeDataAssetRecord(const HykoDataAssetDesc& desc, bool fromLibrary) {
+    if (desc.name == nullptr || desc.name[0] == '\0' || desc.create == nullptr || desc.destroy == nullptr) {
+        return nullptr;
+    }
+    auto record = std::make_unique<DataAssetRecord>();
+    record->name = desc.name;
+    record->fromLibrary = fromLibrary;
+    record->create = desc.create;
+    record->destroy = desc.destroy;
+    const int count = std::max(0, desc.fieldCount);
+    if (desc.fields != nullptr) {
+        for (int index = 0; index < count; ++index) {
+            const HykoFieldDesc& field = desc.fields[index];
+            FieldRecord stored;
+            stored.name = field.name != nullptr ? field.name : "";
+            stored.type = field.type;
+            stored.get = field.get;
+            stored.set = field.set;
+            if (!stored.name.empty() && stored.get != nullptr && stored.set != nullptr) {
+                record->fields.push_back(std::move(stored));
+            }
+        }
+    }
+    return record;
 }
 
 inline std::unique_ptr<BehaviorRecord> MakeRecord(const HykoBehaviorDesc& desc, bool fromLibrary) {
@@ -521,17 +555,24 @@ struct ScriptRuntime::Impl {
     Services services;
     std::vector<std::unique_ptr<BehaviorRecord>> behaviors;
     std::vector<std::string> names;
+    std::vector<std::unique_ptr<DataAssetRecord>> dataAssets;
+    std::vector<std::string> dataAssetNames;
     std::vector<LiveInstance> instances;
     std::unordered_set<Pair, PairHash> overlaps;
     struct QueuedEvent {
         std::string name;
         std::string payload;
     };
+    struct PendingSceneOp {
+        enum class Kind { Replace, Additive, Unload };
+        Kind kind = Kind::Replace;
+        std::string id;
+    };
 
     std::vector<EntityId> pendingDestroy;
     std::vector<QueuedEvent> pendingEvents;
     std::unordered_set<std::string> missing;
-    std::vector<std::string> pendingSceneSwitches;
+    std::vector<PendingSceneOp> pendingSceneSwitches;
     std::string scratch;
     Progress progress;
     void* module = nullptr;
@@ -555,7 +596,9 @@ struct ScriptRuntime::Impl {
     void BuildHost();
     void RebuildNames();
     const BehaviorRecord* FindRecord(std::string_view name) const;
+    const DataAssetRecord* FindDataAssetRecord(std::string_view name) const;
     void AddRecord(const HykoBehaviorDesc& desc, bool fromLibrary);
+    void AddDataAssetRecord(const HykoDataAssetDesc& desc, bool fromLibrary);
     void EraseLibraryRecords();
     bool OpenLibrary(const std::filesystem::path& source);
     void CloseLibrary();
@@ -584,6 +627,18 @@ struct ScriptRuntime::Impl {
 
     void WriteLog(int level, const char* message);
     int LoadScene(const char* id);
+    int LoadSceneAdditive(const char* id);
+    int UnloadScene(const char* id);
+    int LoadedSceneCount() const;
+    const char* LoadedSceneAt(int index);
+    int IsSceneLoaded(const char* id) const;
+    int IsPersistent(EntityId id) const;
+    int LoadDataAsset(
+        const char* id,
+        const char* expectedType,
+        void* object,
+        const HykoFieldDesc* fields,
+        int fieldCount);
     int LoadSceneAsync(const char* id);
     bool PumpAsyncSceneLoad(glm::vec4& clearColor);
     void NotifySceneLoad(float progress, const std::string& status);

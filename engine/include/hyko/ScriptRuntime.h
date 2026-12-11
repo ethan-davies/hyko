@@ -61,6 +61,7 @@ public:
 
     // In-process behaviors, used by tests. A loaded library does not replace these.
     void Register(const HykoBehaviorDesc& desc);
+    void RegisterDataAsset(const HykoDataAssetDesc& desc);
 
     // Copies the library to a temp name, then loads that copy.
     // While playing, reflected fields are kept and OnStart runs again.
@@ -105,6 +106,10 @@ public:
     bool FillDefaults(ScriptComponent& component) const;
     // Adds missing reflected fields and drops ones the behavior no longer has.
     void MergeFields(ScriptComponent& component) const;
+    const std::vector<std::string>& DataAssetNames() const;
+    bool HasDataAsset(std::string_view name) const;
+    bool FillDataAssetDefaults(std::string_view type, std::vector<ScriptField>& fields) const;
+    void MergeDataAssetFields(std::string_view type, std::vector<ScriptField>& fields) const;
     void PushFields(EntityId id);
     void PullFields(EntityId id);
     // OnDestroy for that behavior, without removing the component or the entity.

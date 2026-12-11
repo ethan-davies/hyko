@@ -20,6 +20,7 @@ enum class AssetType {
     Prefab,
     Scene,
     Font,
+    DataAsset,
 };
 
 enum class TextureFilterMode {

@@ -1,6 +1,7 @@
 #include "Editor.h"
 
 #include "EditorUtil.h"
+#include "hyko/DataAsset.h"
 #include "tools/NativeFileDialog.h"
 
 #include "hyko/Log.h"
@@ -334,6 +335,32 @@ void Editor::DrawContentBrowser() {
         }
         if (ImGui::MenuItem("New Sprite")) {
             CreateContentSprite(m_ContentDir);
+        }
+        if (ImGui::BeginMenu("New Data Asset")) {
+            const auto& types = m_Scripts.DataAssetNames();
+            if (types.empty()) {
+                ImGui::TextDisabled("No HYKO_DATA_ASSET types registered");
+            } else {
+                for (const std::string& typeName : types) {
+                    if (ImGui::MenuItem(typeName.c_str())) {
+                        std::filesystem::path target = m_ContentDir / (typeName + ".asset");
+                        int suffix = 1;
+                        std::error_code ec;
+                        while (std::filesystem::exists(target, ec) && !ec) {
+                            target = m_ContentDir / (typeName + "_" + std::to_string(suffix++) + ".asset");
+                        }
+                        hyko::DataAssetDocument doc;
+                        doc.type = typeName;
+                        m_Scripts.FillDataAssetDefaults(typeName, doc.fields);
+                        if (hyko::SaveDataAssetFile(target, doc)) {
+                            m_AssetDb.RegisterAsset(target, true);
+                            m_SelectedContent = target;
+                            ClearSelection();
+                        }
+                    }
+                }
+            }
+            ImGui::EndMenu();
         }
         if (ImGui::MenuItem("Refresh")) {
             std::error_code selectedError;

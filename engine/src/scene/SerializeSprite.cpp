@@ -328,6 +328,8 @@ const char* AssetKindName(int kind) {
         return "sound";
     case AssetKind::Scene:
         return "scene";
+    case AssetKind::DataAsset:
+        return "data_asset";
     }
     return "sprite";
 }

@@ -1,6 +1,7 @@
 #include "Editor.h"
 
 #include "EditorUtil.h"
+#include "hyko/DataAsset.h"
 
 #include "tools/NativeFileDialog.h"
 
@@ -39,6 +40,8 @@ const char* AssetKindLabel(int kind) {
         return "Sound";
     case hyko::AssetKind::Scene:
         return "Scene";
+    case hyko::AssetKind::DataAsset:
+        return "DataAsset";
     }
     return "Asset";
 }
@@ -57,6 +60,8 @@ bool AssetPathMatches(int kind, const std::filesystem::path& path) {
         return IsSoundPath(path);
     case hyko::AssetKind::Scene:
         return IsScenePath(path);
+    case hyko::AssetKind::DataAsset:
+        return LowerExtension(path) == ".asset";
     }
     return false;
 }
@@ -541,6 +546,33 @@ void Editor::DrawProperties() {
                     m_Resources.ReloadAsset(m_SelectedContent);
                 }
             }
+
+            if (s_EditedMeta.type == hyko::AssetType::DataAsset) {
+                static std::filesystem::path s_InspectedDataPath;
+                static hyko::DataAssetDocument s_InspectedDataDoc;
+                if (s_InspectedDataPath != m_SelectedContent) {
+                    s_InspectedDataPath = m_SelectedContent;
+                    s_InspectedDataDoc = {};
+                    hyko::LoadDataAssetFile(m_SelectedContent, s_InspectedDataDoc);
+                }
+                if (!s_InspectedDataDoc.type.empty()) {
+                    m_Scripts.MergeDataAssetFields(s_InspectedDataDoc.type, s_InspectedDataDoc.fields);
+                    ImGui::Spacing();
+                    ImGui::SeparatorText(("DataAsset: " + s_InspectedDataDoc.type).c_str());
+                    bool dataChanged = false;
+                    for (std::size_t idx = 0; idx < s_InspectedDataDoc.fields.size(); ++idx) {
+                        ImGui::PushID(static_cast<int>(idx));
+                        hyko::ScriptField& field = s_InspectedDataDoc.fields[idx];
+                        if (EditScriptField(field, field.name.c_str(), field.enumNames.empty() ? nullptr : &field.enumNames)) {
+                            dataChanged = true;
+                        }
+                        ImGui::PopID();
+                    }
+                    if (dataChanged) {
+                        hyko::SaveDataAssetFile(m_SelectedContent, s_InspectedDataDoc);
+                    }
+                }
+            }
         } else {
             ImGui::SeparatorText("Entity");
             ImGui::TextUnformatted("No entity selected");
@@ -574,6 +606,10 @@ void Editor::DrawProperties() {
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::InputText("##tag", tagBuffer, sizeof(tagBuffer))) {
             m_Scene.SetTag(entity->id, tagBuffer);
+        }
+        bool persistent = entity->persistent;
+        if (ImGui::Checkbox("Persistent (DontDestroyOnLoad)", &persistent)) {
+            m_Scene.SetPersistent(entity->id, persistent);
         }
 
         DrawPrefabLink(entity->id);

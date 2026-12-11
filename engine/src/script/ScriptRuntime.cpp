@@ -90,6 +90,15 @@ void ScriptRuntime::Impl::BuildHost() {
     host.sceneLoadProgress = [](void* user) { return static_cast<Impl*>(user)->SceneLoadProgress(); };
     host.sceneLoadStatus = [](void* user) { return static_cast<Impl*>(user)->SceneLoadStatus(); };
     host.dontDestroy = [](void* user, EntityId id) { static_cast<Impl*>(user)->DontDestroy(id); };
+    host.loadSceneAdditive = [](void* user, const char* id) { return static_cast<Impl*>(user)->LoadSceneAdditive(id); };
+    host.unloadScene = [](void* user, const char* id) { return static_cast<Impl*>(user)->UnloadScene(id); };
+    host.loadedSceneCount = [](void* user) { return static_cast<Impl*>(user)->LoadedSceneCount(); };
+    host.loadedSceneAt = [](void* user, int index) { return static_cast<Impl*>(user)->LoadedSceneAt(index); };
+    host.isSceneLoaded = [](void* user, const char* id) { return static_cast<Impl*>(user)->IsSceneLoaded(id); };
+    host.isPersistent = [](void* user, EntityId id) { return static_cast<Impl*>(user)->IsPersistent(id); };
+    host.loadDataAsset = [](void* user, const char* id, const char* expectedType, void* object, const HykoFieldDesc* fields, int fieldCount) {
+        return static_cast<Impl*>(user)->LoadDataAsset(id, expectedType, object, fields, fieldCount);
+    };
     host.setProgressBool = [](void* user, const char* key, int value) { static_cast<Impl*>(user)->SetProgressBool(key, value); };
     host.setProgressInt = [](void* user, const char* key, int value) { static_cast<Impl*>(user)->SetProgressInt(key, value); };
     host.setProgressFloat = [](void* user, const char* key, float value) { static_cast<Impl*>(user)->SetProgressFloat(key, value); };
@@ -703,6 +712,76 @@ void ScriptRuntime::MergeFields(ScriptComponent& component) const {
     }
     if (merged != component.fields) {
         component.fields = std::move(merged);
+    }
+}
+
+void ScriptRuntime::RegisterDataAsset(const HykoDataAssetDesc& desc) {
+    m_Impl->AddDataAssetRecord(desc, false);
+}
+
+const std::vector<std::string>& ScriptRuntime::DataAssetNames() const {
+    return m_Impl->dataAssetNames;
+}
+
+bool ScriptRuntime::HasDataAsset(std::string_view name) const {
+    return m_Impl->FindDataAssetRecord(name) != nullptr;
+}
+
+bool ScriptRuntime::FillDataAssetDefaults(std::string_view type, std::vector<ScriptField>& fields) const {
+    const DataAssetRecord* record = m_Impl->FindDataAssetRecord(type);
+    if (record == nullptr || record->create == nullptr || record->destroy == nullptr) {
+        return false;
+    }
+    void* object = record->create();
+    if (object == nullptr) {
+        return false;
+    }
+    fields.clear();
+    fields.reserve(record->fields.size());
+    for (const FieldRecord& field : record->fields) {
+        if (field.get == nullptr) {
+            continue;
+        }
+        HykoValue value{};
+        field.get(object, &value);
+        value.type = field.type;
+        fields.push_back(FromValue(field.name, value));
+    }
+    record->destroy(object);
+    return true;
+}
+
+void ScriptRuntime::MergeDataAssetFields(std::string_view type, std::vector<ScriptField>& fields) const {
+    std::vector<ScriptField> defaults;
+    if (!FillDataAssetDefaults(type, defaults)) {
+        return;
+    }
+    std::vector<ScriptField> merged;
+    merged.reserve(defaults.size());
+    for (const ScriptField& field : defaults) {
+        const ScriptField* existing = nullptr;
+        for (const ScriptField& candidate : fields) {
+            if (candidate.name == field.name) {
+                existing = &candidate;
+                break;
+            }
+        }
+        const bool sameShape = existing != nullptr && existing->type == field.type &&
+            (field.type != ScriptFieldType::Vector || existing->elementType == field.elementType) &&
+            (field.type != ScriptFieldType::Asset || existing->assetKind == field.assetKind);
+        if (sameShape) {
+            ScriptField kept = *existing;
+            if (kept.type == ScriptFieldType::Enum ||
+                (kept.type == ScriptFieldType::Vector && kept.elementType == static_cast<int>(ScriptFieldType::Enum))) {
+                kept.enumNames = field.enumNames;
+            }
+            merged.push_back(std::move(kept));
+        } else {
+            merged.push_back(field);
+        }
+    }
+    if (merged != fields) {
+        fields = std::move(merged);
     }
 }
 

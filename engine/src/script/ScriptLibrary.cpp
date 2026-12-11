@@ -26,10 +26,24 @@ void ScriptRuntime::Impl::RebuildNames() {
     for (const std::unique_ptr<BehaviorRecord>& record : behaviors) {
         names.push_back(record->name);
     }
+    dataAssetNames.clear();
+    dataAssetNames.reserve(dataAssets.size());
+    for (const std::unique_ptr<DataAssetRecord>& record : dataAssets) {
+        dataAssetNames.push_back(record->name);
+    }
 }
 
 const BehaviorRecord* ScriptRuntime::Impl::FindRecord(std::string_view name) const {
     for (const std::unique_ptr<BehaviorRecord>& record : behaviors) {
+        if (record->name == name) {
+            return record.get();
+        }
+    }
+    return nullptr;
+}
+
+const DataAssetRecord* ScriptRuntime::Impl::FindDataAssetRecord(std::string_view name) const {
+    for (const std::unique_ptr<DataAssetRecord>& record : dataAssets) {
         if (record->name == name) {
             return record.get();
         }
@@ -50,8 +64,20 @@ void ScriptRuntime::Impl::AddRecord(const HykoBehaviorDesc& desc, bool fromLibra
     RebuildNames();
 }
 
+void ScriptRuntime::Impl::AddDataAssetRecord(const HykoDataAssetDesc& desc, bool fromLibrary) {
+    std::unique_ptr<DataAssetRecord> record = MakeDataAssetRecord(desc, fromLibrary);
+    if (record == nullptr) {
+        return;
+    }
+    const std::string name = record->name;
+    std::erase_if(dataAssets, [&](const std::unique_ptr<DataAssetRecord>& existing) { return existing->name == name; });
+    dataAssets.push_back(std::move(record));
+    RebuildNames();
+}
+
 void ScriptRuntime::Impl::EraseLibraryRecords() {
     std::erase_if(behaviors, [](const std::unique_ptr<BehaviorRecord>& record) { return record->fromLibrary; });
+    std::erase_if(dataAssets, [](const std::unique_ptr<DataAssetRecord>& record) { return record->fromLibrary; });
     RebuildNames();
 }
 
@@ -112,7 +138,11 @@ bool ScriptRuntime::Impl::OpenLibrary(const std::filesystem::path& source) {
         return false;
     }
 
-    std::vector<std::unique_ptr<BehaviorRecord>> fresh;
+    struct FreshRegister {
+        std::vector<std::unique_ptr<BehaviorRecord>> behaviors;
+        std::vector<std::unique_ptr<DataAssetRecord>> dataAssets;
+    };
+    FreshRegister fresh;
     HykoRegisterApi api;
     api.user = &fresh;
     // Libraries compiled before OnFixedUpdate only call `add`. Do not read past that layout.
@@ -132,10 +162,10 @@ bool ScriptRuntime::Impl::OpenLibrary(const std::filesystem::path& source) {
         safe.fields = desc->fields;
         safe.fieldCount = desc->fieldCount;
         safe.onEvent = desc->onEvent;
-        auto* list = static_cast<std::vector<std::unique_ptr<BehaviorRecord>>*>(user);
+        auto* reg = static_cast<FreshRegister*>(user);
         std::unique_ptr<BehaviorRecord> record = MakeRecord(safe, true);
         if (record != nullptr) {
-            list->push_back(std::move(record));
+            reg->behaviors.push_back(std::move(record));
         }
     };
     api.addSized = [](void* user, const HykoBehaviorDesc* desc, int bytes) {
@@ -145,20 +175,35 @@ bool ScriptRuntime::Impl::OpenLibrary(const std::filesystem::path& source) {
         HykoBehaviorDesc safe{};
         const int copy = std::min(bytes, static_cast<int>(sizeof(HykoBehaviorDesc)));
         std::memcpy(&safe, desc, static_cast<std::size_t>(copy));
-        auto* list = static_cast<std::vector<std::unique_ptr<BehaviorRecord>>*>(user);
+        auto* reg = static_cast<FreshRegister*>(user);
         std::unique_ptr<BehaviorRecord> record = MakeRecord(safe, true);
         if (record != nullptr) {
-            list->push_back(std::move(record));
+            reg->behaviors.push_back(std::move(record));
+        }
+    };
+    api.addDataAsset = [](void* user, const HykoDataAssetDesc* desc) {
+        if (desc == nullptr) {
+            return;
+        }
+        auto* reg = static_cast<FreshRegister*>(user);
+        std::unique_ptr<DataAssetRecord> record = MakeDataAssetRecord(*desc, true);
+        if (record != nullptr) {
+            reg->dataAssets.push_back(std::move(record));
         }
     };
     reinterpret_cast<void (*)(HykoRegisterApi*)>(symbol)(&api);
 
     EraseLibraryRecords();
     CloseLibrary();
-    for (std::unique_ptr<BehaviorRecord>& record : fresh) {
+    for (std::unique_ptr<BehaviorRecord>& record : fresh.behaviors) {
         const std::string name = record->name;
         std::erase_if(behaviors, [&](const std::unique_ptr<BehaviorRecord>& existing) { return existing->name == name; });
         behaviors.push_back(std::move(record));
+    }
+    for (std::unique_ptr<DataAssetRecord>& record : fresh.dataAssets) {
+        const std::string name = record->name;
+        std::erase_if(dataAssets, [&](const std::unique_ptr<DataAssetRecord>& existing) { return existing->name == name; });
+        dataAssets.push_back(std::move(record));
     }
     module = opened;
     modulePath = staged;

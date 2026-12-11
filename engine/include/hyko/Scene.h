@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
@@ -133,6 +134,14 @@ struct ViewportPointer {
     bool keyRight = false;
 };
 
+struct LoadedScene {
+    std::string id;
+    std::string name;
+    std::filesystem::path path;
+
+    friend bool operator==(const LoadedScene&, const LoadedScene&) = default;
+};
+
 struct Entity {
     EntityId id = kNullEntity;
     EntityId parent = kNullEntity;
@@ -142,6 +151,8 @@ struct Entity {
     // When true, this entity and all of its descendants persist across
     // runtime scene switches.
     bool persistent = false;
+    // Identifies which loaded scene owns this entity (empty means the primary scene).
+    std::string sceneId;
     PrefabLink prefab;
     std::optional<TransformComponent> transform;
     std::optional<SpriteComponent> sprite;
@@ -312,6 +323,17 @@ public:
     // Marks an entity (and its descendants) to persist across scene switches.
     bool SetPersistent(EntityId id, bool persistent);
 
+    // Multi-scene / additive loading management.
+    void SetPrimaryScene(std::string id, std::string name, std::filesystem::path path = {});
+    bool LoadAdditive(Scene incoming, std::string id, std::string name, std::filesystem::path path = {});
+    bool UnloadScene(std::string_view id);
+    bool SetActiveScene(std::string_view id);
+    const std::string& ActiveSceneId() const { return m_ActiveSceneId; }
+    const std::vector<LoadedScene>& LoadedScenes() const { return m_LoadedScenes; }
+    bool IsSceneLoaded(std::string_view id) const;
+    bool MoveEntityToScene(EntityId id, std::string_view targetSceneId);
+    Scene ExtractSubScene(std::string_view id) const;
+
     bool operator==(const Scene& other) const;
     bool operator!=(const Scene& other) const { return !(*this == other); }
 
@@ -463,6 +485,8 @@ private:
 
     std::vector<Entity> m_Entities;
     std::unordered_map<EntityId, std::size_t> m_EntityIndex;
+    std::vector<LoadedScene> m_LoadedScenes;
+    std::string m_ActiveSceneId;
     std::vector<SortingLayer> m_Layers{SortingLayer{"Default"}};
     Physics2DSettings m_Physics2D;
     Physics3DSettings m_Physics3D;

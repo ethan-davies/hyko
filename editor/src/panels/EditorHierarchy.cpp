@@ -283,8 +283,78 @@ void Editor::DrawHierarchy() {
     }
 
     const std::vector<hyko::EntityId> roots = m_Scene.Children(hyko::kNullEntity);
-    for (hyko::EntityId root : roots) {
-        DrawHierarchyNode(root);
+    const auto& loadedScenes = m_Scene.LoadedScenes();
+    if (!loadedScenes.empty()) {
+        std::string sceneToUnload;
+        for (std::size_t sceneIdx = 0; sceneIdx < loadedScenes.size(); ++sceneIdx) {
+            const hyko::LoadedScene& slot = loadedScenes[sceneIdx];
+            const bool isActive = m_Scene.ActiveSceneId() == slot.id;
+            const std::string header = isActive
+                ? (slot.name + " [Active]##scene_" + slot.id)
+                : (slot.name + "##scene_" + slot.id);
+            const ImGuiTreeNodeFlags sceneFlags =
+                ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
+            const bool open = ImGui::TreeNodeEx(header.c_str(), sceneFlags);
+
+            if (!m_Playing && ImGui::BeginPopupContextItem()) {
+                if (ImGui::MenuItem("Set Active Scene", nullptr, isActive)) {
+                    m_Scene.SetActiveScene(slot.id);
+                }
+                if (!slot.path.empty() && ImGui::MenuItem("Save Scene")) {
+                    hyko::Scene sub = m_Scene.ExtractSubScene(slot.id);
+                    hyko::SaveScene(sub, slot.path, AssetLookup(), ClearColorVec());
+                }
+                if (loadedScenes.size() > 1 && ImGui::MenuItem("Unload Scene")) {
+                    sceneToUnload = slot.id;
+                }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Create Entity Here")) {
+                    m_Scene.SetActiveScene(slot.id);
+                    CreateEntity(hyko::kNullEntity);
+                }
+                ImGui::EndPopup();
+            }
+
+            if (!m_Playing && ImGui::BeginDragDropTarget()) {
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kEntityPayload)) {
+                    if (payload->DataSize == static_cast<int>(sizeof(hyko::EntityId))) {
+                        hyko::EntityId dragged = hyko::kNullEntity;
+                        std::memcpy(&dragged, payload->Data, sizeof(dragged));
+                        std::vector<hyko::EntityId> moving = IsSelected(dragged) ? SelectionRoots() : std::vector<hyko::EntityId>{dragged};
+                        const Checkpoint before = m_Checkpoint;
+                        for (hyko::EntityId id : moving) {
+                            m_Scene.MoveEntityToScene(id, slot.id);
+                        }
+                        CommitIfChanged(before);
+                    }
+                }
+                ImGui::EndDragDropTarget();
+            }
+
+            if (open) {
+                for (hyko::EntityId root : roots) {
+                    const hyko::Entity* entity = m_Scene.Find(root);
+                    if (entity == nullptr) {
+                        continue;
+                    }
+                    const bool belongs = entity->sceneId == slot.id || (sceneIdx == 0 && entity->sceneId.empty());
+                    if (belongs) {
+                        DrawHierarchyNode(root);
+                    }
+                }
+                ImGui::TreePop();
+            }
+        }
+        if (!sceneToUnload.empty()) {
+            const Checkpoint before = m_Checkpoint;
+            m_Scene.UnloadScene(sceneToUnload);
+            ReconcileSelection();
+            CommitIfChanged(before);
+        }
+    } else {
+        for (hyko::EntityId root : roots) {
+            DrawHierarchyNode(root);
+        }
     }
 
     const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -317,6 +387,27 @@ void Editor::DrawHierarchy() {
                 for (hyko::EntityId id : moving) {
                     if (CanDropEntity(m_Scene, id, hyko::kNullEntity)) {
                         m_Scene.MoveToEnd(id, hyko::kNullEntity);
+                    }
+                }
+            }
+            if (const ImGuiPayload* assetPayload = ImGui::AcceptDragDropPayload(kAssetPayload)) {
+                const char* text = static_cast<const char*>(assetPayload->Data);
+                if (text != nullptr) {
+                    const std::filesystem::path droppedPath(text);
+                    if (droppedPath.extension() == ".hyko") {
+                        hyko::Scene incoming;
+                        glm::vec4 incomingClear = ClearColorVec();
+                        if (hyko::LoadScene(incoming, droppedPath, AssetLookup(), incomingClear)) {
+                            const Checkpoint before = m_Checkpoint;
+                            if (m_Scene.LoadedScenes().empty()) {
+                                const std::string primaryId = m_ScenePath.empty() ? std::string("main") : MakeAssetId(m_ScenePath);
+                                const std::string primaryName = m_ScenePath.empty() ? std::string("Main Scene") : m_ScenePath.stem().string();
+                                m_Scene.SetPrimaryScene(primaryId, primaryName, m_ScenePath);
+                            }
+                            const std::string addId = MakeAssetId(droppedPath);
+                            m_Scene.LoadAdditive(std::move(incoming), addId, droppedPath.stem().string(), droppedPath);
+                            CommitIfChanged(before);
+                        }
                     }
                 }
             }
