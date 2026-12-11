@@ -1,6 +1,7 @@
 #include "hyko/Application.h"
 
 #include <glad/gl.h>
+#include "hyko/AssetDatabase.h"
 #include "hyko/AssetPack.h"
 #include "hyko/AssetPath.h"
 #include "hyko/AudioEngine.h"
@@ -195,6 +196,9 @@ public:
                 hyko::MountAssetPack(pack);
             }
         }
+        if (!m_AssetDb.LoadIndex(m_Config.projectRoot, m_Config.projectRoot / "asset_database.json")) {
+            m_AssetDb.Scan(m_Config.projectRoot, false);
+        }
         if (m_Config.displayMode != hyko::DisplayMode::Windowed) {
             GetWindow().SetDisplayMode(m_Config.displayMode);
         }
@@ -376,6 +380,12 @@ private:
     std::filesystem::path ResolveAsset(std::string_view id) const {
         if (id.empty()) {
             return {};
+        }
+        if (m_AssetDb.IsLoaded() && hyko::IsValidGuid(id)) {
+            const std::filesystem::path resolved = m_AssetDb.Resolve(id);
+            if (!resolved.empty()) {
+                return resolved;
+            }
         }
         const std::filesystem::path p(id);
         if (p.is_absolute()) {
@@ -560,6 +570,7 @@ private:
 
     RuntimeConfig m_Config;
     hyko::ResourceManager m_Resources;
+    hyko::AssetDatabase m_AssetDb;
     hyko::ShaderHandle m_Shader;
     hyko::Renderer2D m_Renderer;
     hyko::ShaderHandle m_MeshShader;

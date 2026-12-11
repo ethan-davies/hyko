@@ -35,6 +35,8 @@ public:
 
     // Logs and returns null when the file cannot be decoded.
     static std::unique_ptr<Sound> TryLoad(const std::filesystem::path& path);
+    // Replaces the decoded PCM in place. Active voices keep playing the old Shared() buffer.
+    bool ReloadFromFile(const std::filesystem::path& path);
 
 private:
     Sound() = default;

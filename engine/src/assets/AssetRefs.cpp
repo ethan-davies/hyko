@@ -1,5 +1,7 @@
 #include "hyko/AssetRefs.h"
 
+#include "hyko/AssetDatabase.h"
+
 #include <cgltf.h>
 #include <nlohmann/json.hpp>
 
@@ -83,6 +85,7 @@ void AddSidecars(
     std::filesystem::path meta = file;
     meta.replace_extension(".meta");
     add(meta);
+    add(MetaPathForAsset(file));
 
     if (extension != ".gltf" && extension != ".glb") {
         return;
@@ -253,9 +256,20 @@ std::vector<std::string> CollectReferencedAssets(const std::filesystem::path& pr
     CollectScenes(projectRoot, false, scenes);
     CollectScenes(projectRoot / "scenes", true, scenes);
 
+    AssetDatabase db;
+    db.Scan(projectRoot, false);
+
     std::unordered_set<std::string> seen;
     std::unordered_set<std::string> relative;
-    const auto resolve = [&](std::string_view id) { return ResolveInProject(projectRoot, id); };
+    const auto resolve = [&](std::string_view id) {
+        if (IsValidGuid(id)) {
+            const std::filesystem::path resolved = db.Resolve(id);
+            if (!resolved.empty()) {
+                return resolved;
+            }
+        }
+        return ResolveInProject(projectRoot, id);
+    };
     for (const std::filesystem::path& scene : scenes) {
         const SceneDependencies deps = ScanFile(scene, resolve, seen);
         for (const std::filesystem::path& file : deps.files) {

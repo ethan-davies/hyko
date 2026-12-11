@@ -851,4 +851,34 @@ void MeshData::GenerateTangents() {
         vertices[index].tangent = glm::vec4(tangent, handedness);
     }
 }
+
+void MeshData::ApplyImportSettings(const MeshImportSettings& settings) {
+    const float scale = settings.scale > 0.0001f ? settings.scale : 1.0f;
+    const bool zUp = settings.upAxis == MeshUpAxis::Z;
+    if (scale == 1.0f && !zUp) {
+        return;
+    }
+    auto transformVec = [zUp](const glm::vec3& v) -> glm::vec3 {
+        // Rotate -90 degrees around X: (x, y, z) -> (x, z, -y)
+        return zUp ? glm::vec3(v.x, v.z, -v.y) : v;
+    };
+    for (MeshVertex& v : vertices) {
+        v.position = transformVec(v.position) * scale;
+        v.normal = glm::normalize(transformVec(v.normal));
+        if (glm::dot(glm::vec3(v.tangent), glm::vec3(v.tangent)) > 1.0e-12f) {
+            const glm::vec3 t = glm::normalize(transformVec(glm::vec3(v.tangent)));
+            v.tangent = glm::vec4(t, v.tangent.w);
+        }
+    }
+    RecalculateBounds();
+}
+
+std::optional<MeshData> MeshData::TryLoad(const std::filesystem::path& path, const MeshImportSettings& settings) {
+    std::optional<MeshData> loaded = TryLoad(path);
+    if (!loaded) {
+        return std::nullopt;
+    }
+    loaded->ApplyImportSettings(settings);
+    return loaded;
+}
 }  // namespace hyko

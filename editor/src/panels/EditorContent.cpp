@@ -95,6 +95,9 @@ void Editor::CreateContentSprite(const std::filesystem::path& directory) {
         return;
     }
     m_Resources.BindSprite(handle, sprite->Path());
+    if (m_AssetDb.IsLoaded()) {
+        m_AssetDb.RegisterAsset(path, true);
+    }
     m_SelectedContent = path;
     m_SpriteEditor.Show();
     m_SpriteEditor.OpenFile(path);

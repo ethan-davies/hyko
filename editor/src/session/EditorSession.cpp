@@ -83,6 +83,9 @@ hyko::SceneAssetLookup Editor::AssetLookup() {
         }
         return m_Resources.LoadFont(ResolveAsset(id));
     };
+    lookup.serializeId = [this](std::string_view id) -> std::string {
+        return m_AssetDb.IsLoaded() ? m_AssetDb.CanonicalId(id) : std::string(id);
+    };
     return lookup;
 }
 
@@ -325,6 +328,12 @@ std::string Editor::MakeAssetId(const std::filesystem::path& path) const {
 }
 
 std::filesystem::path Editor::ResolveAsset(std::string_view id) const {
+    if (m_AssetDb.IsLoaded() && hyko::IsValidGuid(id)) {
+        const std::filesystem::path resolved = m_AssetDb.Resolve(id);
+        if (!resolved.empty()) {
+            return resolved;
+        }
+    }
     const std::filesystem::path file{std::string(id)};
     if (file.is_absolute()) {
         return file;
@@ -396,6 +405,8 @@ void Editor::ApplyProject(Project project) {
     }
     m_Scripts.Unload();
     m_Project = std::move(project);
+    m_AssetDb.Scan(m_Project->Root(), true);
+    m_PrefabStamps.clear();
     m_View2DPosition = {0.0f, 0.0f};
     m_View2DSize = 10.0f;
     m_OrbitPivot = {0.0f, 0.0f, 0.0f};

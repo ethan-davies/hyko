@@ -177,6 +177,55 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
     return true;
 }
 
+void MigrateAssetIdsInJson(json& node, const SceneAssetLookup& assets) {
+    if (!assets.serializeId) {
+        return;
+    }
+    if (node.is_array()) {
+        for (json& child : node) {
+            MigrateAssetIdsInJson(child, assets);
+        }
+        return;
+    }
+    if (!node.is_object()) {
+        return;
+    }
+    static constexpr std::string_view kAssetKeys[] = {
+        "sprite",
+        "normalMap",
+        "shaderVertex",
+        "shaderFragment",
+        "texture",
+        "mesh",
+        "albedoTexture",
+        "normalTexture",
+        "metallicRoughnessTexture",
+        "aoTexture",
+        "emissiveTexture",
+        "hdri",
+        "sound",
+        "font",
+        "lut",
+        "prefab",
+    };
+    for (auto it = node.begin(); it != node.end(); ++it) {
+        if (it.value().is_string()) {
+            const bool isAssetKey = std::find(std::begin(kAssetKeys), std::end(kAssetKeys), it.key()) != std::end(kAssetKeys);
+            if (isAssetKey) {
+                const std::string value = it.value().get<std::string>();
+                if (!value.empty()) {
+                    const std::string migrated = assets.serializeId(value);
+                    if (!migrated.empty()) {
+                        it.value() = migrated;
+                    }
+                }
+            }
+        } else {
+            MigrateAssetIdsInJson(it.value(), assets);
+        }
+    }
+}
+
 bool SaveScene(
     Scene& scene,
     const std::filesystem::path& path,
@@ -253,6 +302,7 @@ bool SaveScene(
         Error("Could not write scene {}", path.generic_string());
         return false;
     }
+    MigrateAssetIdsInJson(doc, assets);
     out << doc.dump(2) << '\n';
     if (!out) {
         Error("Could not write scene {}", path.generic_string());

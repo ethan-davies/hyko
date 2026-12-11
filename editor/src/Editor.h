@@ -15,6 +15,7 @@
 #include "assets/UiEditor.h"
 
 #include "hyko/ActionMap.h"
+#include "hyko/AssetDatabase.h"
 #include "hyko/AudioEngine.h"
 #include "hyko/DebugRenderer.h"
 #include "hyko/EventBus.h"
@@ -288,6 +289,8 @@ private:
     hyko::ActionMap m_Actions;
     hyko::Window m_Window;
     hyko::ResourceManager m_Resources;
+    hyko::AssetDatabase m_AssetDb;
+    std::unordered_map<std::string, std::filesystem::file_time_type> m_PrefabStamps;
     InputEditor m_InputEditor;
     AnimatorGraph m_AnimatorGraph;
     PerformanceMonitor m_Performance;

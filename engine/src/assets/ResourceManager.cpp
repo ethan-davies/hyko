@@ -1,5 +1,6 @@
 #include "hyko/ResourceManager.h"
 
+#include "hyko/AssetDatabase.h"
 #include "hyko/Font.h"
 #include "hyko/Log.h"
 #include "hyko/Mesh.h"
@@ -237,12 +238,13 @@ TextureHandle ResourceManager::LoadTexture(const std::filesystem::path& path) {
         return existing;
     }
 
-    std::optional<Texture> loaded = Texture::TryLoad(path);
+    const TextureImportSettings settings = LoadAssetMeta(path).value_or(AssetMeta{}).texture;
+    std::optional<Texture> loaded = Texture::TryLoad(path, settings);
     if (!loaded) {
         return {};
     }
     const TextureHandle handle = m_Caches->textures.Insert(std::make_unique<Texture>(std::move(*loaded)), key, path);
-    m_Caches->textures.SetStamp(handle, LatestWrite({path}));
+    m_Caches->textures.SetStamp(handle, LatestWrite({path, MetaPathForAsset(path)}));
     return handle;
 }
 
@@ -332,7 +334,9 @@ SoundHandle ResourceManager::LoadSound(const std::filesystem::path& path) {
     if (sound == nullptr) {
         return {};
     }
-    return m_Caches->sounds.Insert(std::move(sound), key, path);
+    const SoundHandle handle = m_Caches->sounds.Insert(std::move(sound), key, path);
+    m_Caches->sounds.SetStamp(handle, LatestWrite({path, MetaPathForAsset(path)}));
+    return handle;
 }
 
 Sound* ResourceManager::Get(SoundHandle handle) {
@@ -417,7 +421,8 @@ MeshHandle ResourceManager::LoadMesh(const std::filesystem::path& path) {
     if (const MeshHandle existing = m_Caches->meshes.Find(key); !existing.IsNull()) {
         return existing;
     }
-    const std::optional<MeshData> loaded = MeshData::TryLoad(path);
+    const MeshImportSettings settings = LoadAssetMeta(path).value_or(AssetMeta{}).mesh;
+    const std::optional<MeshData> loaded = MeshData::TryLoad(path, settings);
     if (!loaded) {
         return {};
     }
@@ -431,7 +436,7 @@ MeshHandle ResourceManager::LoadMesh(const std::filesystem::path& path) {
         return {};
     }
     AdoptMeshMaps(*raw, *loaded, key);
-    m_Caches->meshes.SetStamp(handle, LatestWrite({path}));
+    m_Caches->meshes.SetStamp(handle, LatestWrite({path, MetaPathForAsset(path)}));
     return handle;
 }
 
@@ -480,11 +485,12 @@ std::vector<SpriteHandle> ResourceManager::ReloadChanged(SpriteHandle skip) {
         if (path.empty()) {
             return;
         }
-        const auto newest = LatestWrite({path});
+        const auto newest = LatestWrite({path, MetaPathForAsset(path)});
         if (newest == std::filesystem::file_time_type{} || newest == stamp || newest == attempt || TooFresh(newest)) {
             return;
         }
-        if (!texture.ReloadFromFile(path)) {
+        const TextureImportSettings settings = LoadAssetMeta(path).value_or(AssetMeta{}).texture;
+        if (!texture.ReloadFromFile(path, settings)) {
             attempt = newest;
             return;
         }
@@ -538,11 +544,12 @@ std::vector<SpriteHandle> ResourceManager::ReloadChanged(SpriteHandle skip) {
         if (path.empty()) {
             return;
         }
-        const auto newest = LatestWrite({path});
+        const auto newest = LatestWrite({path, MetaPathForAsset(path)});
         if (newest == std::filesystem::file_time_type{} || newest == stamp || newest == attempt || TooFresh(newest)) {
             return;
         }
-        const std::optional<MeshData> loaded = MeshData::TryLoad(path);
+        const MeshImportSettings settings = LoadAssetMeta(path).value_or(AssetMeta{}).mesh;
+        const std::optional<MeshData> loaded = MeshData::TryLoad(path, settings);
         if (!loaded || !mesh.Upload(*loaded)) {
             attempt = newest;
             return;
@@ -552,7 +559,68 @@ std::vector<SpriteHandle> ResourceManager::ReloadChanged(SpriteHandle skip) {
         attempt = newest;
         Info("Reloaded mesh {}", path.generic_string());
     });
+
+    m_Caches->sounds.ForEach([&](SoundHandle, Sound& sound, const std::filesystem::path& path, auto& stamp, auto& attempt) {
+        if (path.empty()) {
+            return;
+        }
+        const auto newest = LatestWrite({path, MetaPathForAsset(path)});
+        if (newest == std::filesystem::file_time_type{} || newest == stamp || newest == attempt || TooFresh(newest)) {
+            return;
+        }
+        if (!sound.ReloadFromFile(path)) {
+            attempt = newest;
+            return;
+        }
+        stamp = newest;
+        attempt = newest;
+        Info("Reloaded sound {}", path.generic_string());
+    });
     return sprites;
+}
+
+void ResourceManager::ReloadAsset(const std::filesystem::path& path) {
+    if (path.empty()) {
+        return;
+    }
+    const std::string key = Key(path);
+    if (const TextureHandle handle = m_Caches->textures.Find(key); !handle.IsNull()) {
+        if (Texture* tex = m_Caches->textures.Get(handle)) {
+            const TextureImportSettings settings = LoadAssetMeta(path).value_or(AssetMeta{}).texture;
+            if (tex->ReloadFromFile(path, settings)) {
+                m_Caches->textures.SetStamp(handle, LatestWrite({path, MetaPathForAsset(path)}));
+                Info("Reloaded texture {}", path.generic_string());
+            }
+        }
+    }
+    if (const MeshHandle handle = m_Caches->meshes.Find(key); !handle.IsNull()) {
+        if (Mesh* mesh = m_Caches->meshes.Get(handle)) {
+            const MeshImportSettings settings = LoadAssetMeta(path).value_or(AssetMeta{}).mesh;
+            if (const std::optional<MeshData> loaded = MeshData::TryLoad(path, settings); loaded && mesh->Upload(*loaded)) {
+                AdoptMeshMaps(*mesh, *loaded, key);
+                m_Caches->meshes.SetStamp(handle, LatestWrite({path, MetaPathForAsset(path)}));
+                Info("Reloaded mesh {}", path.generic_string());
+            }
+        }
+    }
+    if (const SoundHandle handle = m_Caches->sounds.Find(key); !handle.IsNull()) {
+        if (Sound* sound = m_Caches->sounds.Get(handle)) {
+            if (sound->ReloadFromFile(path)) {
+                m_Caches->sounds.SetStamp(handle, LatestWrite({path, MetaPathForAsset(path)}));
+                Info("Reloaded sound {}", path.generic_string());
+            }
+        }
+    }
+    if (const SpriteHandle handle = m_Caches->sprites.Find(key); !handle.IsNull()) {
+        if (SpriteAsset* sprite = m_Caches->sprites.Get(handle)) {
+            if (sprite->Reload()) {
+                std::filesystem::path legacyMeta = path;
+                legacyMeta.replace_extension(".meta");
+                m_Caches->sprites.SetStamp(handle, LatestWrite({path, legacyMeta, MetaPathForAsset(path)}));
+                Info("Reloaded sprite {}", path.generic_string());
+            }
+        }
+    }
 }
 
 }  // namespace hyko

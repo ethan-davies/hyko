@@ -1,5 +1,7 @@
 #pragma once
 
+#include "hyko/AssetDatabase.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -10,6 +12,7 @@ class Texture {
 public:
     // Logs and returns nullopt when the file cannot be read.
     static std::optional<Texture> TryLoad(const std::filesystem::path& path);
+    static std::optional<Texture> TryLoad(const std::filesystem::path& path, const TextureImportSettings& settings);
     static Texture White();
     static Texture Create(int width, int height, const unsigned char* rgba);
 
@@ -25,6 +28,8 @@ public:
     void SetPixels(int width, int height, const unsigned char* rgba);
     // Keeps this texture's id and filter. False leaves the pixels unchanged.
     bool ReloadFromFile(const std::filesystem::path& path);
+    bool ReloadFromFile(const std::filesystem::path& path, const TextureImportSettings& settings);
+    void ApplyImportSettings(const TextureImportSettings& settings);
     void SetNearest(bool nearest);
 
     std::uint32_t Id() const { return m_Id; }
@@ -38,6 +43,7 @@ private:
     int m_Width = 0;
     int m_Height = 0;
     bool m_Nearest = false;
+    TextureImportSettings m_Settings;
 };
 
 }  // namespace hyko

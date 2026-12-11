@@ -15,15 +15,41 @@ namespace hyko {
 
 namespace {
 
-std::uint32_t UploadRgba(int width, int height, const unsigned char* rgba) {
+GLint GlWrap(TextureWrapMode mode) {
+    switch (mode) {
+        case TextureWrapMode::Repeat:
+            return GL_REPEAT;
+        case TextureWrapMode::MirroredRepeat:
+            return GL_MIRRORED_REPEAT;
+        case TextureWrapMode::ClampToEdge:
+        default:
+            return GL_CLAMP_TO_EDGE;
+    }
+}
+
+void ApplyGlParams(const TextureImportSettings& settings) {
+    const bool nearest = settings.filter == TextureFilterMode::Nearest;
+    const GLint minFilter = settings.mipmaps
+        ? (nearest ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_LINEAR)
+        : (nearest ? GL_NEAREST : GL_LINEAR);
+    const GLint magFilter = nearest ? GL_NEAREST : GL_LINEAR;
+    const GLint wrap = GlWrap(settings.wrap);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, magFilter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
+}
+
+std::uint32_t UploadRgba(int width, int height, const unsigned char* rgba, const TextureImportSettings& settings = {}) {
     std::uint32_t id = 0;
     glGenTextures(1, &id);
     glBindTexture(GL_TEXTURE_2D, id);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    const GLint internalFormat = settings.srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8;
+    glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    if (settings.mipmaps) {
+        glGenerateMipmap(GL_TEXTURE_2D);
+    }
+    ApplyGlParams(settings);
     glBindTexture(GL_TEXTURE_2D, 0);
     return id;
 }
@@ -36,6 +62,10 @@ Texture::Texture(std::uint32_t id, int width, int height)
     , m_Height(height) {}
 
 std::optional<Texture> Texture::TryLoad(const std::filesystem::path& path) {
+    return TryLoad(path, TextureImportSettings{});
+}
+
+std::optional<Texture> Texture::TryLoad(const std::filesystem::path& path, const TextureImportSettings& settings) {
     std::vector<std::uint8_t> bytes;
     if (!ReadFileBytes(path, bytes)) {
         Error("Failed to load texture: {}", path.generic_string());
@@ -61,7 +91,9 @@ std::optional<Texture> Texture::TryLoad(const std::filesystem::path& path) {
         return std::nullopt;
     }
 
-    Texture texture(UploadRgba(width, height, pixels), width, height);
+    Texture texture(UploadRgba(width, height, pixels, settings), width, height);
+    texture.m_Settings = settings;
+    texture.m_Nearest = settings.filter == TextureFilterMode::Nearest;
     stbi_image_free(pixels);
     return texture;
 }
@@ -91,11 +123,13 @@ Texture::Texture(Texture&& other) noexcept
     : m_Id(other.m_Id)
     , m_Width(other.m_Width)
     , m_Height(other.m_Height)
-    , m_Nearest(other.m_Nearest) {
+    , m_Nearest(other.m_Nearest)
+    , m_Settings(other.m_Settings) {
     other.m_Id = 0;
     other.m_Width = 0;
     other.m_Height = 0;
     other.m_Nearest = false;
+    other.m_Settings = {};
 }
 
 Texture& Texture::operator=(Texture&& other) noexcept {
@@ -109,10 +143,12 @@ Texture& Texture::operator=(Texture&& other) noexcept {
     m_Width = other.m_Width;
     m_Height = other.m_Height;
     m_Nearest = other.m_Nearest;
+    m_Settings = other.m_Settings;
     other.m_Id = 0;
     other.m_Width = 0;
     other.m_Height = 0;
     other.m_Nearest = false;
+    other.m_Settings = {};
     return *this;
 }
 
@@ -139,6 +175,10 @@ void Texture::SetPixels(int width, int height, const unsigned char* rgba) {
 }
 
 bool Texture::ReloadFromFile(const std::filesystem::path& path) {
+    return ReloadFromFile(path, m_Settings);
+}
+
+bool Texture::ReloadFromFile(const std::filesystem::path& path, const TextureImportSettings& settings) {
     std::vector<std::uint8_t> bytes;
     if (!ReadFileBytes(path, bytes)) {
         Error("Failed to load texture: {}", path.generic_string());
@@ -163,20 +203,48 @@ bool Texture::ReloadFromFile(const std::filesystem::path& path) {
         }
         return false;
     }
-    SetPixels(width, height, pixels);
+    m_Settings = settings;
+    m_Nearest = settings.filter == TextureFilterMode::Nearest;
+    if (m_Id == 0) {
+        m_Id = UploadRgba(width, height, pixels, settings);
+    } else {
+        const GLint internalFormat = settings.srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8;
+        glBindTexture(GL_TEXTURE_2D, m_Id);
+        glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        if (settings.mipmaps) {
+            glGenerateMipmap(GL_TEXTURE_2D);
+        }
+        ApplyGlParams(settings);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+    m_Width = width;
+    m_Height = height;
     stbi_image_free(pixels);
     return true;
 }
 
-void Texture::SetNearest(bool nearest) {
-    m_Nearest = nearest;
+void Texture::ApplyImportSettings(const TextureImportSettings& settings) {
+    m_Settings = settings;
+    m_Nearest = settings.filter == TextureFilterMode::Nearest;
     if (m_Id == 0) {
         return;
     }
-    const int filter = nearest ? GL_NEAREST : GL_LINEAR;
     glBindTexture(GL_TEXTURE_2D, m_Id);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+    if (settings.mipmaps) {
+        glGenerateMipmap(GL_TEXTURE_2D);
+    }
+    ApplyGlParams(settings);
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+void Texture::SetNearest(bool nearest) {
+    m_Nearest = nearest;
+    m_Settings.filter = nearest ? TextureFilterMode::Nearest : TextureFilterMode::Linear;
+    if (m_Id == 0) {
+        return;
+    }
+    glBindTexture(GL_TEXTURE_2D, m_Id);
+    ApplyGlParams(m_Settings);
     glBindTexture(GL_TEXTURE_2D, 0);
 }
 

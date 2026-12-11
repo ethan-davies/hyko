@@ -225,6 +225,13 @@ hyko_copy_runtime_dlls(exporter)
 add_dependencies(exporter hyko_runtime)
 
 # sample_behaviors is a script library loaded by the scripts test, not a test itself.
+add_executable(asset_database src/AssetDatabase.cpp)
+target_link_libraries(asset_database PRIVATE hyko)
+target_compile_features(asset_database PRIVATE cxx_std_20)
+hyko_set_warnings(asset_database)
+hyko_set_sanitizers(asset_database)
+hyko_copy_runtime_dlls(asset_database)
+
 set(HYKO_ENGINE_TESTS
     lifetime
     camera
@@ -251,6 +258,7 @@ set(HYKO_ENGINE_TESTS
     platform
     scene_serializer
     exporter
+    asset_database
 )
 
 foreach(hyko_test IN LISTS HYKO_ENGINE_TESTS)

@@ -6,6 +6,7 @@ endif()
 hyko_set_sanitizers(hyko_miniaudio)
 
 add_library(hyko STATIC
+    src/assets/AssetDatabase.cpp
     src/assets/AssetPack.cpp
     src/assets/AssetRefs.cpp
     src/assets/ResourceManager.cpp

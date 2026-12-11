@@ -78,11 +78,14 @@ public:
 
     ResourceCounts Counts() const;
 
-    // Reloads loaded textures, shaders, sprites, and meshes whose files changed.
+    // Reloads loaded textures, shaders, sprites, sounds, and meshes whose files or .meta changed.
     // Polls about twice a second. A write newer than about 100ms waits so a
     // file mid-save is not read half-written. `skip` is left as it is.
     // Returned sprites were reloaded in place; their handles stay valid.
     std::vector<SpriteHandle> ReloadChanged(SpriteHandle skip = {});
+
+    // Immediately reloads any cached texture, mesh, sound, or sprite matching `path`.
+    void ReloadAsset(const std::filesystem::path& path);
 
 private:
     static std::string Key(const std::filesystem::path& path);

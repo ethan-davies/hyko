@@ -1,5 +1,6 @@
 #include "session/Exporter.h"
 
+#include "hyko/AssetDatabase.h"
 #include "hyko/AssetPack.h"
 #include "hyko/AssetPath.h"
 #include "hyko/AssetRefs.h"
@@ -264,13 +265,23 @@ bool ShipProjectContent(
         }
     }
 
+    hyko::AssetDatabase assetDb;
+    assetDb.Scan(project.Root(), false);
+    const std::filesystem::path dbTemp = exportDir / "asset_database.json";
+    if (assetDb.AssetCount() > 0 && assetDb.SaveIndex(dbTemp)) {
+        AddShipped(shipped, seen, dbTemp, "asset_database.json");
+    }
+
     if (options.packAssets) {
         std::vector<hyko::PackFile> packed;
         packed.reserve(shipped.size());
         for (const ShippedFile& file : shipped) {
             packed.push_back(hyko::PackFile{file.key, file.source});
         }
-        return hyko::AssetPack::Write(exportDir / "game.pak", packed, error);
+        const bool ok = hyko::AssetPack::Write(exportDir / "game.pak", packed, error);
+        std::error_code rmErr;
+        std::filesystem::remove(dbTemp, rmErr);
+        return ok;
     }
 
     for (const ShippedFile& file : shipped) {

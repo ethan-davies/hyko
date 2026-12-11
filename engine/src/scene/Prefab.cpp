@@ -2,6 +2,7 @@
 
 #include "scene/EntityJson.h"
 #include "scene/PrefabInternal.h"
+#include "scene/SerializeDetail.h"
 #include "scene/SceneJson.h"
 
 #include "hyko/AssetPack.h"
@@ -984,6 +985,7 @@ bool SavePrefab(
     document["root"] = fileIds[root];
     document["nextLocalId"] = nextLocalId;
     document["entities"] = std::move(entities);
+    MigrateAssetIdsInJson(document, assets);
     if (!WriteTextFile(path, document)) {
         return false;
     }

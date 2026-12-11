@@ -42,5 +42,6 @@ void WriteShaderPaths(json& node, const std::string& vertex, const std::string& 
 void ReadBlend(const json& node, BlendMode& blend);
 void ReadUniforms( const json& node, const SceneAssetLookup& assets, const std::string& entityName, std::vector<ShaderUniform>& uniforms);
 void ReadShaderBinding( const json& node, const SceneAssetLookup& assets, const std::string& entityName, ShaderBinding& binding);
+void MigrateAssetIdsInJson(json& node, const SceneAssetLookup& assets);
 
 }  // namespace hyko

@@ -466,8 +466,85 @@ void Editor::DrawProperties() {
 
     hyko::Entity* entity = m_Scene.Find(m_Selected);
     if (entity == nullptr) {
-        ImGui::SeparatorText("Entity");
-        ImGui::TextUnformatted("No entity selected");
+        std::error_code fileErr;
+        if (!m_SelectedContent.empty() && std::filesystem::is_regular_file(m_SelectedContent, fileErr) && !fileErr) {
+            static std::filesystem::path s_InspectedAsset;
+            static hyko::AssetMeta s_EditedMeta;
+            if (s_InspectedAsset != m_SelectedContent) {
+                s_InspectedAsset = m_SelectedContent;
+                s_EditedMeta = hyko::EnsureAssetMeta(m_SelectedContent);
+            }
+            ImGui::SeparatorText("Asset Import Settings");
+            ImGui::Text("File: %s", m_SelectedContent.filename().generic_string().c_str());
+            ImGui::TextDisabled("Type: %s", hyko::AssetTypeName(s_EditedMeta.type));
+            ImGui::TextDisabled("GUID: %s", s_EditedMeta.guid.c_str());
+            ImGui::Spacing();
+
+            bool changed = false;
+            if (s_EditedMeta.type == hyko::AssetType::Texture) {
+                const char* filters[] = {"Linear", "Nearest"};
+                int filterIdx = s_EditedMeta.texture.filter == hyko::TextureFilterMode::Nearest ? 1 : 0;
+                if (ImGui::Combo("Filter##asset_tex_filter", &filterIdx, filters, 2)) {
+                    s_EditedMeta.texture.filter = filterIdx == 1 ? hyko::TextureFilterMode::Nearest : hyko::TextureFilterMode::Linear;
+                    changed = true;
+                }
+                const char* wraps[] = {"Clamp to Edge", "Repeat", "Mirrored Repeat"};
+                int wrapIdx = s_EditedMeta.texture.wrap == hyko::TextureWrapMode::Repeat ? 1
+                    : (s_EditedMeta.texture.wrap == hyko::TextureWrapMode::MirroredRepeat ? 2 : 0);
+                if (ImGui::Combo("Wrap##asset_tex_wrap", &wrapIdx, wraps, 3)) {
+                    s_EditedMeta.texture.wrap = wrapIdx == 1 ? hyko::TextureWrapMode::Repeat
+                        : (wrapIdx == 2 ? hyko::TextureWrapMode::MirroredRepeat : hyko::TextureWrapMode::ClampToEdge);
+                    changed = true;
+                }
+                if (ImGui::Checkbox("Generate Mipmaps##asset_tex_mip", &s_EditedMeta.texture.mipmaps)) {
+                    changed = true;
+                }
+                if (ImGui::Checkbox("sRGB Color Space##asset_tex_srgb", &s_EditedMeta.texture.srgb)) {
+                    changed = true;
+                }
+            } else if (s_EditedMeta.type == hyko::AssetType::Mesh) {
+                if (ImGui::DragFloat("Scale##asset_mesh_scale", &s_EditedMeta.mesh.scale, 0.01f, 0.001f, 1000.0f, "%.3f")) {
+                    changed = true;
+                }
+                const char* axes[] = {"Y-Up", "Z-Up"};
+                int axisIdx = s_EditedMeta.mesh.upAxis == hyko::MeshUpAxis::Z ? 1 : 0;
+                if (ImGui::Combo("Up Axis##asset_mesh_up", &axisIdx, axes, 2)) {
+                    s_EditedMeta.mesh.upAxis = axisIdx == 1 ? hyko::MeshUpAxis::Z : hyko::MeshUpAxis::Y;
+                    changed = true;
+                }
+            } else if (s_EditedMeta.type == hyko::AssetType::Audio) {
+                if (ImGui::Checkbox("Streaming##asset_audio_stream", &s_EditedMeta.audio.streaming)) {
+                    changed = true;
+                }
+                const char* comps[] = {"None", "Vorbis", "ADPCM"};
+                int compIdx = s_EditedMeta.audio.compression == hyko::AudioCompressionHint::Vorbis ? 1
+                    : (s_EditedMeta.audio.compression == hyko::AudioCompressionHint::Adpcm ? 2 : 0);
+                if (ImGui::Combo("Compression##asset_audio_comp", &compIdx, comps, 3)) {
+                    s_EditedMeta.audio.compression = compIdx == 1 ? hyko::AudioCompressionHint::Vorbis
+                        : (compIdx == 2 ? hyko::AudioCompressionHint::Adpcm : hyko::AudioCompressionHint::None);
+                    changed = true;
+                }
+            } else if (s_EditedMeta.type == hyko::AssetType::Sprite) {
+                if (ImGui::DragFloat("Pixels Per Unit##asset_spr_ppu", &s_EditedMeta.sprite.pixelsPerUnit, 1.0f, 1.0f, 512.0f, "%.1f")) {
+                    changed = true;
+                }
+                const char* filters[] = {"Linear", "Nearest"};
+                int filterIdx = s_EditedMeta.sprite.filter == hyko::TextureFilterMode::Nearest ? 1 : 0;
+                if (ImGui::Combo("Filter##asset_spr_filter", &filterIdx, filters, 2)) {
+                    s_EditedMeta.sprite.filter = filterIdx == 1 ? hyko::TextureFilterMode::Nearest : hyko::TextureFilterMode::Linear;
+                    changed = true;
+                }
+            }
+
+            if (changed || ImGui::Button("Apply Import Settings")) {
+                if (hyko::SaveAssetMeta(m_SelectedContent, s_EditedMeta)) {
+                    m_Resources.ReloadAsset(m_SelectedContent);
+                }
+            }
+        } else {
+            ImGui::SeparatorText("Entity");
+            ImGui::TextUnformatted("No entity selected");
+        }
     } else {
         if (m_Selection.size() > 1) {
             ImGui::TextDisabled("%d entities selected", static_cast<int>(m_Selection.size()));

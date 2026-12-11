@@ -321,6 +321,38 @@ void Editor::Run() {
         for (const hyko::SpriteHandle handle : m_Resources.ReloadChanged(skip)) {
             m_SpriteEditor.NoteReloaded(handle);
         }
+        if (m_AssetDb.IsLoaded()) {
+            m_AssetDb.PollChanges(true);
+            if (!m_Playing) {
+                bool prefabChanged = false;
+                for (const hyko::Entity& entity : m_Scene.Entities()) {
+                    if (entity.prefab.asset.empty()) {
+                        continue;
+                    }
+                    const std::filesystem::path prefabPath = ResolveAsset(entity.prefab.asset);
+                    std::error_code err;
+                    if (prefabPath.empty() || !std::filesystem::is_regular_file(prefabPath, err) || err) {
+                        continue;
+                    }
+                    const auto writeTime = std::filesystem::last_write_time(prefabPath, err);
+                    if (err) {
+                        continue;
+                    }
+                    const std::string key = prefabPath.lexically_normal().generic_string();
+                    const auto it = m_PrefabStamps.find(key);
+                    if (it == m_PrefabStamps.end()) {
+                        m_PrefabStamps[key] = writeTime;
+                    } else if (it->second != writeTime) {
+                        it->second = writeTime;
+                        prefabChanged = true;
+                    }
+                }
+                if (prefabChanged) {
+                    hyko::SyncPrefabInstances(m_Scene, AssetLookup());
+                    hyko::Info("Hot-reloaded modified prefab instances");
+                }
+            }
+        }
         const auto tRenderStart = Clock::now();
         RenderScene();
         profile.renderMs = elapsedMs(tRenderStart, Clock::now());

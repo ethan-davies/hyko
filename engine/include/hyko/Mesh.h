@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hyko/AssetDatabase.h"
 #include "hyko/Components.h"
 
 #include <glm/gtc/quaternion.hpp>
@@ -154,6 +155,8 @@ struct MeshData {
     static MeshBounds PrimitiveBounds(MeshPrimitive kind);
     // Logs and returns nullopt when the file cannot be read or has no triangles.
     static std::optional<MeshData> TryLoad(const std::filesystem::path& path);
+    static std::optional<MeshData> TryLoad(const std::filesystem::path& path, const MeshImportSettings& settings);
+    void ApplyImportSettings(const MeshImportSettings& settings);
 
     void RecalculateBounds();
     // Fills vertices whose tangent is still zero. Vertices that already have one are left alone.

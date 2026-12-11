@@ -55,4 +55,13 @@ std::unique_ptr<Sound> Sound::TryLoad(const std::filesystem::path& path) {
     sound->m_Data = std::move(data);
     return sound;
 }
+
+bool Sound::ReloadFromFile(const std::filesystem::path& path) {
+    std::unique_ptr<Sound> fresh = TryLoad(path);
+    if (!fresh || !fresh->IsValid()) {
+        return false;
+    }
+    m_Data = std::move(fresh->m_Data);
+    return true;
+}
 }  // namespace hyko

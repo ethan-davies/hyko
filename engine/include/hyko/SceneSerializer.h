@@ -20,6 +20,8 @@ struct SceneAssetLookup {
     std::function<ShaderHandle(std::string_view vertex, std::string_view fragment)> shaderFromPaths;
     std::function<SoundHandle(std::string_view)> soundFromId;
     std::function<FontHandle(std::string_view)> fontFromId;
+    // Optional: converts a legacy relative path or asset id into a canonical GUID on save.
+    std::function<std::string(std::string_view)> serializeId;
 };
 
 // Writes a versioned .hyko file. Refreshes prefab overrides before writing.
