@@ -463,7 +463,7 @@ void Editor::DrawInspectorRender(hyko::Entity* entity) {
                     emitter.renderMode = static_cast<hyko::ParticleRenderMode>(renderIndex);
                 }
                 if (emitter.renderMode == hyko::ParticleRenderMode::Mesh) {
-                    const char* kinds[] = {"Cube", "Sphere", "Plane", "Capsule", "Cylinder"};
+                    const char* kinds[] = {"Cube", "Sphere", "Plane", "Capsule", "Cylinder", "Torus"};
                     int kindIndex = static_cast<int>(emitter.meshPrimitive);
                     ImGui::SetNextItemWidth(-FLT_MIN);
                     if (ImGui::Combo("##particle-mesh", &kindIndex, kinds, IM_ARRAYSIZE(kinds))) {
@@ -515,7 +515,7 @@ void Editor::DrawInspectorRender(hyko::Entity* entity) {
                     *entity->mesh = hyko::MeshComponent{};
                 }
                 hyko::MeshComponent& mesh = *entity->mesh;
-                const char* kinds[] = {"Cube", "Sphere", "Plane", "Capsule", "Cylinder"};
+                const char* kinds[] = {"Cube", "Sphere", "Plane", "Capsule", "Cylinder", "Torus"};
                 int kindIndex = static_cast<int>(mesh.primitive);
                 ImGui::TextUnformatted("Primitive");
                 ImGui::SetNextItemWidth(-FLT_MIN);

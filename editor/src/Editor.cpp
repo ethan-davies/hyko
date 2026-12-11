@@ -116,6 +116,7 @@ Editor::Editor(bool smoke)
 }
 
 Editor::~Editor() {
+    EndFlyCamera();
     if (m_GridVao != 0) {
         glDeleteVertexArrays(1, &m_GridVao);
         m_GridVao = 0;
@@ -456,6 +457,7 @@ void Editor::RenderUi() {
     DrawProperties();
     DrawLayers();
     DrawViewportSettings();
+    DrawDebugWindow();
     m_SpriteEditor.Draw();
     m_SpritePicker.Draw();
     {
@@ -545,7 +547,8 @@ void Editor::DrawDockspace() {
             if (ImGui::MenuItem("Open Scene...", "Ctrl+O", false, hasProject)) {
                 Request(PendingAction::Open);
             }
-            if (ImGui::MenuItem("Import Map...", nullptr, false, hasProject && !m_Playing)) {
+            if (m_ViewportMode == ViewportMode::View2D &&
+                ImGui::MenuItem("Import Map...", nullptr, false, hasProject && !m_Playing)) {
                 m_ImportMapRequested = true;
             }
             if (ImGui::BeginMenu("Open Recent", hasProject && !m_Recent.empty())) {
@@ -624,8 +627,11 @@ void Editor::DrawDockspace() {
             if (ImGui::MenuItem("Audio Manager", nullptr, &audioManager)) {
                 m_AudioManager.SetOpen(audioManager);
             }
-            ImGui::MenuItem("Layers", nullptr, &m_ShowLayers);
-            ImGui::MenuItem("Viewport & Debug", nullptr, &m_ShowViewportSettings);
+            if (m_ViewportMode == ViewportMode::View2D) {
+                ImGui::MenuItem("Layers", nullptr, &m_ShowLayers);
+            }
+            ImGui::MenuItem("Viewport Settings", nullptr, &m_ShowViewportSettings);
+            ImGui::MenuItem("Debug", nullptr, &m_ShowDebug);
             ImGui::Separator();
             if (ImGui::BeginMenu("Performance")) {
                 bool timing = m_Performance.IsTimingOpen();
@@ -1071,6 +1077,7 @@ void Editor::StartPlay() {
     if (m_Playing) {
         return;
     }
+    EndFlyCamera();
     m_Audio.StopAll();
     const std::filesystem::path audioSettings = AudioSettingsPath();
     if (!audioSettings.empty()) {

@@ -5,6 +5,11 @@
 #include <string>
 #include <vector>
 
+enum class ProjectMode {
+    Mode2D,
+    Mode3D,
+};
+
 // A game project is a directory the user picks. It owns assets and scenes.
 // The engine's built-in shaders stay in the repository and are not copied here.
 class Project {
@@ -13,13 +18,18 @@ public:
     static std::string NormalizeName(std::string name);
     static bool ValidName(const std::string& name);
 
-    // Creates parent/name with the default asset folders, hyko.project, and name.hyko.
-    static std::optional<Project> Create(const std::filesystem::path& parent, const std::string& name);
+    // Creates project contents directly inside `directory` with default asset folders, hyko.project, and name.hyko.
+    static std::optional<Project> Create(
+        const std::filesystem::path& directory,
+        const std::string& name,
+        ProjectMode mode = ProjectMode::Mode2D);
     // Opens a directory that already contains hyko.project.
     static std::optional<Project> Open(const std::filesystem::path& directory);
 
     const std::filesystem::path& Root() const { return m_Root; }
     const std::string& Name() const { return m_Name; }
+    ProjectMode Mode() const { return m_Mode; }
+    bool Is3D() const { return m_Mode == ProjectMode::Mode3D; }
     std::filesystem::path Assets() const;
     std::filesystem::path Sprites() const;
     std::filesystem::path Scenes() const;
@@ -42,6 +52,7 @@ private:
 
     std::filesystem::path m_Root;
     std::string m_Name;
+    ProjectMode m_Mode = ProjectMode::Mode2D;
     std::filesystem::path m_LastScene;
     bool m_PruneAssets = true;
     bool m_PackAssets = false;

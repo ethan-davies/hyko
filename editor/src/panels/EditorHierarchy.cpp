@@ -599,27 +599,45 @@ void Editor::DrawCreateEntityMenu(hyko::EntityId parent) {
         }
     };
 
+    const bool is3D = m_ViewportMode == ViewportMode::View3D;
     const bool showGeneral = matches("Create Empty") || matches("Camera");
     if (showGeneral) {
         entry("Create Empty", [&] { CreateEntity(parent); });
         entry("Camera", [&] { CreateCamera(parent); });
     }
 
-    const bool showShapes = matches("Square") || matches("Circle") || matches("Triangle") ||
-        matches("Diamond") || matches("Hexagon") || matches("Star");
-    if (showShapes) {
-        if (anyShown) {
-            ImGui::Separator();
+    if (!is3D) {
+        const bool showShapes = matches("Square") || matches("Circle") || matches("Triangle") ||
+            matches("Diamond") || matches("Hexagon") || matches("Star");
+        if (showShapes) {
+            if (anyShown) {
+                ImGui::Separator();
+            }
+            entry("Square", [&] { CreateShape(parent, hyko::ShapeKind::Square); });
+            entry("Circle", [&] { CreateShape(parent, hyko::ShapeKind::Circle); });
+            entry("Triangle", [&] { CreateShape(parent, hyko::ShapeKind::Triangle); });
+            entry("Diamond", [&] { CreateShape(parent, hyko::ShapeKind::Diamond); });
+            entry("Hexagon", [&] { CreateShape(parent, hyko::ShapeKind::Hexagon); });
+            entry("Star", [&] { CreateShape(parent, hyko::ShapeKind::Star); });
         }
-        entry("Square", [&] { CreateShape(parent, hyko::ShapeKind::Square); });
-        entry("Circle", [&] { CreateShape(parent, hyko::ShapeKind::Circle); });
-        entry("Triangle", [&] { CreateShape(parent, hyko::ShapeKind::Triangle); });
-        entry("Diamond", [&] { CreateShape(parent, hyko::ShapeKind::Diamond); });
-        entry("Hexagon", [&] { CreateShape(parent, hyko::ShapeKind::Hexagon); });
-        entry("Star", [&] { CreateShape(parent, hyko::ShapeKind::Star); });
+    } else {
+        const bool show3DShapes = matches("Cube") || matches("Sphere") || matches("Plane") ||
+            matches("Cylinder") || matches("Capsule") || matches("Torus");
+        if (show3DShapes) {
+            if (anyShown) {
+                ImGui::Separator();
+            }
+            entry("Cube", [&] { CreateMeshPrimitive(parent, hyko::MeshPrimitive::Cube); });
+            entry("Sphere", [&] { CreateMeshPrimitive(parent, hyko::MeshPrimitive::Sphere); });
+            entry("Plane", [&] { CreateMeshPrimitive(parent, hyko::MeshPrimitive::Plane); });
+            entry("Cylinder", [&] { CreateMeshPrimitive(parent, hyko::MeshPrimitive::Cylinder); });
+            entry("Capsule", [&] { CreateMeshPrimitive(parent, hyko::MeshPrimitive::Capsule); });
+            entry("Torus", [&] { CreateMeshPrimitive(parent, hyko::MeshPrimitive::Torus); });
+        }
     }
 
-    const bool showOther = matches("Sprite") || matches("Particle Emitter") || matches("Tilemap") ||
+    const bool showOther = (!is3D && (matches("Sprite") || matches("Tilemap"))) ||
+        (is3D && (matches("Light 3D") || matches("Skybox"))) || matches("Particle Emitter") ||
         matches("UI Panel") || matches("UI Label") || matches("UI Button") || matches("UI Bar") ||
         matches("UI Image") || matches("UI Slider") || matches("UI Toggle") || matches("UI Text Input") ||
         matches("UI Scroll View") || matches("UI Horizontal Layout") || matches("UI Vertical Layout") ||
@@ -628,19 +646,32 @@ void Editor::DrawCreateEntityMenu(hyko::EntityId parent) {
         if (anyShown) {
             ImGui::Separator();
         }
-        entry("Sprite", [&] {
-            const hyko::EntityId id = m_Scene.CreateEntity(NextEntityName("Sprite"), parent);
-            m_Scene.AddComponent(id, hyko::ComponentType::Sprite);
-            m_Selected = id;
-        });
+        if (!is3D) {
+            entry("Sprite", [&] {
+                const hyko::EntityId id = m_Scene.CreateEntity(NextEntityName("Sprite"), parent);
+                m_Scene.AddComponent(id, hyko::ComponentType::Sprite);
+                m_Selected = id;
+            });
+            entry("Tilemap", [&] {
+                const hyko::EntityId id = m_Scene.CreateEntity(NextEntityName("Tilemap"), parent);
+                m_Scene.AddComponent(id, hyko::ComponentType::Tilemap);
+                m_Selected = id;
+            });
+        } else {
+            entry("Light 3D", [&] {
+                const hyko::EntityId id = m_Scene.CreateEntity(NextEntityName("Light"), parent);
+                m_Scene.AddComponent(id, hyko::ComponentType::Light3D);
+                m_Selected = id;
+            });
+            entry("Skybox", [&] {
+                const hyko::EntityId id = m_Scene.CreateEntity(NextEntityName("Skybox"), parent);
+                m_Scene.AddComponent(id, hyko::ComponentType::Skybox);
+                m_Selected = id;
+            });
+        }
         entry("Particle Emitter", [&] {
             const hyko::EntityId id = m_Scene.CreateEntity(NextEntityName("Particle Emitter"), parent);
             m_Scene.AddComponent(id, hyko::ComponentType::ParticleEmitter);
-            m_Selected = id;
-        });
-        entry("Tilemap", [&] {
-            const hyko::EntityId id = m_Scene.CreateEntity(NextEntityName("Tilemap"), parent);
-            m_Scene.AddComponent(id, hyko::ComponentType::Tilemap);
             m_Selected = id;
         });
         entry("UI Panel", [&] {
@@ -781,8 +812,15 @@ hyko::EntityId Editor::CreateCamera(hyko::EntityId parent) {
     const hyko::EntityId id = m_Scene.CreateEntity(NextEntityName("Camera"), parent);
     m_Scene.AddComponent(id, hyko::ComponentType::Camera);
     if (hyko::Entity* entity = m_Scene.Find(id)) {
-        if (entity->camera && m_Scene.PrimaryCamera() == nullptr) {
-            entity->camera->primary = true;
+        if (entity->camera) {
+            if (m_ViewportMode == ViewportMode::View3D) {
+                entity->camera->projection = hyko::ProjectionMode::Perspective;
+                entity->camera->nearClip = hyko::CameraComponent::kPerspectiveNear;
+                entity->camera->farClip = hyko::CameraComponent::kPerspectiveFar;
+            }
+            if (m_Scene.PrimaryCamera() == nullptr) {
+                entity->camera->primary = true;
+            }
         }
     }
     m_Selected = id;
@@ -803,6 +841,26 @@ hyko::EntityId Editor::CreateShape(hyko::EntityId parent, hyko::ShapeKind kind) 
     m_Scene.AddComponent(id, hyko::ComponentType::Shape);
     if (hyko::Entity* entity = m_Scene.Find(id); entity != nullptr && entity->shape) {
         entity->shape->kind = kind;
+    }
+    m_Selected = id;
+    return id;
+}
+
+hyko::EntityId Editor::CreateMeshPrimitive(hyko::EntityId parent, hyko::MeshPrimitive kind) {
+    const char* base = "Mesh";
+    switch (kind) {
+    case hyko::MeshPrimitive::Cube: base = "Cube"; break;
+    case hyko::MeshPrimitive::Sphere: base = "Sphere"; break;
+    case hyko::MeshPrimitive::Plane: base = "Plane"; break;
+    case hyko::MeshPrimitive::Capsule: base = "Capsule"; break;
+    case hyko::MeshPrimitive::Cylinder: base = "Cylinder"; break;
+    case hyko::MeshPrimitive::Torus: base = "Torus"; break;
+    }
+    const hyko::EntityId id = m_Scene.CreateEntity(NextEntityName(base), parent);
+    m_Scene.AddComponent(id, hyko::ComponentType::Mesh);
+    m_Scene.AddComponent(id, hyko::ComponentType::Material);
+    if (hyko::Entity* entity = m_Scene.Find(id); entity != nullptr && entity->mesh) {
+        entity->mesh->primitive = kind;
     }
     m_Selected = id;
     return id;

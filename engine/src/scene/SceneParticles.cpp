@@ -349,7 +349,7 @@ void Scene::SimulateParticles(float dt) {
         }
         ParticleEmitterComponent& emitter = *entity.particles;
         const WorldTransform world = GetWorldTransform(entity.id);
-        glm::vec3 gravity(0.0f, emitter.gravityScale, 0.0f);
+        glm::vec3 gravity(0.0f, -emitter.gravityScale, 0.0f);
         if (emitter.localSpace) {
             gravity = glm::inverse(world.rotation) * gravity;
         }

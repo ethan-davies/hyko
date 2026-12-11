@@ -162,6 +162,7 @@ private:
     hyko::ViewportPointer PlayPointer();
 
     void UpdateEditorCamera();
+    void EndFlyCamera();
     void UpdateGizmos();
     void PaintTilemap();
     void DrawTilePreview();
@@ -175,6 +176,7 @@ private:
     void DrawViewport();
     void DrawHighlight();
     void DrawCameraFrames();
+    void DrawLightGizmos();
     void DrawGizmos();
     void DrawHierarchy();
     void DrawHierarchyNode(hyko::EntityId id);
@@ -189,6 +191,7 @@ private:
     void DrawInspectorPhysics(hyko::Entity* entity);
     void DrawInspectorUi(hyko::Entity* entity);
     void DrawViewportSettings();
+    void DrawDebugWindow();
     void DrawLayers();
     void DrawSorting(std::string& layer, int& order);
     void EditBlendMode(hyko::BlendMode& blend);
@@ -244,6 +247,7 @@ private:
     void CancelMarquee();
     bool TilemapOwnsViewport() const;
     bool ProjectToViewport(const glm::vec3& world, glm::vec2& screen) const;
+    bool ClipSegmentToViewport(const glm::vec3& a, const glm::vec3& b, glm::vec2& outA, glm::vec2& outB) const;
     bool EntityScreenBounds(hyko::EntityId id, glm::vec2& minOut, glm::vec2& maxOut) const;
     void CaptureDragBaselines();
     void ApplyTranslationDelta(const glm::vec2& worldDelta);
@@ -261,6 +265,7 @@ private:
     hyko::EntityId CreateEntity(hyko::EntityId parent);
     hyko::EntityId CreateCamera(hyko::EntityId parent);
     hyko::EntityId CreateShape(hyko::EntityId parent, hyko::ShapeKind kind);
+    hyko::EntityId CreateMeshPrimitive(hyko::EntityId parent, hyko::MeshPrimitive kind);
     void DestroyEntity(hyko::EntityId id);
     void DestroySelection();
     void CopyEntity(hyko::EntityId id);
@@ -354,6 +359,7 @@ private:
     bool m_OpenNewFolder = false;
     char m_ContentFilter[128] = {};
     char m_ProjectName[128] = {};
+    ProjectMode m_NewProjectMode = ProjectMode::Mode2D;
     char m_NewContentFolder[128] = {};
     std::string m_ProjectError;
     PendingAction m_Pending = PendingAction::None;
@@ -378,6 +384,10 @@ private:
     glm::vec3 m_FlyPosition{0.0f, 8.0f, 14.0f};
     float m_FlyYaw = 0.6f;
     float m_FlyPitch = 0.4f;
+    double m_FlySavedCursorX = 0.0;
+    double m_FlySavedCursorY = 0.0;
+    double m_FlyLastCursorX = 0.0;
+    double m_FlyLastCursorY = 0.0;
     bool m_Orbiting = false;
     bool m_Flying = false;
     bool m_UsingGizmo3D = false;
@@ -410,6 +420,7 @@ private:
     bool m_LiveParticles = false;
     bool m_ShowLayers = false;
     bool m_ShowViewportSettings = false;
+    bool m_ShowDebug = false;
     std::vector<std::string> m_HiddenLayers;
     GizmoMode m_GizmoMode = GizmoMode::Translate;
     GizmoHandle m_ActiveHandle = GizmoHandle::None;

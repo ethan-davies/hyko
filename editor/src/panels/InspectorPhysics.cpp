@@ -351,7 +351,7 @@ void Editor::DrawInspectorPhysics(hyko::Entity* entity) {
                 hyko::MeshCollider3DComponent& collider = *entity->meshCollider3D;
                 ImGui::TextUnformatted("Offset");
                 DragAxes3("offset", &collider.offset.x, 0.02f, 0.0f, 0.0f);
-                const char* kinds[] = {"Cube", "Sphere", "Plane", "Capsule", "Cylinder"};
+                const char* kinds[] = {"Cube", "Sphere", "Plane", "Capsule", "Cylinder", "Torus"};
                 int kindIndex = static_cast<int>(collider.primitive);
                 ImGui::TextUnformatted("Primitive");
                 ImGui::SetNextItemWidth(-FLT_MIN);

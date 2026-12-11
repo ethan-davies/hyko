@@ -157,6 +157,42 @@ MeshData MakeCapsule() {
     return mesh;
 }
 
+MeshData MakeTorus() {
+    MeshData mesh;
+    constexpr float kMajorRadius = 0.35f;
+    constexpr float kMinorRadius = 0.15f;
+    constexpr int kMajorSegments = 32;
+    constexpr int kMinorSegments = 16;
+    const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
+    for (int major = 0; major <= kMajorSegments; ++major) {
+        const float u = static_cast<float>(major) / static_cast<float>(kMajorSegments);
+        const float theta = u * 2.0f * kPi;
+        const float cosTheta = std::cos(theta);
+        const float sinTheta = std::sin(theta);
+        for (int minor = 0; minor <= kMinorSegments; ++minor) {
+            const float v = static_cast<float>(minor) / static_cast<float>(kMinorSegments);
+            const float phi = v * 2.0f * kPi;
+            const float cosPhi = std::cos(phi);
+            const float sinPhi = std::sin(phi);
+            const float ring = kMajorRadius + kMinorRadius * cosPhi;
+            const glm::vec3 pos(ring * cosTheta, kMinorRadius * sinPhi, ring * sinTheta);
+            const glm::vec3 normal(cosPhi * cosTheta, sinPhi, cosPhi * sinTheta);
+            AddVertex(mesh, pos, glm::normalize(normal), {u, v});
+        }
+    }
+    const int stride = kMinorSegments + 1;
+    for (int major = 0; major < kMajorSegments; ++major) {
+        for (int minor = 0; minor < kMinorSegments; ++minor) {
+            const auto i0 = base + static_cast<std::uint32_t>(major * stride + minor);
+            const auto i1 = i0 + static_cast<std::uint32_t>(stride);
+            AddTriangle(mesh, i0, i1, i0 + 1);
+            AddTriangle(mesh, i0 + 1, i1, i1 + 1);
+        }
+    }
+    mesh.RecalculateBounds();
+    return mesh;
+}
+
 }  // namespace
 
 const char* MeshPrimitiveName(MeshPrimitive kind) {
@@ -171,6 +207,8 @@ const char* MeshPrimitiveName(MeshPrimitive kind) {
         return "capsule";
     case MeshPrimitive::Cylinder:
         return "cylinder";
+    case MeshPrimitive::Torus:
+        return "torus";
     }
     return "cube";
 }
@@ -196,6 +234,10 @@ bool MeshPrimitiveFromName(std::string_view name, MeshPrimitive& out) {
         out = MeshPrimitive::Cylinder;
         return true;
     }
+    if (name == "torus") {
+        out = MeshPrimitive::Torus;
+        return true;
+    }
     return false;
 }
 
@@ -205,6 +247,8 @@ MeshBounds MeshData::PrimitiveBounds(MeshPrimitive kind) {
         return {{-0.5f, 0.0f, -0.5f}, {0.5f, 0.0f, 0.5f}};
     case MeshPrimitive::Capsule:
         return {{-0.5f, -1.0f, -0.5f}, {0.5f, 1.0f, 0.5f}};
+    case MeshPrimitive::Torus:
+        return {{-0.5f, -0.15f, -0.5f}, {0.5f, 0.15f, 0.5f}};
     case MeshPrimitive::Cube:
     case MeshPrimitive::Sphere:
     case MeshPrimitive::Cylinder:
@@ -230,6 +274,9 @@ MeshData MeshData::Primitive(MeshPrimitive kind) {
         break;
     case MeshPrimitive::Cylinder:
         mesh = MakeCylinder();
+        break;
+    case MeshPrimitive::Torus:
+        mesh = MakeTorus();
         break;
     }
     mesh.GenerateTangents();

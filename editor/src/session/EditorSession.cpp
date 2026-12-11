@@ -97,12 +97,19 @@ void Editor::EnsurePrimaryCamera() {
         return;
     }
     if (camera->transform) {
-        camera->transform->position = glm::vec3(0.0f);
+        camera->transform->position = m_ViewportMode == ViewportMode::View3D ? glm::vec3(0.0f, 2.0f, 8.0f) : glm::vec3(0.0f);
         camera->transform->rotation = glm::quat{1.0f, 0.0f, 0.0f, 0.0f};
         camera->transform->scale = glm::vec3(1.0f);
     }
     if (camera->camera) {
-        camera->camera->orthographicSize = hyko::CameraComponent::kDefaultOrthographicSize;
+        if (m_ViewportMode == ViewportMode::View3D) {
+            camera->camera->projection = hyko::ProjectionMode::Perspective;
+            camera->camera->nearClip = hyko::CameraComponent::kPerspectiveNear;
+            camera->camera->farClip = hyko::CameraComponent::kPerspectiveFar;
+        } else {
+            camera->camera->projection = hyko::ProjectionMode::Orthographic;
+            camera->camera->orthographicSize = hyko::CameraComponent::kDefaultOrthographicSize;
+        }
         camera->camera->primary = true;
     }
 }
@@ -346,11 +353,17 @@ void Editor::TryRestoreProject() {
 }
 
 void Editor::ApplyProject(Project project) {
+    EndFlyCamera();
     if (m_Playing) {
         StopPlay();
     }
     m_Scripts.Unload();
     m_Project = std::move(project);
+    m_ViewportMode = m_Project->Is3D() ? ViewportMode::View3D : ViewportMode::View2D;
+    if (m_ViewportMode == ViewportMode::View3D) {
+        m_ShowLayers = false;
+    }
+    SyncEditorCamera(m_Framebuffer.Width(), m_Framebuffer.Height());
     m_ScriptSnapshot = {};
     m_ScriptSnapshotValid = false;
     m_ToolchainRebuildAttempted = false;
@@ -805,14 +818,26 @@ void Editor::DrawProjectUi() {
         return;
     }
 
-    ImGui::TextUnformatted("Create a project in a folder you choose.");
+    ImGui::TextUnformatted("Create a project directly inside the folder you choose.");
     ImGui::Spacing();
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint("##project-name", "Project name", m_ProjectName, sizeof(m_ProjectName));
     const std::string name = Project::NormalizeName(m_ProjectName);
     if (!name.empty() && !Project::ValidName(name)) {
-        ImGui::TextDisabled("Use a folder name without : * ? \" < > | or slashes.");
+        ImGui::TextDisabled("Use a valid project name without : * ? \" < > | or slashes.");
     }
+
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Project Type");
+    int projectMode = m_NewProjectMode == ProjectMode::Mode3D ? 1 : 0;
+    if (ImGui::RadioButton("2D", &projectMode, 0)) {
+        m_NewProjectMode = ProjectMode::Mode2D;
+    }
+    ImGui::SameLine();
+    if (ImGui::RadioButton("3D", &projectMode, 1)) {
+        m_NewProjectMode = ProjectMode::Mode3D;
+    }
+    ImGui::TextDisabled("Project type is fixed after creation.");
 
     ImGui::Spacing();
     ImGui::TextUnformatted("Location");
@@ -825,7 +850,7 @@ void Editor::DrawProjectUi() {
         m_FolderRequest = FolderRequest::CreateLocation;
     }
     if (!m_ProjectLocationChosen) {
-        ImGui::TextDisabled("Choose a folder before creating the project.");
+        ImGui::TextDisabled("Choose an empty folder before creating the project.");
     }
 
     if (!m_ProjectError.empty()) {
@@ -837,7 +862,7 @@ void Editor::DrawProjectUi() {
     const bool canCreate = m_ProjectLocationChosen && Project::ValidName(name);
     ImGui::BeginDisabled(!canCreate);
     if (ImGui::Button("Create", ImVec2(120.0f, 0.0f))) {
-        std::optional<Project> created = Project::Create(m_ProjectLocation, name);
+        std::optional<Project> created = Project::Create(m_ProjectLocation, name, m_NewProjectMode);
         if (!created) {
             m_ProjectError = "Could not create that project. See the console for details.";
         } else {

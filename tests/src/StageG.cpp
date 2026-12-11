@@ -317,6 +317,16 @@ void CheckParticleSimulation() {
     positions = scene.ActiveParticlePositions(emitterId);
     CHECK(positions.size() == 1);
     CHECK(NearlyVec(positions[0], glm::vec2{0.0f, 0.0f}));
+
+    // Positive gravity accelerates particles downward (-Y).
+    emitter.velocity = glm::vec3{0.0f};
+    emitter.gravityScale = 10.0f;
+    emitter.spawnRate = 0.0f;
+    scene.BurstParticles(emitterId, 1);
+    scene.SimulateParticles(0.1f);
+    positions = scene.ActiveParticlePositions(emitterId);
+    CHECK(positions.size() == 1);
+    CHECK(positions[0].y < 0.0f);
 }
 
 void CheckParticlePlayback() {

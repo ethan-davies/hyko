@@ -156,33 +156,30 @@ bool Project::EnsureLayout(const std::filesystem::path& root) {
     return true;
 }
 
-std::optional<Project> Project::Create(const std::filesystem::path& parent, const std::string& name) {
-    const std::string folderName = NormalizeName(name);
-    if (!ValidName(folderName)) {
-        hyko::Error("Project name '{}' cannot be used as a folder", folderName);
+std::optional<Project> Project::Create(
+    const std::filesystem::path& directory,
+    const std::string& name,
+    ProjectMode mode) {
+    const std::string projectName = NormalizeName(name);
+    if (!ValidName(projectName)) {
+        hyko::Error("Project name '{}' is not valid", projectName);
         return std::nullopt;
     }
     std::error_code error;
-    if (parent.empty() || !std::filesystem::is_directory(parent, error) || error) {
+    if (directory.empty() || !std::filesystem::is_directory(directory, error) || error) {
         hyko::Error("Choose a folder to create the project in");
         return std::nullopt;
     }
 
-    const std::filesystem::path root = Canonical(parent / folderName);
+    const std::filesystem::path root = Canonical(directory);
     const std::filesystem::path marker = root / kProjectFile;
     if (std::filesystem::exists(marker, error) && !error) {
         hyko::Error("A project already exists at {}", root.generic_string());
         return std::nullopt;
     }
-    if (std::filesystem::exists(root, error) && !error) {
-        if (!std::filesystem::is_directory(root, error) || error) {
-            hyko::Error("{} is not a folder", root.generic_string());
-            return std::nullopt;
-        }
-        if (!std::filesystem::is_empty(root, error) && !error) {
-            hyko::Error("Folder {} is not empty", root.generic_string());
-            return std::nullopt;
-        }
+    if (!std::filesystem::is_empty(root, error) && !error) {
+        hyko::Error("Folder {} is not empty", root.generic_string());
+        return std::nullopt;
     }
 
     if (!EnsureLayout(root)) {
@@ -211,11 +208,12 @@ std::optional<Project> Project::Create(const std::filesystem::path& parent, cons
 
     Project project;
     project.m_Root = root;
-    project.m_Name = folderName;
+    project.m_Name = projectName;
+    project.m_Mode = mode;
 
     hyko::Scene scene;
     scene.Reset({}, 1);
-    const std::filesystem::path scenePath = root / (folderName + ".hyko");
+    const std::filesystem::path scenePath = root / (projectName + ".hyko");
     const glm::vec4 clearColor{41.0f / 255.0f, 41.0f / 255.0f, 41.0f / 255.0f, 1.0f};
     if (!hyko::SaveScene(scene, scenePath, {}, clearColor)) {
         return std::nullopt;
@@ -264,6 +262,11 @@ std::optional<Project> Project::Open(const std::filesystem::path& directory) {
             project.m_Name = stored;
         }
     }
+    if (document.contains("mode") && document["mode"].is_string()) {
+        if (document["mode"].get<std::string>() == "3d") {
+            project.m_Mode = ProjectMode::Mode3D;
+        }
+    }
     if (document.contains("lastScene") && document["lastScene"].is_string()) {
         project.m_LastScene = ResolveStored(root, document["lastScene"].get<std::string>());
     }
@@ -304,6 +307,7 @@ void Project::SetExportSettings(bool pruneAssets, bool packAssets, std::string i
 bool Project::Save() const {
     json document = {
         {"name", m_Name},
+        {"mode", m_Mode == ProjectMode::Mode3D ? "3d" : "2d"},
         {"lastScene", StoredScene(m_Root, m_LastScene)},
         {"export",
          {{"pruneAssets", m_PruneAssets},

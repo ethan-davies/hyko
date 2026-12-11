@@ -549,14 +549,15 @@ void Editor::DrawProperties() {
             const auto matches = [&](const std::string& name) {
                 return query.empty() || LowerCopy(name).find(query) != std::string::npos;
             };
+            const bool is3D = m_ViewportMode == ViewportMode::View3D;
             bool builtinListed = false;
-            if (!entity->mesh && matches("Mesh")) {
+            if (is3D && !entity->mesh && matches("Mesh")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Mesh")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::Mesh);
                 }
             }
-            if (!entity->material && matches("Material")) {
+            if (is3D && !entity->material && matches("Material")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Material")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::Material);
@@ -568,133 +569,133 @@ void Editor::DrawProperties() {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::AudioSource);
                 }
             }
-            if (!entity->shape && matches("Shape")) {
+            if (!is3D && !entity->shape && matches("Shape")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Shape")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::Shape);
                 }
             }
-            if (!entity->sprite && matches("Sprite")) {
+            if (!is3D && !entity->sprite && matches("Sprite")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Sprite")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::Sprite);
                 }
             }
-            if (!entity->camera2D && matches("Camera 2D Controller")) {
+            if (!is3D && !entity->camera2D && matches("Camera 2D Controller")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Camera 2D Controller")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::Camera2DController);
                 }
             }
-            if (!entity->camera3D && matches("Camera 3D Controller")) {
+            if (is3D && !entity->camera3D && matches("Camera 3D Controller")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Camera 3D Controller")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::Camera3DController);
                 }
             }
-            if (!entity->light2D && matches("Light 2D")) {
+            if (!is3D && !entity->light2D && matches("Light 2D")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Light 2D")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::Light2D);
                 }
             }
-            if (!entity->light3D && matches("Light 3D")) {
+            if (is3D && !entity->light3D && matches("Light 3D")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Light 3D")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::Light3D);
                 }
             }
-            if (!entity->skybox && matches("Skybox")) {
+            if (is3D && !entity->skybox && matches("Skybox")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Skybox")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::Skybox);
                 }
             }
-            if (!entity->shadowCaster2D && matches("Shadow Caster 2D")) {
+            if (!is3D && !entity->shadowCaster2D && matches("Shadow Caster 2D")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Shadow Caster 2D")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::ShadowCaster2D);
                 }
             }
-            if (!entity->collider && matches("Box Collider")) {
+            if (!is3D && !entity->collider && matches("Box Collider")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Box Collider")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::BoxCollider);
                 }
             }
-            if (!entity->circleCollider && matches("Circle Collider 2D")) {
+            if (!is3D && !entity->circleCollider && matches("Circle Collider 2D")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Circle Collider 2D")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::CircleCollider2D);
                 }
             }
-            if (!entity->capsuleCollider && matches("Capsule Collider 2D")) {
+            if (!is3D && !entity->capsuleCollider && matches("Capsule Collider 2D")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Capsule Collider 2D")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::CapsuleCollider2D);
                 }
             }
-            if (!entity->polygonCollider && matches("Polygon Collider 2D")) {
+            if (!is3D && !entity->polygonCollider && matches("Polygon Collider 2D")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Polygon Collider 2D")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::PolygonCollider2D);
                 }
             }
-            if (!entity->joint2D && matches("Joint 2D")) {
+            if (!is3D && !entity->joint2D && matches("Joint 2D")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Joint 2D")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::Joint2D);
                 }
             }
-            if (!entity->rigidbody && matches("Rigidbody")) {
+            if (!is3D && !entity->rigidbody && matches("Rigidbody")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Rigidbody")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::Rigidbody);
                 }
             }
-            if (!entity->boxCollider3D && matches("Box Collider 3D")) {
+            if (is3D && !entity->boxCollider3D && matches("Box Collider 3D")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Box Collider 3D")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::BoxCollider3D);
                 }
             }
-            if (!entity->sphereCollider3D && matches("Sphere Collider 3D")) {
+            if (is3D && !entity->sphereCollider3D && matches("Sphere Collider 3D")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Sphere Collider 3D")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::SphereCollider3D);
                 }
             }
-            if (!entity->capsuleCollider3D && matches("Capsule Collider 3D")) {
+            if (is3D && !entity->capsuleCollider3D && matches("Capsule Collider 3D")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Capsule Collider 3D")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::CapsuleCollider3D);
                 }
             }
-            if (!entity->convexHullCollider3D && matches("Convex Hull Collider 3D")) {
+            if (is3D && !entity->convexHullCollider3D && matches("Convex Hull Collider 3D")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Convex Hull Collider 3D")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::ConvexHullCollider3D);
                 }
             }
-            if (!entity->meshCollider3D && matches("Mesh Collider 3D")) {
+            if (is3D && !entity->meshCollider3D && matches("Mesh Collider 3D")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Mesh Collider 3D")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::MeshCollider3D);
                 }
             }
-            if (!entity->rigidbody3D && matches("Rigidbody 3D")) {
+            if (is3D && !entity->rigidbody3D && matches("Rigidbody 3D")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Rigidbody 3D")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::Rigidbody3D);
                 }
             }
-            if (!entity->joint3D && matches("Joint 3D")) {
+            if (is3D && !entity->joint3D && matches("Joint 3D")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Joint 3D")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::Joint3D);
                 }
             }
-            if (!entity->character3D && matches("Character Controller 3D")) {
+            if (is3D && !entity->character3D && matches("Character Controller 3D")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Character Controller 3D")) {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::CharacterController3D);
@@ -875,38 +876,64 @@ bool Editor::AddBehavior(hyko::EntityId id, const std::string& name) {
     return m_Scene.AddScript(id, std::move(component));
 }
 
-void Editor::DrawViewportSettings() {
-    if (!m_ShowViewportSettings) {
+void Editor::DrawDebugWindow() {
+    if (!m_ShowDebug) {
         return;
     }
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + 180.0f, viewport->Pos.y + 120.0f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(360.0f, 640.0f), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Viewport & Debug###HykoViewportSettings", &m_ShowViewportSettings, ImGuiWindowFlags_NoDocking)) {
+    ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + 220.0f, viewport->Pos.y + 140.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(320.0f, 260.0f), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("Debug###HykoDebug", &m_ShowDebug, ImGuiWindowFlags_NoDocking)) {
         ImGui::End();
         return;
     }
 
-    ImGui::SeparatorText("Debug");
+    ImGui::SeparatorText("Rendering");
     if (ImGui::Checkbox("VSync", &m_VSync)) {
         m_Window.SetVSync(m_VSync);
     }
     ImGui::Checkbox("Wireframe", &m_Wireframe);
+    if (ImGui::Button("Reload Shader", ImVec2(-FLT_MIN, 0.0f))) {
+        if (m_Renderer.ReloadShader()) {
+            hyko::Info("Shader reloaded");
+        }
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Recompile the built-in quad shader; a failed compile keeps the previous one.");
+    }
+
+    ImGui::SeparatorText("Overlays");
     ImGui::Checkbox("Colliders", &m_ShowColliders);
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Draw a green box around each collider. Overlapping boxes turn red.");
     }
-    ImGui::Checkbox("Animator states", &m_ShowAnimatorStates);
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("While playing, draw each animator state above its entity.");
+    if (m_ViewportMode == ViewportMode::View2D) {
+        ImGui::Checkbox("Animator states", &m_ShowAnimatorStates);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("While playing, draw each animator state above its entity.");
+        }
     }
     ImGui::Checkbox("UI overlay", &m_ShowUiInViewport);
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Preview scene UI in the editor viewport (anchored to the game camera).");
     }
 
+    ImGui::End();
+}
+
+void Editor::DrawViewportSettings() {
+    if (!m_ShowViewportSettings) {
+        return;
+    }
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x + 180.0f, viewport->Pos.y + 120.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(360.0f, 600.0f), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("Viewport Settings###HykoViewportSettings", &m_ShowViewportSettings, ImGuiWindowFlags_NoDocking)) {
+        ImGui::End();
+        return;
+    }
+
     ImGui::SeparatorText("Viewport");
-    SectionNote("Background of the viewport. Reloading the shader recompiles the quad shader; a failed compile keeps the previous one.");
     ImGui::TextUnformatted("Background");
     if (m_Playing) {
         ImGui::BeginDisabled();
@@ -940,21 +967,18 @@ void Editor::DrawViewportSettings() {
     if (ImGui::Button("Reset Font")) {
         LoadUiFont(hyko::AssetPath("fonts/Roboto-Regular.ttf"));
     }
-    if (ImGui::Button("Reload Shader", ImVec2(-FLT_MIN, 0.0f))) {
-        if (m_Renderer.ReloadShader()) {
-            hyko::Info("Shader reloaded");
-        }
-    }
 
-    ImGui::SeparatorText("2D Lighting");
-    hyko::Lighting2DSettings lighting = m_Scene.Lighting2D();
-    bool lightingChanged = false;
-    lightingChanged |= ImGui::Checkbox("Enable 2D Lighting", &lighting.enabled);
-    lightingChanged |= ImGui::ColorEdit3("Ambient Color", &lighting.ambientColor.x);
-    lightingChanged |= ImGui::DragFloat("Ambient Intensity", &lighting.ambientIntensity, 0.02f, 0.0f, 5.0f);
-    lightingChanged |= ImGui::Checkbox("Enable 2D Shadows", &lighting.enableShadows);
-    if (lightingChanged) {
-        m_Scene.SetLighting2D(lighting);
+    if (m_ViewportMode == ViewportMode::View2D) {
+        ImGui::SeparatorText("2D Lighting");
+        hyko::Lighting2DSettings lighting = m_Scene.Lighting2D();
+        bool lightingChanged = false;
+        lightingChanged |= ImGui::Checkbox("Enable 2D Lighting", &lighting.enabled);
+        lightingChanged |= ImGui::ColorEdit3("Ambient Color", &lighting.ambientColor.x);
+        lightingChanged |= ImGui::DragFloat("Ambient Intensity", &lighting.ambientIntensity, 0.02f, 0.0f, 5.0f);
+        lightingChanged |= ImGui::Checkbox("Enable 2D Shadows", &lighting.enableShadows);
+        if (lightingChanged) {
+            m_Scene.SetLighting2D(lighting);
+        }
     }
 
     ImGui::SeparatorText("Post Processing");

@@ -530,6 +530,7 @@ enum class MeshPrimitive {
     Plane,
     Capsule,
     Cylinder,
+    Torus,
 };
 
 // `mesh` is the loaded file when `meshPath` resolved. An empty path draws `primitive`.
@@ -1084,7 +1085,7 @@ struct ParticleEmitterComponent {
     glm::vec3 velocity{0.0f, 1.0f, 0.0f};
     // Per-axis variance added to `velocity` at spawn.
     glm::vec3 velocityVariance{0.0f};
-    // World-space acceleration along +Y, applied after spawn. Default 0.
+    // World-space downward acceleration along -Y, applied after spawn. Default 0.
     float gravityScale = 0.0f;
 
     glm::vec4 colorStart{1.0f, 1.0f, 1.0f, 1.0f};
