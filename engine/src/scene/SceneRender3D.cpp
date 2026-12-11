@@ -331,4 +331,73 @@ void Scene::RenderMeshes(Renderer3D& renderer, ResourceManager& resources) const
             item.bones);
     }
 }
+
+void Scene::RenderMeshOutline(
+    EntityId id,
+    Renderer3D& renderer,
+    ResourceManager& resources,
+    const glm::vec4& color,
+    float thicknessPx,
+    int viewportWidth,
+    int viewportHeight) const {
+    const Entity* entity = Find(id);
+    if (entity == nullptr || !entity->mesh || !entity->transform || !IsActiveInHierarchy(id)) {
+        return;
+    }
+    const Mesh* mesh = resources.Get(entity->mesh->mesh);
+    if (mesh == nullptr && entity->mesh->meshPath.empty()) {
+        mesh = resources.Get(resources.Primitive(entity->mesh->primitive));
+    }
+    if (mesh == nullptr || mesh->IndexCount() == 0) {
+        return;
+    }
+
+    const glm::mat4 model = GetWorldTransform(id).matrix;
+    std::vector<glm::mat4> bones;
+    const Skeleton& skeleton = mesh->GetSkeleton();
+    if (!skeleton.empty()) {
+        const auto wrap = [](float time, float duration, bool loop) {
+            if (!(duration > 0.0f)) {
+                return std::max(0.0f, time);
+            }
+            if (!loop) {
+                return std::clamp(time, 0.0f, duration);
+            }
+            time = std::fmod(time, duration);
+            if (time < 0.0f) {
+                time += duration;
+            }
+            return time;
+        };
+        const AnimatorState* state = nullptr;
+        if (entity->animator) {
+            for (const AnimatorState& candidate : entity->animator->states) {
+                if (candidate.name == entity->animator->current) {
+                    state = &candidate;
+                    break;
+                }
+            }
+        }
+        const SkeletalClip* clip = state != nullptr ? skeleton.FindClip(state->clip) : nullptr;
+        std::vector<JointPose> pose;
+        if (clip == nullptr) {
+            SampleClip(skeleton, SkeletalClip{}, 0.0f, pose);
+        } else {
+            const float time = wrap(entity->animator->time, clip->duration, state->loop);
+            SampleClip(skeleton, *clip, time, pose);
+            if (entity->animator->blend < 1.0f && !entity->animator->previous.empty()) {
+                if (const SkeletalClip* previous = skeleton.FindClip(entity->animator->previous)) {
+                    std::vector<JointPose> from;
+                    const float previousTime =
+                        wrap(entity->animator->previousTime, previous->duration, entity->animator->previousLoop);
+                    SampleClip(skeleton, *previous, previousTime, from);
+                    BlendJointPoses(from, pose, entity->animator->blend, pose);
+                }
+            }
+        }
+        BuildBonePalette(skeleton, pose, bones);
+    }
+
+    renderer.DrawOutline(*mesh, model, bones, color, thicknessPx, viewportWidth, viewportHeight);
+}
 }  // namespace hyko

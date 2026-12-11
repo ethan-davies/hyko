@@ -464,13 +464,26 @@ void Editor::DrawInspectorRender(hyko::Entity* entity) {
                 }
                 if (emitter.renderMode == hyko::ParticleRenderMode::Mesh) {
                     const char* kinds[] = {"Cube", "Sphere", "Plane", "Capsule", "Cylinder", "Torus"};
-                    int kindIndex = static_cast<int>(emitter.meshPrimitive);
-                    ImGui::SetNextItemWidth(-FLT_MIN);
-                    if (ImGui::Combo("##particle-mesh", &kindIndex, kinds, IM_ARRAYSIZE(kinds))) {
-                        emitter.meshPrimitive = static_cast<hyko::MeshPrimitive>(kindIndex);
+                    const int kindIndex = static_cast<int>(emitter.meshPrimitive);
+                    const std::string meshLabel = emitter.meshPath.empty()
+                        ? std::string(kinds[std::clamp(kindIndex, 0, 5)])
+                        : std::filesystem::path(emitter.meshPath).filename().string();
+                    const float thumb = 36.0f;
+                    const ImVec2 cursor = ImGui::GetCursorScreenPos();
+                    ImGui::Dummy(ImVec2(thumb, thumb));
+                    if (emitter.meshPath.empty()) {
+                        MeshPicker::DrawPrimitivePreview(
+                            ImGui::GetWindowDrawList(),
+                            emitter.meshPrimitive,
+                            cursor,
+                            ImVec2(cursor.x + thumb, cursor.y + thumb));
+                    } else {
+                        ImDrawList* draw = ImGui::GetWindowDrawList();
+                        draw->AddRectFilled(cursor, ImVec2(cursor.x + thumb, cursor.y + thumb), ImGui::GetColorU32(ImVec4(0.16f, 0.17f, 0.20f, 1.0f)), 3.0f);
+                        draw->AddRect(cursor, ImVec2(cursor.x + thumb, cursor.y + thumb), IM_COL32(90, 200, 210, 220), 3.0f);
+                        const ImVec2 ts = ImGui::CalcTextSize("3D");
+                        draw->AddText(ImVec2(cursor.x + (thumb - ts.x) * 0.5f, cursor.y + (thumb - ts.y) * 0.5f), IM_COL32(90, 200, 210, 255), "3D");
                     }
-                    const std::string modelLabel = emitter.meshPath.empty() ? std::string("None") : emitter.meshPath;
-                    ImGui::TextUnformatted(modelLabel.c_str());
                     if (ImGui::BeginDragDropTarget()) {
                         if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kAssetPayload)) {
                             const char* text = static_cast<const char*>(payload->Data);
@@ -484,9 +497,24 @@ void Editor::DrawInspectorRender(hyko::Entity* entity) {
                         }
                         ImGui::EndDragDropTarget();
                     }
-                    if (!emitter.meshPath.empty() && ImGui::Button("Clear Model")) {
-                        emitter.meshPath.clear();
-                        emitter.mesh = {};
+                    ImGui::SameLine();
+                    ImGui::BeginGroup();
+                    ImGui::TextUnformatted(meshLabel.c_str());
+                    if (emitter.meshPath.empty()) {
+                        ImGui::TextDisabled("Default primitive");
+                    } else {
+                        ImGui::TextDisabled("%s", emitter.meshPath.c_str());
+                    }
+                    ImGui::EndGroup();
+                    if (ImGui::Button("Select Mesh...")) {
+                        OpenMeshPickerForParticles(entity->id);
+                    }
+                    if (!emitter.meshPath.empty()) {
+                        ImGui::SameLine();
+                        if (ImGui::Button("Clear Model")) {
+                            emitter.meshPath.clear();
+                            emitter.mesh = {};
+                        }
                     }
                 }
 
@@ -516,15 +544,27 @@ void Editor::DrawInspectorRender(hyko::Entity* entity) {
                 }
                 hyko::MeshComponent& mesh = *entity->mesh;
                 const char* kinds[] = {"Cube", "Sphere", "Plane", "Capsule", "Cylinder", "Torus"};
-                int kindIndex = static_cast<int>(mesh.primitive);
-                ImGui::TextUnformatted("Primitive");
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::Combo("##mesh-primitive", &kindIndex, kinds, IM_ARRAYSIZE(kinds))) {
-                    mesh.primitive = static_cast<hyko::MeshPrimitive>(kindIndex);
+                const int kindIndex = static_cast<int>(mesh.primitive);
+                const std::string meshLabel = mesh.meshPath.empty()
+                    ? std::string(kinds[std::clamp(kindIndex, 0, 5)])
+                    : std::filesystem::path(mesh.meshPath).filename().string();
+
+                const float thumb = 44.0f;
+                const ImVec2 cursor = ImGui::GetCursorScreenPos();
+                ImGui::Dummy(ImVec2(thumb, thumb));
+                if (mesh.meshPath.empty()) {
+                    MeshPicker::DrawPrimitivePreview(
+                        ImGui::GetWindowDrawList(),
+                        mesh.primitive,
+                        cursor,
+                        ImVec2(cursor.x + thumb, cursor.y + thumb));
+                } else {
+                    ImDrawList* draw = ImGui::GetWindowDrawList();
+                    draw->AddRectFilled(cursor, ImVec2(cursor.x + thumb, cursor.y + thumb), ImGui::GetColorU32(ImVec4(0.16f, 0.17f, 0.20f, 1.0f)), 3.0f);
+                    draw->AddRect(cursor, ImVec2(cursor.x + thumb, cursor.y + thumb), IM_COL32(90, 200, 210, 220), 3.0f);
+                    const ImVec2 ts = ImGui::CalcTextSize("3D");
+                    draw->AddText(ImVec2(cursor.x + (thumb - ts.x) * 0.5f, cursor.y + (thumb - ts.y) * 0.5f), IM_COL32(90, 200, 210, 255), "3D");
                 }
-                ImGui::TextUnformatted("Model");
-                const std::string modelLabel = mesh.meshPath.empty() ? std::string("None") : mesh.meshPath;
-                ImGui::TextUnformatted(modelLabel.c_str());
                 if (ImGui::BeginDragDropTarget()) {
                     if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kAssetPayload)) {
                         const char* text = static_cast<const char*>(payload->Data);
@@ -538,15 +578,27 @@ void Editor::DrawInspectorRender(hyko::Entity* entity) {
                     }
                     ImGui::EndDragDropTarget();
                 }
-                if (!mesh.meshPath.empty() && ImGui::Button("Clear Model")) {
-                    mesh.meshPath.clear();
-                    mesh.mesh = {};
+                ImGui::SameLine();
+                ImGui::BeginGroup();
+                ImGui::TextUnformatted(meshLabel.c_str());
+                if (mesh.meshPath.empty()) {
+                    ImGui::TextDisabled("Default primitive");
+                } else {
+                    ImGui::TextDisabled("%s", mesh.meshPath.c_str());
+                }
+                ImGui::EndGroup();
+
+                if (ImGui::Button("Select Mesh...")) {
+                    OpenMeshPickerForMesh(entity->id);
                 }
                 if (!mesh.meshPath.empty()) {
-                    SectionNote("The model file is drawn instead of the primitive.");
-                } else {
-                    SectionNote("Drop a .gltf or .glb file to replace the primitive.");
+                    ImGui::SameLine();
+                    if (ImGui::Button("Clear Model")) {
+                        mesh.meshPath.clear();
+                        mesh.mesh = {};
+                    }
                 }
+                SectionNote("Use Select Mesh... to choose a primitive or import/pick a .gltf/.glb model.");
             }
             ImGui::PopID();
         }

@@ -105,6 +105,14 @@ public:
         const Shader* shader,
         bool transparent,
         std::span<const glm::mat4> bones);
+    void DrawOutline(
+        const Mesh& mesh,
+        const glm::mat4& model,
+        std::span<const glm::mat4> bones,
+        const glm::vec4& color,
+        float thicknessPx,
+        int viewportWidth,
+        int viewportHeight);
     void End();
 
 private:
@@ -124,6 +132,7 @@ private:
     ShaderHandle m_Shader;
     ShaderHandle m_DepthShader;
     ShaderHandle m_PointShader;
+    ShaderHandle m_OutlineShader;
     Environment m_Environment;
     ShadowMap m_Shadows;
     Camera m_Camera;

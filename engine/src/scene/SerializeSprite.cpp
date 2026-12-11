@@ -526,6 +526,18 @@ void WriteSpriteEntity(json& node, const Entity& entity, const SceneAssetLookup&
     if (entity.sprite) {
         json sprite;
         sprite["tint"] = WriteVec4(entity.sprite->tint);
+        if (entity.sprite->shape != ShapeKind::Square) {
+            const char* shapeKind = "square";
+            switch (entity.sprite->shape) {
+            case ShapeKind::Square: shapeKind = "square"; break;
+            case ShapeKind::Circle: shapeKind = "circle"; break;
+            case ShapeKind::Triangle: shapeKind = "triangle"; break;
+            case ShapeKind::Diamond: shapeKind = "diamond"; break;
+            case ShapeKind::Hexagon: shapeKind = "hexagon"; break;
+            case ShapeKind::Star: shapeKind = "star"; break;
+            }
+            sprite["shape"] = shapeKind;
+        }
         if (!entity.sprite->spritePath.empty()) {
             sprite["sprite"] = entity.sprite->spritePath;
         }
@@ -712,11 +724,34 @@ void ReadSpriteEntity(const json& node, const SceneAssetLookup& assets, int vers
     (void)assets;
     (void)version;
     (void)entity;
+    const auto parseShapeKind = [](const std::string& kind) -> ShapeKind {
+        if (kind == "circle") {
+            return ShapeKind::Circle;
+        }
+        if (kind == "triangle") {
+            return ShapeKind::Triangle;
+        }
+        if (kind == "diamond") {
+            return ShapeKind::Diamond;
+        }
+        if (kind == "hexagon") {
+            return ShapeKind::Hexagon;
+        }
+        if (kind == "star") {
+            return ShapeKind::Star;
+        }
+        return ShapeKind::Square;
+    };
+
     if (node.contains("sprite") && node.at("sprite").is_object()) {
         SpriteComponent sprite;
         const json& value = node.at("sprite");
         if (value.contains("tint")) {
             ReadVec4(value.at("tint"), sprite.tint);
+        }
+        const std::string shapeKind = ReadString(value, "shape");
+        if (!shapeKind.empty()) {
+            sprite.shape = parseShapeKind(shapeKind);
         }
         sprite.spritePath = ReadString(value, "sprite");
         sprite.animation = ReadString(value, "animation");
@@ -760,35 +795,43 @@ void ReadSpriteEntity(const json& node, const SceneAssetLookup& assets, int vers
     }
 
     if (node.contains("shape") && node.at("shape").is_object()) {
-        ShapeComponent shape;
         const json& value = node.at("shape");
-        const std::string kind = ReadString(value, "kind");
-        if (kind == "circle") {
-            shape.kind = ShapeKind::Circle;
-        } else if (kind == "triangle") {
-            shape.kind = ShapeKind::Triangle;
-        } else if (kind == "diamond") {
-            shape.kind = ShapeKind::Diamond;
-        } else if (kind == "hexagon") {
-            shape.kind = ShapeKind::Hexagon;
-        } else if (kind == "star") {
-            shape.kind = ShapeKind::Star;
-        } else {
-            shape.kind = ShapeKind::Square;
-        }
+        const ShapeKind kind = parseShapeKind(ReadString(value, "kind"));
+        glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
         if (value.contains("color")) {
-            ReadVec4(value.at("color"), shape.color);
+            ReadVec4(value.at("color"), color);
         }
         const std::string layer = ReadString(value, "sortingLayer");
-        if (!layer.empty()) {
-            shape.sortingLayer = layer;
-        }
+        int order = 0;
         if (value.contains("order")) {
-            ReadInt(value.at("order"), shape.orderInLayer);
+            ReadInt(value.at("order"), order);
         }
-        ReadBlend(value, shape.blend);
-        ReadShaderBinding(value, assets, entity.name, shape.shader);
-        entity.shape = std::move(shape);
+        BlendMode blend = BlendMode::Alpha;
+        ReadBlend(value, blend);
+        ShaderBinding shader;
+        ReadShaderBinding(value, assets, entity.name, shader);
+
+        if (!entity.sprite) {
+            SpriteComponent migrated;
+            migrated.shape = kind;
+            migrated.tint = color;
+            migrated.sortingLayer = layer.empty() ? std::string("Default") : layer;
+            migrated.orderInLayer = order;
+            migrated.blend = blend;
+            migrated.shader = std::move(shader);
+            entity.sprite = std::move(migrated);
+        } else {
+            ShapeComponent shape;
+            shape.kind = kind;
+            shape.color = color;
+            if (!layer.empty()) {
+                shape.sortingLayer = layer;
+            }
+            shape.orderInLayer = order;
+            shape.blend = blend;
+            shape.shader = std::move(shader);
+            entity.shape = std::move(shape);
+        }
     }
 
     if (node.contains("animation") && node.at("animation").is_object()) {

@@ -217,9 +217,46 @@ void Editor::Perform(PendingAction action) {
     case PendingAction::Open:
         BeginFileDialog(FileDialog::Open);
         break;
-    case PendingAction::OpenRecent:
-        LoadDocument(m_RecentTarget);
+    case PendingAction::OpenRecent: {
+        std::filesystem::path target = m_RecentTarget;
+        std::filesystem::path projectDir;
+        if (!target.empty()) {
+            std::filesystem::path probe = target.parent_path();
+            while (!probe.empty()) {
+                std::error_code probeError;
+                if (std::filesystem::is_regular_file(probe / "hyko.project", probeError) && !probeError) {
+                    projectDir = probe;
+                    break;
+                }
+                const std::filesystem::path parent = probe.parent_path();
+                if (parent == probe) {
+                    break;
+                }
+                probe = parent;
+            }
+        }
+        bool differentProject = false;
+        if (!projectDir.empty()) {
+            if (!m_Project) {
+                differentProject = true;
+            } else {
+                std::error_code eqError;
+                differentProject = !std::filesystem::equivalent(projectDir, m_Project->Root(), eqError) || eqError;
+            }
+        }
+        if (differentProject) {
+            if (std::optional<Project> project = Project::Open(projectDir)) {
+                ApplyProject(std::move(*project));
+                std::error_code eqError;
+                if (m_ScenePath.empty() || !std::filesystem::equivalent(m_ScenePath, target, eqError) || eqError) {
+                    LoadDocument(target);
+                }
+                break;
+            }
+        }
+        LoadDocument(target);
         break;
+    }
     case PendingAction::Exit:
         m_CloseConfirmed = true;
         m_Window.RequestClose();
@@ -359,6 +396,21 @@ void Editor::ApplyProject(Project project) {
     }
     m_Scripts.Unload();
     m_Project = std::move(project);
+    m_View2DPosition = {0.0f, 0.0f};
+    m_View2DSize = 10.0f;
+    m_OrbitPivot = {0.0f, 0.0f, 0.0f};
+    m_OrbitYaw = 0.6f;
+    m_OrbitPitch = 0.4f;
+    m_OrbitDistance = 18.0f;
+    m_OrbitFov = 60.0f;
+    m_FlyPosition = {0.0f, 8.0f, 14.0f};
+    m_FlyYaw = 0.6f;
+    m_FlyPitch = 0.4f;
+    m_Panning = false;
+    m_Orbiting = false;
+    m_UsingGizmo3D = false;
+    m_Gizmo3DDrag = false;
+    m_ActiveHandle = GizmoHandle::None;
     m_ViewportMode = m_Project->Is3D() ? ViewportMode::View3D : ViewportMode::View2D;
     if (m_ViewportMode == ViewportMode::View3D) {
         m_ShowLayers = false;
@@ -374,6 +426,7 @@ void Editor::ApplyProject(Project project) {
     LoadProjectInput();
     m_SpriteEditor.SetProjectAssets(m_Project->Assets());
     m_SpritePicker.SetProjectAssets(m_Project->Assets());
+    m_MeshPicker.SetProjectAssets(m_Project->Assets());
     m_ContentDir = m_Project->Root();
     m_SelectedContent.clear();
     m_ContentFilter[0] = '\0';
@@ -661,9 +714,13 @@ void Editor::ServiceFolderPicker() {
 
 void Editor::OpenSpritePickerForSprite(hyko::EntityId entityId) {
     std::filesystem::path current;
-    if (const hyko::Entity* entity = m_Scene.Find(entityId);
-        entity != nullptr && entity->sprite && !entity->sprite->spritePath.empty()) {
-        current = ResolveAsset(entity->sprite->spritePath);
+    std::optional<hyko::ShapeKind> currentShape;
+    if (const hyko::Entity* entity = m_Scene.Find(entityId); entity != nullptr && entity->sprite) {
+        if (!entity->sprite->spritePath.empty()) {
+            current = ResolveAsset(entity->sprite->spritePath);
+        } else {
+            currentShape = entity->sprite->shape;
+        }
     }
     m_SpritePicker.Open(
         current,
@@ -699,6 +756,26 @@ void Editor::OpenSpritePickerForSprite(hyko::EntityId entityId) {
             std::error_code error;
             std::filesystem::create_directories(dir, error);
             CreateContentSprite(dir);
+        },
+        currentShape,
+        [this, entityId](hyko::ShapeKind shape) {
+            if (m_Playing) {
+                return;
+            }
+            hyko::Entity* entity = m_Scene.Find(entityId);
+            if (entity != nullptr && entity->sprite) {
+                entity->sprite->spritePath.clear();
+                entity->sprite->asset = {};
+                entity->sprite->animation.clear();
+                entity->sprite->frame = 0;
+                entity->sprite->accumulator = 0.0f;
+                entity->sprite->framesPerSecond = 0.0f;
+                entity->sprite->subTexture = {};
+                entity->sprite->shape = shape;
+            }
+        },
+        [this](const std::filesystem::path& path) {
+            m_SpriteEditor.NoteDeleted(path);
         });
 }
 
@@ -742,6 +819,11 @@ void Editor::OpenSpritePickerForParticles(hyko::EntityId entityId) {
             std::error_code error;
             std::filesystem::create_directories(dir, error);
             CreateContentSprite(dir);
+        },
+        std::nullopt,
+        {},
+        [this](const std::filesystem::path& path) {
+            m_SpriteEditor.NoteDeleted(path);
         });
 }
 
@@ -785,6 +867,173 @@ void Editor::OpenSpritePickerForUi(hyko::EntityId entityId) {
             std::error_code error;
             std::filesystem::create_directories(dir, error);
             CreateContentSprite(dir);
+        },
+        std::nullopt,
+        {},
+        [this](const std::filesystem::path& path) {
+            m_SpriteEditor.NoteDeleted(path);
+        });
+}
+
+void Editor::OpenMeshPickerForMesh(hyko::EntityId entityId) {
+    std::filesystem::path current;
+    std::optional<hyko::MeshPrimitive> currentPrimitive;
+    if (const hyko::Entity* entity = m_Scene.Find(entityId); entity != nullptr && entity->mesh) {
+        if (!entity->mesh->meshPath.empty()) {
+            current = ResolveAsset(entity->mesh->meshPath);
+        } else {
+            currentPrimitive = entity->mesh->primitive;
+        }
+    }
+    m_MeshPicker.Open(
+        current,
+        currentPrimitive,
+        [this, entityId](const std::filesystem::path& path, hyko::MeshHandle handle) {
+            if (m_Playing) {
+                return;
+            }
+            hyko::Entity* entity = m_Scene.Find(entityId);
+            if (entity == nullptr || !entity->mesh) {
+                return;
+            }
+            const Checkpoint before = m_Checkpoint;
+            entity->mesh->meshPath = MakeAssetId(path);
+            entity->mesh->mesh = handle;
+            CommitIfChanged(before);
+        },
+        [this, entityId](hyko::MeshPrimitive kind) {
+            if (m_Playing) {
+                return;
+            }
+            hyko::Entity* entity = m_Scene.Find(entityId);
+            if (entity == nullptr || !entity->mesh) {
+                return;
+            }
+            const Checkpoint before = m_Checkpoint;
+            entity->mesh->primitive = kind;
+            entity->mesh->meshPath.clear();
+            entity->mesh->mesh = {};
+            CommitIfChanged(before);
+        },
+        [this, entityId]() {
+            if (m_Playing) {
+                return;
+            }
+            hyko::Entity* entity = m_Scene.Find(entityId);
+            if (entity == nullptr || !entity->mesh) {
+                return;
+            }
+            const Checkpoint before = m_Checkpoint;
+            entity->mesh->meshPath.clear();
+            entity->mesh->mesh = {};
+            CommitIfChanged(before);
+        });
+}
+
+void Editor::OpenMeshPickerForParticles(hyko::EntityId entityId) {
+    std::filesystem::path current;
+    std::optional<hyko::MeshPrimitive> currentPrimitive;
+    if (const hyko::Entity* entity = m_Scene.Find(entityId); entity != nullptr && entity->particles) {
+        if (!entity->particles->meshPath.empty()) {
+            current = ResolveAsset(entity->particles->meshPath);
+        } else {
+            currentPrimitive = entity->particles->meshPrimitive;
+        }
+    }
+    m_MeshPicker.Open(
+        current,
+        currentPrimitive,
+        [this, entityId](const std::filesystem::path& path, hyko::MeshHandle handle) {
+            if (m_Playing) {
+                return;
+            }
+            hyko::Entity* entity = m_Scene.Find(entityId);
+            if (entity == nullptr || !entity->particles) {
+                return;
+            }
+            const Checkpoint before = m_Checkpoint;
+            entity->particles->meshPath = MakeAssetId(path);
+            entity->particles->mesh = handle;
+            CommitIfChanged(before);
+        },
+        [this, entityId](hyko::MeshPrimitive kind) {
+            if (m_Playing) {
+                return;
+            }
+            hyko::Entity* entity = m_Scene.Find(entityId);
+            if (entity == nullptr || !entity->particles) {
+                return;
+            }
+            const Checkpoint before = m_Checkpoint;
+            entity->particles->meshPrimitive = kind;
+            entity->particles->meshPath.clear();
+            entity->particles->mesh = {};
+            CommitIfChanged(before);
+        },
+        [this, entityId]() {
+            if (m_Playing) {
+                return;
+            }
+            hyko::Entity* entity = m_Scene.Find(entityId);
+            if (entity == nullptr || !entity->particles) {
+                return;
+            }
+            const Checkpoint before = m_Checkpoint;
+            entity->particles->meshPath.clear();
+            entity->particles->mesh = {};
+            CommitIfChanged(before);
+        });
+}
+
+void Editor::OpenMeshPickerForCollider(hyko::EntityId entityId) {
+    std::filesystem::path current;
+    std::optional<hyko::MeshPrimitive> currentPrimitive;
+    if (const hyko::Entity* entity = m_Scene.Find(entityId); entity != nullptr && entity->meshCollider3D) {
+        if (!entity->meshCollider3D->meshPath.empty()) {
+            current = ResolveAsset(entity->meshCollider3D->meshPath);
+        } else {
+            currentPrimitive = entity->meshCollider3D->primitive;
+        }
+    }
+    m_MeshPicker.Open(
+        current,
+        currentPrimitive,
+        [this, entityId](const std::filesystem::path& path, hyko::MeshHandle) {
+            if (m_Playing) {
+                return;
+            }
+            hyko::Entity* entity = m_Scene.Find(entityId);
+            if (entity == nullptr || !entity->meshCollider3D) {
+                return;
+            }
+            const Checkpoint before = m_Checkpoint;
+            entity->meshCollider3D->meshPath = MakeAssetId(path);
+            CommitIfChanged(before);
+        },
+        [this, entityId](hyko::MeshPrimitive kind) {
+            if (m_Playing) {
+                return;
+            }
+            hyko::Entity* entity = m_Scene.Find(entityId);
+            if (entity == nullptr || !entity->meshCollider3D) {
+                return;
+            }
+            const Checkpoint before = m_Checkpoint;
+            entity->meshCollider3D->primitive = kind;
+            entity->meshCollider3D->meshPath.clear();
+            CommitIfChanged(before);
+        },
+        [this, entityId]() {
+            if (m_Playing) {
+                return;
+            }
+            hyko::Entity* entity = m_Scene.Find(entityId);
+            if (entity == nullptr || !entity->meshCollider3D) {
+                return;
+            }
+            const Checkpoint before = m_Checkpoint;
+            entity->meshCollider3D->meshPath.clear();
+            CommitIfChanged(before);
         });
 }
 

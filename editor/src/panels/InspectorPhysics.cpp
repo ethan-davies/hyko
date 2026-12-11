@@ -352,14 +352,56 @@ void Editor::DrawInspectorPhysics(hyko::Entity* entity) {
                 ImGui::TextUnformatted("Offset");
                 DragAxes3("offset", &collider.offset.x, 0.02f, 0.0f, 0.0f);
                 const char* kinds[] = {"Cube", "Sphere", "Plane", "Capsule", "Cylinder", "Torus"};
-                int kindIndex = static_cast<int>(collider.primitive);
-                ImGui::TextUnformatted("Primitive");
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::Combo("##mesh-collider-primitive", &kindIndex, kinds, IM_ARRAYSIZE(kinds))) {
-                    collider.primitive = static_cast<hyko::MeshPrimitive>(kindIndex);
+                const int kindIndex = static_cast<int>(collider.primitive);
+                const std::string meshLabel = collider.meshPath.empty()
+                    ? std::string(kinds[std::clamp(kindIndex, 0, 5)])
+                    : std::filesystem::path(collider.meshPath).filename().string();
+                const float thumb = 36.0f;
+                const ImVec2 cursor = ImGui::GetCursorScreenPos();
+                ImGui::Dummy(ImVec2(thumb, thumb));
+                if (collider.meshPath.empty()) {
+                    MeshPicker::DrawPrimitivePreview(
+                        ImGui::GetWindowDrawList(),
+                        collider.primitive,
+                        cursor,
+                        ImVec2(cursor.x + thumb, cursor.y + thumb));
+                } else {
+                    ImDrawList* draw = ImGui::GetWindowDrawList();
+                    draw->AddRectFilled(cursor, ImVec2(cursor.x + thumb, cursor.y + thumb), ImGui::GetColorU32(ImVec4(0.16f, 0.17f, 0.20f, 1.0f)), 3.0f);
+                    draw->AddRect(cursor, ImVec2(cursor.x + thumb, cursor.y + thumb), IM_COL32(90, 200, 210, 220), 3.0f);
+                    const ImVec2 ts = ImGui::CalcTextSize("3D");
+                    draw->AddText(ImVec2(cursor.x + (thumb - ts.x) * 0.5f, cursor.y + (thumb - ts.y) * 0.5f), IM_COL32(90, 200, 210, 255), "3D");
                 }
-                ImGui::TextUnformatted("Model");
-                EditText("##mesh-collider-path", collider.meshPath, 256);
+                if (ImGui::BeginDragDropTarget()) {
+                    if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kAssetPayload)) {
+                        const char* text = static_cast<const char*>(payload->Data);
+                        if (text != nullptr) {
+                            const std::filesystem::path path(text);
+                            if (IsModelPath(path)) {
+                                collider.meshPath = MakeAssetId(path);
+                            }
+                        }
+                    }
+                    ImGui::EndDragDropTarget();
+                }
+                ImGui::SameLine();
+                ImGui::BeginGroup();
+                ImGui::TextUnformatted(meshLabel.c_str());
+                if (collider.meshPath.empty()) {
+                    ImGui::TextDisabled("Default primitive");
+                } else {
+                    ImGui::TextDisabled("%s", collider.meshPath.c_str());
+                }
+                ImGui::EndGroup();
+                if (ImGui::Button("Select Mesh...")) {
+                    OpenMeshPickerForCollider(entity->id);
+                }
+                if (!collider.meshPath.empty()) {
+                    ImGui::SameLine();
+                    if (ImGui::Button("Clear Model")) {
+                        collider.meshPath.clear();
+                    }
+                }
                 EditColliderSurface(
                     collider.friction,
                     collider.restitution,

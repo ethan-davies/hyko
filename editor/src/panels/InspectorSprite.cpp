@@ -24,6 +24,22 @@
 
 using namespace hyko::editor_detail;
 
+namespace {
+
+const char* ShapeKindLabel(hyko::ShapeKind kind) {
+    switch (kind) {
+    case hyko::ShapeKind::Square: return "Square";
+    case hyko::ShapeKind::Circle: return "Circle";
+    case hyko::ShapeKind::Triangle: return "Triangle";
+    case hyko::ShapeKind::Diamond: return "Diamond";
+    case hyko::ShapeKind::Hexagon: return "Hexagon";
+    case hyko::ShapeKind::Star: return "Star";
+    }
+    return "Square";
+}
+
+}  // namespace
+
 void Editor::DrawInspectorSprite(hyko::Entity* entity) {
         if (entity->sprite) {
             ImGui::PushID("Sprite");
@@ -37,7 +53,7 @@ void Editor::DrawInspectorSprite(hyko::Entity* entity) {
                 hyko::SpriteComponent& sprite = *entity->sprite;
 
                 const hyko::SpriteAsset* spriteAsset = m_Resources.Get(sprite.asset);
-                std::string spriteLabel = "No sprite";
+                std::string spriteLabel = ShapeKindLabel(sprite.shape);
                 if (spriteAsset != nullptr) {
                     spriteLabel = spriteAsset->DisplayName();
                 } else if (!sprite.spritePath.empty()) {
@@ -52,11 +68,23 @@ void Editor::DrawInspectorSprite(hyko::Entity* entity) {
                         ImVec2(frame.uvMin.x, frame.uvMax.y),
                         ImVec2(frame.uvMax.x, frame.uvMin.y));
                     ImGui::SameLine();
+                } else {
+                    const ImVec2 cursor = ImGui::GetCursorScreenPos();
+                    ImGui::Dummy(ImVec2(36.0f, 36.0f));
+                    SpritePicker::DrawShapePreview(
+                        ImGui::GetWindowDrawList(),
+                        sprite.shape,
+                        cursor,
+                        ImVec2(cursor.x + 36.0f, cursor.y + 36.0f),
+                        ImGui::GetColorU32(ImVec4(sprite.tint.r, sprite.tint.g, sprite.tint.b, sprite.tint.a)));
+                    ImGui::SameLine();
                 }
                 ImGui::BeginGroup();
                 ImGui::TextUnformatted(spriteLabel.c_str());
                 if (spriteAsset != nullptr && !spriteAsset->Path().empty()) {
                     ImGui::TextDisabled("%s", spriteAsset->Path().filename().string().c_str());
+                } else if (sprite.spritePath.empty()) {
+                    ImGui::TextDisabled("Default shape");
                 }
                 ImGui::EndGroup();
                 if (ImGui::BeginDragDropTarget()) {
@@ -85,6 +113,10 @@ void Editor::DrawInspectorSprite(hyko::Entity* entity) {
                     sprite.accumulator = 0.0f;
                     sprite.framesPerSecond = 0.0f;
                 }
+
+                ImGui::TextUnformatted("Color");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                ImGui::ColorEdit4("##tint", &sprite.tint.x, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_NoLabel);
 
                 if (spriteAsset != nullptr) {
                     ImGui::TextUnformatted("Animation");

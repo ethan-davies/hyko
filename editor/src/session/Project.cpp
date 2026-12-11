@@ -60,6 +60,56 @@ std::filesystem::path ResolveStored(const std::filesystem::path& root, const std
     return root / file;
 }
 
+bool SceneHas3DMarkers(const std::filesystem::path& scenePath) {
+    if (scenePath.empty()) {
+        return false;
+    }
+    std::ifstream in(scenePath);
+    if (!in) {
+        return false;
+    }
+    json doc;
+    try {
+        doc = json::parse(in);
+    } catch (const json::exception&) {
+        return false;
+    }
+    if (!doc.is_object() || !doc.contains("entities") || !doc["entities"].is_array()) {
+        return false;
+    }
+    constexpr const char* k3DKeys[] = {
+        "mesh",
+        "light3D",
+        "skybox",
+        "camera3D",
+        "rigidbody3D",
+        "boxCollider3D",
+        "sphereCollider3D",
+        "capsuleCollider3D",
+        "convexHullCollider3D",
+        "meshCollider3D",
+        "character3D",
+    };
+    for (const json& entity : doc["entities"]) {
+        if (!entity.is_object()) {
+            continue;
+        }
+        if (entity.contains("camera") && entity["camera"].is_object()) {
+            const json& cam = entity["camera"];
+            if (cam.contains("projection") && cam["projection"].is_string() &&
+                cam["projection"].get<std::string>() == "perspective") {
+                return true;
+            }
+        }
+        for (const char* key : k3DKeys) {
+            if (entity.contains(key)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 }  // namespace
 
 std::string Project::NormalizeName(std::string name) {
@@ -97,6 +147,10 @@ std::filesystem::path Project::Assets() const {
 
 std::filesystem::path Project::Sprites() const {
     return Assets() / "sprites";
+}
+
+std::filesystem::path Project::Models() const {
+    return Assets() / "models";
 }
 
 std::filesystem::path Project::Scenes() const {
@@ -140,6 +194,7 @@ bool Project::EnsureScripts() const {
 bool Project::EnsureLayout(const std::filesystem::path& root) {
     const std::filesystem::path folders[] = {
         root / "assets" / "sprites",
+        root / "assets" / "models",
         root / "assets" / "textures",
         root / "assets" / "sounds",
         root / "assets" / "prefabs",
@@ -262,13 +317,17 @@ std::optional<Project> Project::Open(const std::filesystem::path& directory) {
             project.m_Name = stored;
         }
     }
-    if (document.contains("mode") && document["mode"].is_string()) {
+    const bool hasExplicitMode = document.contains("mode") && document["mode"].is_string();
+    if (hasExplicitMode) {
         if (document["mode"].get<std::string>() == "3d") {
             project.m_Mode = ProjectMode::Mode3D;
         }
     }
     if (document.contains("lastScene") && document["lastScene"].is_string()) {
         project.m_LastScene = ResolveStored(root, document["lastScene"].get<std::string>());
+    }
+    if (!hasExplicitMode && SceneHas3DMarkers(project.m_LastScene)) {
+        project.m_Mode = ProjectMode::Mode3D;
     }
     if (document.contains("export") && document["export"].is_object()) {
         const json& expo = document["export"];

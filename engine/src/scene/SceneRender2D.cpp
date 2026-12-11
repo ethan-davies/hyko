@@ -301,6 +301,33 @@ void Scene::DrawSprite(const Entity& entity, Renderer2D& renderer, const Resourc
         }
     };
 
+    const auto drawUntexturedOrQuad = [&](const glm::vec4& tint, const Texture* texture, const glm::vec2& uvMin, const glm::vec2& uvMax) {
+        if (texture != nullptr) {
+            renderer.DrawQuad(drawTransform, tint, texture, uvMin, uvMax);
+            return;
+        }
+        switch (sprite.shape) {
+        case ShapeKind::Square:
+            renderer.DrawQuad(drawTransform, tint, nullptr);
+            break;
+        case ShapeKind::Circle:
+            renderer.DrawCircle(drawTransform, tint);
+            break;
+        case ShapeKind::Triangle:
+            renderer.DrawTriangle(drawTransform, tint);
+            break;
+        case ShapeKind::Diamond:
+            renderer.DrawDiamond(drawTransform, tint);
+            break;
+        case ShapeKind::Hexagon:
+            renderer.DrawRegularPolygon(drawTransform, tint, 6);
+            break;
+        case ShapeKind::Star:
+            renderer.DrawStar(drawTransform, tint);
+            break;
+        }
+    };
+
     const float weight = std::clamp(sprite.blendWeight, 0.0f, 1.0f);
     const bool fading = !sprite.blendAnimation.empty() && weight > 0.0f && weight < 1.0f;
     if (!sprite.blendAnimation.empty() && weight < 1.0f) {
@@ -312,7 +339,7 @@ void Scene::DrawSprite(const Entity& entity, Renderer2D& renderer, const Resourc
         if (fading) {
             tint.a *= 1.0f - weight;
         }
-        renderer.DrawQuad(drawTransform, tint, texture, uvMin, uvMax);
+        drawUntexturedOrQuad(tint, texture, uvMin, uvMax);
     }
     if (sprite.blendAnimation.empty() || weight > 0.0f) {
         glm::vec2 uvMin(0.0f);
@@ -323,7 +350,7 @@ void Scene::DrawSprite(const Entity& entity, Renderer2D& renderer, const Resourc
         if (fading) {
             tint.a *= weight;
         }
-        renderer.DrawQuad(drawTransform, tint, texture, uvMin, uvMax);
+        drawUntexturedOrQuad(tint, texture, uvMin, uvMax);
     }
 }
 

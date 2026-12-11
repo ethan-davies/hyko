@@ -9,6 +9,7 @@
 #include "tools/PerformanceMonitor.h"
 #include "session/Project.h"
 #include "tools/ScriptBuild.h"
+#include "assets/MeshPicker.h"
 #include "assets/SpriteEditor.h"
 #include "assets/SpritePicker.h"
 #include "assets/UiEditor.h"
@@ -127,6 +128,9 @@ private:
     void OpenSpritePickerForSprite(hyko::EntityId entityId);
     void OpenSpritePickerForParticles(hyko::EntityId entityId);
     void OpenSpritePickerForUi(hyko::EntityId entityId);
+    void OpenMeshPickerForMesh(hyko::EntityId entityId);
+    void OpenMeshPickerForParticles(hyko::EntityId entityId);
+    void OpenMeshPickerForCollider(hyko::EntityId entityId);
     bool LoadUiFont(const std::filesystem::path& path);
     void BrowseUiFont();
     const hyko::Font* DefaultFont() const;
@@ -290,6 +294,7 @@ private:
     AudioManager m_AudioManager;
     SpriteEditor m_SpriteEditor;
     SpritePicker m_SpritePicker;
+    MeshPicker m_MeshPicker;
     UiEditor m_UiEditor;
     hyko::AudioEngine m_Audio;
     hyko::Framebuffer m_Framebuffer;
@@ -448,6 +453,7 @@ private:
     bool m_HasLastTime = false;
     float m_FrameSeconds = 0.0f;
     hyko::EntityId m_Selected = hyko::kNullEntity;
+    hyko::EntityId m_HoveredEntity = hyko::kNullEntity;
     std::vector<hyko::EntityId> m_Selection;
     hyko::EntityId m_Renaming = hyko::kNullEntity;
     hyko::EntityId m_NameEditId = hyko::kNullEntity;

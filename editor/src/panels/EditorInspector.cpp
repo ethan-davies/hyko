@@ -569,12 +569,6 @@ void Editor::DrawProperties() {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::AudioSource);
                 }
             }
-            if (!is3D && !entity->shape && matches("Shape")) {
-                builtinListed = true;
-                if (ImGui::MenuItem("Shape")) {
-                    m_Scene.AddComponent(entity->id, hyko::ComponentType::Shape);
-                }
-            }
             if (!is3D && !entity->sprite && matches("Sprite")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Sprite")) {

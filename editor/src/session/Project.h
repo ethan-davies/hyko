@@ -32,6 +32,7 @@ public:
     bool Is3D() const { return m_Mode == ProjectMode::Mode3D; }
     std::filesystem::path Assets() const;
     std::filesystem::path Sprites() const;
+    std::filesystem::path Models() const;
     std::filesystem::path Scenes() const;
     // Copies the script template into scripts/ when that project has none yet.
     bool EnsureScripts() const;

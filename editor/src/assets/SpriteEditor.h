@@ -24,9 +24,11 @@ public:
     hyko::SpriteHandle Current() const { return m_Sprite; }
     // The sprite was reloaded from disk. Clears undo when this editor has it open.
     void NoteReloaded(hyko::SpriteHandle handle);
+    // The sprite was deleted from disk externally (e.g. from SpritePicker).
+    void NoteDeleted(const std::filesystem::path& path);
     // Runs `then` now when the sprite is clean. Otherwise asks to save, and runs `then` if the user saves or discards.
     void ConfirmClose(std::function<void()> then);
-    bool BlocksShortcuts() const { return m_Browse != Browse::None || m_Prompt != Prompt::None; }
+    bool BlocksShortcuts() const { return m_Browse != Browse::None || m_Prompt != Prompt::None || !m_PendingDelete.empty(); }
     void Undo();
     void Redo();
     bool Save();
@@ -43,6 +45,8 @@ private:
     void DrawAnimations();
     void DrawMetadata();
     void DrawPrompt();
+    void DrawDeletePrompt();
+    void RequestDelete(const std::filesystem::path& path);
     void BeginBrowse(Browse browse);
     void PushUndo();
     void ClampFrame();
@@ -116,6 +120,8 @@ private:
     bool m_OpenPrompt = false;
     std::filesystem::path m_BrowserDir;
     std::filesystem::path m_PendingPath;
+    std::filesystem::path m_PendingDelete;
+    bool m_OpenDeletePrompt = false;
     std::function<void()> m_OnResolved;
     char m_FileName[256] = {};
 };

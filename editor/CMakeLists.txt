@@ -1,5 +1,6 @@
 add_executable(editor
     src/Editor.cpp
+    src/assets/MeshPicker.cpp
     src/assets/SpriteEditor.cpp
     src/assets/SpritePicker.cpp
     src/assets/UiEditor.cpp

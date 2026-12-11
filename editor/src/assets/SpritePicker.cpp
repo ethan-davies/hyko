@@ -9,11 +9,36 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdio>
 #include <set>
 #include <string>
 
 namespace {
+
+constexpr float kPi = 3.14159265358979323846f;
+
+constexpr std::array<hyko::ShapeKind, 6> kDefaultShapes = {
+    hyko::ShapeKind::Square,
+    hyko::ShapeKind::Circle,
+    hyko::ShapeKind::Triangle,
+    hyko::ShapeKind::Diamond,
+    hyko::ShapeKind::Hexagon,
+    hyko::ShapeKind::Star,
+};
+
+const char* ShapeName(hyko::ShapeKind shape) {
+    switch (shape) {
+    case hyko::ShapeKind::Square: return "Square";
+    case hyko::ShapeKind::Circle: return "Circle";
+    case hyko::ShapeKind::Triangle: return "Triangle";
+    case hyko::ShapeKind::Diamond: return "Diamond";
+    case hyko::ShapeKind::Hexagon: return "Hexagon";
+    case hyko::ShapeKind::Star: return "Star";
+    }
+    return "Square";
+}
 
 bool SameFile(const std::filesystem::path& a, const std::filesystem::path& b) {
     if (a.empty() || b.empty()) {
@@ -50,6 +75,74 @@ void DrawSpriteThumbnail(ImDrawList* draw, const hyko::SpriteAsset* asset, const
 
 }  // namespace
 
+void SpritePicker::DrawShapePreview(
+    ImDrawList* draw,
+    hyko::ShapeKind shape,
+    const ImVec2& boxMin,
+    const ImVec2& boxMax,
+    ImU32 color) {
+    const ImU32 bg = ImGui::GetColorU32(ImVec4(0.16f, 0.17f, 0.20f, 1.0f));
+    draw->AddRectFilled(boxMin, boxMax, bg, 3.0f);
+
+    const float boxW = boxMax.x - boxMin.x;
+    const float boxH = boxMax.y - boxMin.y;
+    const ImVec2 center((boxMin.x + boxMax.x) * 0.5f, (boxMin.y + boxMax.y) * 0.5f);
+    const float radius = std::max(4.0f, std::min(boxW, boxH) * 0.34f);
+
+    switch (shape) {
+    case hyko::ShapeKind::Square:
+        draw->AddRectFilled(
+            ImVec2(center.x - radius, center.y - radius),
+            ImVec2(center.x + radius, center.y + radius),
+            color);
+        break;
+    case hyko::ShapeKind::Circle:
+        draw->AddCircleFilled(center, radius, color, 32);
+        break;
+    case hyko::ShapeKind::Triangle: {
+        const ImVec2 pts[3] = {
+            ImVec2(center.x, center.y - radius),
+            ImVec2(center.x + radius, center.y + radius * 0.85f),
+            ImVec2(center.x - radius, center.y + radius * 0.85f),
+        };
+        draw->AddTriangleFilled(pts[0], pts[1], pts[2], color);
+        break;
+    }
+    case hyko::ShapeKind::Diamond: {
+        const ImVec2 pts[4] = {
+            ImVec2(center.x, center.y - radius),
+            ImVec2(center.x + radius, center.y),
+            ImVec2(center.x, center.y + radius),
+            ImVec2(center.x - radius, center.y),
+        };
+        draw->AddConvexPolyFilled(pts, 4, color);
+        break;
+    }
+    case hyko::ShapeKind::Hexagon: {
+        ImVec2 pts[6];
+        for (int i = 0; i < 6; ++i) {
+            const float angle = -kPi * 0.5f + static_cast<float>(i) * (2.0f * kPi / 6.0f);
+            pts[i] = ImVec2(center.x + std::cos(angle) * radius, center.y + std::sin(angle) * radius);
+        }
+        draw->AddConvexPolyFilled(pts, 6, color);
+        break;
+    }
+    case hyko::ShapeKind::Star: {
+        const float inner = radius * 0.42f;
+        ImVec2 pts[10];
+        for (int i = 0; i < 10; ++i) {
+            const float angle = -kPi * 0.5f + static_cast<float>(i) * (kPi / 5.0f);
+            const float r = (i % 2 == 0) ? radius : inner;
+            pts[i] = ImVec2(center.x + std::cos(angle) * r, center.y + std::sin(angle) * r);
+        }
+        for (int i = 0; i < 10; ++i) {
+            draw->AddTriangleFilled(center, pts[i], pts[(i + 1) % 10], color);
+        }
+        break;
+    }
+    }
+}
+
 SpritePicker::SpritePicker(hyko::ResourceManager& resources)
     : m_Resources(&resources) {}
 
@@ -57,6 +150,7 @@ void SpritePicker::SetProjectAssets(const std::filesystem::path& assetsRoot) {
     m_AssetsRoot = assetsRoot;
     m_Entries.clear();
     m_SelectedIndex = -1;
+    m_SelectedShape.reset();
 }
 
 void SpritePicker::Open(
@@ -64,17 +158,23 @@ void SpritePicker::Open(
     std::function<void(hyko::SpriteHandle)> onSelect,
     std::function<void()> onClear,
     std::function<void(const std::filesystem::path&)> onEditInSpriteEditor,
-    std::function<void()> onCreateNew) {
+    std::function<void()> onCreateNew,
+    std::optional<hyko::ShapeKind> currentShape,
+    std::function<void(hyko::ShapeKind)> onSelectShape,
+    std::function<void(const std::filesystem::path&)> onDeleteSprite) {
     m_OnSelect = std::move(onSelect);
     m_OnClear = std::move(onClear);
     m_OnEditInSpriteEditor = std::move(onEditInSpriteEditor);
     m_OnCreateNew = std::move(onCreateNew);
+    m_OnSelectShape = std::move(onSelectShape);
+    m_OnDeleteSprite = std::move(onDeleteSprite);
     m_Search[0] = '\0';
     m_ActiveTag.clear();
     m_Open = true;
     Refresh();
 
     m_SelectedIndex = -1;
+    m_SelectedShape.reset();
     if (!currentPath.empty()) {
         for (int i = 0; i < static_cast<int>(m_Entries.size()); ++i) {
             if (SameFile(m_Entries[static_cast<std::size_t>(i)].path, currentPath)) {
@@ -82,9 +182,15 @@ void SpritePicker::Open(
                 break;
             }
         }
+    } else if (m_OnSelectShape && currentShape.has_value()) {
+        m_SelectedShape = *currentShape;
     }
-    if (m_SelectedIndex < 0 && !m_Entries.empty()) {
-        m_SelectedIndex = 0;
+    if (m_SelectedIndex < 0 && !m_SelectedShape.has_value()) {
+        if (!m_Entries.empty()) {
+            m_SelectedIndex = 0;
+        } else if (m_OnSelectShape) {
+            m_SelectedShape = hyko::ShapeKind::Square;
+        }
     }
 }
 
@@ -137,6 +243,58 @@ void SpritePicker::Refresh() {
     }
 }
 
+void SpritePicker::RequestDelete(const std::filesystem::path& path, hyko::SpriteHandle handle) {
+    m_PendingDeletePath = path;
+    m_PendingDeleteHandle = handle;
+    m_OpenDeletePopup = true;
+}
+
+void SpritePicker::DrawDeletePopup() {
+    if (m_OpenDeletePopup) {
+        ImGui::OpenPopup("Delete Sprite###HykoDeleteSpritePicker");
+        m_OpenDeletePopup = false;
+    }
+    if (!ImGui::BeginPopupModal("Delete Sprite###HykoDeleteSpritePicker", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        return;
+    }
+    const std::string filename = m_PendingDeletePath.filename().string();
+    ImGui::Text("Delete '%s' from disk?", filename.c_str());
+    ImGui::TextDisabled("This also removes its .meta file and cannot be undone.");
+    ImGui::Spacing();
+    if (ImGui::Button("Delete", ImVec2(110.0f, 0.0f))) {
+        const std::filesystem::path target = m_PendingDeletePath;
+        const hyko::SpriteHandle handle = m_PendingDeleteHandle;
+        m_PendingDeletePath.clear();
+        m_PendingDeleteHandle = {};
+        if (!handle.IsNull() && m_Resources != nullptr) {
+            m_Resources->Unload(handle);
+        }
+        std::error_code error;
+        std::filesystem::remove(target, error);
+        if (error) {
+            hyko::Error("Could not delete {}: {}", target.generic_string(), error.message());
+        } else {
+            std::filesystem::path meta = target;
+            meta.replace_extension(".meta");
+            std::error_code metaError;
+            std::filesystem::remove(meta, metaError);
+            hyko::Info("Deleted sprite {}", target.generic_string());
+            if (m_OnDeleteSprite) {
+                m_OnDeleteSprite(target);
+            }
+        }
+        Refresh();
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(110.0f, 0.0f))) {
+        m_PendingDeletePath.clear();
+        m_PendingDeleteHandle = {};
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
 void SpritePicker::Draw() {
     if (!m_Open) {
         return;
@@ -161,12 +319,14 @@ void SpritePicker::Draw() {
         m_OnCreateNew();
         Refresh();
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Clear Sprite") && m_OnClear) {
-        m_OnClear();
-        m_Open = false;
-        ImGui::End();
-        return;
+    if (m_OnClear) {
+        ImGui::SameLine();
+        if (ImGui::Button("Clear Sprite")) {
+            m_OnClear();
+            m_Open = false;
+            ImGui::End();
+            return;
+        }
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(110.0f);
@@ -213,8 +373,18 @@ void SpritePicker::Draw() {
     }
 
     const std::string query = LowerCopy(m_Search);
-    std::vector<int> visible;
-    visible.reserve(m_Entries.size());
+    std::vector<hyko::ShapeKind> visibleShapes;
+    if (m_OnSelectShape && m_ActiveTag.empty()) {
+        for (const hyko::ShapeKind shape : kDefaultShapes) {
+            const std::string name = LowerCopy(ShapeName(shape));
+            if (query.empty() || name.find(query) != std::string::npos || std::string("shape").find(query) != std::string::npos) {
+                visibleShapes.push_back(shape);
+            }
+        }
+    }
+
+    std::vector<int> visibleSprites;
+    visibleSprites.reserve(m_Entries.size());
     for (int i = 0; i < static_cast<int>(m_Entries.size()); ++i) {
         const Entry& entry = m_Entries[static_cast<std::size_t>(i)];
         const hyko::SpriteAsset* asset = m_Resources->Get(entry.handle);
@@ -250,14 +420,14 @@ void SpritePicker::Draw() {
                 continue;
             }
         }
-        visible.push_back(i);
+        visibleSprites.push_back(i);
     }
 
     ImGui::Separator();
 
     const float inspectorWidth = 260.0f;
     ImGui::BeginChild("SpritePickerGrid", ImVec2(-inspectorWidth - 8.0f, 0.0f), ImGuiChildFlags_Borders);
-    DrawGrid(visible);
+    DrawGrid(visibleShapes, visibleSprites);
     ImGui::EndChild();
 
     ImGui::SameLine();
@@ -266,11 +436,15 @@ void SpritePicker::Draw() {
     DrawInspector();
     ImGui::EndChild();
 
+    DrawDeletePopup();
+
     ImGui::End();
 }
 
-void SpritePicker::DrawGrid(const std::vector<int>& visible) {
-    if (visible.empty()) {
+void SpritePicker::DrawGrid(
+    const std::vector<hyko::ShapeKind>& visibleShapes,
+    const std::vector<int>& visibleSprites) {
+    if (visibleShapes.empty() && visibleSprites.empty()) {
         ImGui::TextDisabled(m_Entries.empty() ? "No sprites found in assets/" : "No matching sprites");
         return;
     }
@@ -280,60 +454,149 @@ void SpritePicker::DrawGrid(const std::vector<int>& visible) {
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
     const float avail = ImGui::GetContentRegionAvail().x;
     const int columns = std::max(1, static_cast<int>((avail + spacing) / (tileW + spacing)));
-    int col = 0;
 
-    for (const int idx : visible) {
-        if (col > 0) {
-            ImGui::SameLine();
-        }
-        col = (col + 1) % columns;
-
-        const Entry& entry = m_Entries[static_cast<std::size_t>(idx)];
-        const hyko::SpriteAsset* asset = m_Resources->Get(entry.handle);
-        const std::string label = asset != nullptr ? asset->DisplayName() : entry.path.stem().string();
-        const bool selected = idx == m_SelectedIndex;
-
-        ImGui::PushID(idx);
-        if (ImGui::Selectable("##tile", selected, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(tileW, tileH))) {
-            m_SelectedIndex = idx;
-            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && m_OnSelect) {
-                m_OnSelect(entry.handle);
-                m_Open = false;
+    if (!visibleShapes.empty()) {
+        ImGui::SeparatorText("Default Shapes");
+        int col = 0;
+        for (const hyko::ShapeKind shape : visibleShapes) {
+            if (col > 0) {
+                ImGui::SameLine();
             }
+            col = (col + 1) % columns;
+
+            const char* label = ShapeName(shape);
+            const bool selected = m_SelectedIndex < 0 && m_SelectedShape.has_value() && *m_SelectedShape == shape;
+
+            ImGui::PushID(10000 + static_cast<int>(shape));
+            if (ImGui::Selectable("##shape-tile", selected, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(tileW, tileH))) {
+                m_SelectedIndex = -1;
+                m_SelectedShape = shape;
+                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && m_OnSelectShape) {
+                    m_OnSelectShape(shape);
+                    m_Open = false;
+                }
+            }
+            const ImVec2 rectMin = ImGui::GetItemRectMin();
+            const ImVec2 rectMax = ImGui::GetItemRectMax();
+            if (ImGui::IsItemHovered()) {
+                ImGui::BeginTooltip();
+                ImGui::TextUnformatted(label);
+                ImGui::TextDisabled("Built-in default shape");
+                ImGui::EndTooltip();
+            }
+
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            const ImVec2 boxMin(rectMin.x + 8.0f, rectMin.y + 6.0f);
+            const ImVec2 boxMax(rectMin.x + 8.0f + m_TileSize, rectMin.y + 6.0f + m_TileSize);
+            DrawShapePreview(draw, shape, boxMin, boxMax);
+
+            if (selected) {
+                draw->AddRect(rectMin, rectMax, IM_COL32(80, 185, 255, 255), 3.0f, 0, 2.0f);
+            }
+
+            const ImVec2 textSize = ImGui::CalcTextSize(label, nullptr, false, tileW - 8.0f);
+            const float textW = std::min(textSize.x, tileW - 8.0f);
+            const ImVec2 textPos(rectMin.x + (tileW - textW) * 0.5f, boxMax.y + 4.0f);
+            draw->PushClipRect(ImVec2(rectMin.x + 4.0f, boxMax.y + 2.0f), ImVec2(rectMax.x - 4.0f, rectMax.y - 2.0f), true);
+            draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), textPos, ImGui::GetColorU32(ImGuiCol_Text), label, nullptr, tileW - 8.0f);
+            draw->PopClipRect();
+
+            ImGui::PopID();
         }
-        const ImVec2 rectMin = ImGui::GetItemRectMin();
-        const ImVec2 rectMax = ImGui::GetItemRectMax();
-        if (ImGui::IsItemHovered() && asset != nullptr) {
-            ImGui::BeginTooltip();
-            ImGui::TextUnformatted(label.c_str());
-            ImGui::TextDisabled("%s", entry.relative.c_str());
-            ImGui::Text("%dx%d, %d frame(s)", asset->FrameWidth(), asset->FrameHeight(), asset->FrameCount());
-            ImGui::EndTooltip();
+    }
+
+    if (!visibleSprites.empty()) {
+        if (!visibleShapes.empty()) {
+            ImGui::Spacing();
+            ImGui::SeparatorText("Project Sprites");
         }
+        int col = 0;
+        for (const int idx : visibleSprites) {
+            if (col > 0) {
+                ImGui::SameLine();
+            }
+            col = (col + 1) % columns;
 
-        ImDrawList* draw = ImGui::GetWindowDrawList();
-        const ImVec2 boxMin(rectMin.x + 8.0f, rectMin.y + 6.0f);
-        const ImVec2 boxMax(rectMin.x + 8.0f + m_TileSize, rectMin.y + 6.0f + m_TileSize);
-        DrawSpriteThumbnail(draw, asset, boxMin, boxMax);
+            const Entry& entry = m_Entries[static_cast<std::size_t>(idx)];
+            const hyko::SpriteAsset* asset = m_Resources->Get(entry.handle);
+            const std::string label = asset != nullptr ? asset->DisplayName() : entry.path.stem().string();
+            const bool selected = idx == m_SelectedIndex;
 
-        if (selected) {
-            draw->AddRect(rectMin, rectMax, IM_COL32(80, 185, 255, 255), 3.0f, 0, 2.0f);
+            ImGui::PushID(idx);
+            if (ImGui::Selectable("##tile", selected, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(tileW, tileH))) {
+                m_SelectedIndex = idx;
+                m_SelectedShape.reset();
+                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && m_OnSelect) {
+                    m_OnSelect(entry.handle);
+                    m_Open = false;
+                }
+            }
+            if (ImGui::BeginPopupContextItem("SpriteTileContext")) {
+                if (ImGui::MenuItem("Select") && m_OnSelect) {
+                    m_OnSelect(entry.handle);
+                    m_Open = false;
+                }
+                if (m_OnEditInSpriteEditor && ImGui::MenuItem("Edit in Sprite Editor")) {
+                    m_OnEditInSpriteEditor(entry.path);
+                }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Delete")) {
+                    RequestDelete(entry.path, entry.handle);
+                }
+                ImGui::EndPopup();
+            }
+            const ImVec2 rectMin = ImGui::GetItemRectMin();
+            const ImVec2 rectMax = ImGui::GetItemRectMax();
+            if (ImGui::IsItemHovered() && asset != nullptr) {
+                ImGui::BeginTooltip();
+                ImGui::TextUnformatted(label.c_str());
+                ImGui::TextDisabled("%s", entry.relative.c_str());
+                ImGui::Text("%dx%d, %d frame(s)", asset->FrameWidth(), asset->FrameHeight(), asset->FrameCount());
+                ImGui::EndTooltip();
+            }
+
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            const ImVec2 boxMin(rectMin.x + 8.0f, rectMin.y + 6.0f);
+            const ImVec2 boxMax(rectMin.x + 8.0f + m_TileSize, rectMin.y + 6.0f + m_TileSize);
+            DrawSpriteThumbnail(draw, asset, boxMin, boxMax);
+
+            if (selected) {
+                draw->AddRect(rectMin, rectMax, IM_COL32(80, 185, 255, 255), 3.0f, 0, 2.0f);
+            }
+
+            const ImVec2 textSize = ImGui::CalcTextSize(label.c_str(), nullptr, false, tileW - 8.0f);
+            const float textW = std::min(textSize.x, tileW - 8.0f);
+            const ImVec2 textPos(rectMin.x + (tileW - textW) * 0.5f, boxMax.y + 4.0f);
+            draw->PushClipRect(ImVec2(rectMin.x + 4.0f, boxMax.y + 2.0f), ImVec2(rectMax.x - 4.0f, rectMax.y - 2.0f), true);
+            draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), textPos, ImGui::GetColorU32(ImGuiCol_Text), label.c_str(), nullptr, tileW - 8.0f);
+            draw->PopClipRect();
+
+            ImGui::PopID();
         }
-
-        const ImVec2 textSize = ImGui::CalcTextSize(label.c_str(), nullptr, false, tileW - 8.0f);
-        const float textW = std::min(textSize.x, tileW - 8.0f);
-        const ImVec2 textPos(rectMin.x + (tileW - textW) * 0.5f, boxMax.y + 4.0f);
-        draw->PushClipRect(ImVec2(rectMin.x + 4.0f, boxMax.y + 2.0f), ImVec2(rectMax.x - 4.0f, rectMax.y - 2.0f), true);
-        draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), textPos, ImGui::GetColorU32(ImGuiCol_Text), label.c_str(), nullptr, tileW - 8.0f);
-        draw->PopClipRect();
-
-        ImGui::PopID();
     }
 }
 
 void SpritePicker::DrawInspector() {
+    if (m_SelectedIndex < 0 && m_SelectedShape.has_value()) {
+        const hyko::ShapeKind shape = *m_SelectedShape;
+        ImGui::SeparatorText("Default Shape");
+        ImGui::TextUnformatted(ShapeName(shape));
+        ImGui::TextDisabled("Built-in procedural shape. Use Color on the Sprite component to tint it.");
+        ImGui::Spacing();
+        const float preview = std::min(120.0f, ImGui::GetContentRegionAvail().x);
+        const ImVec2 cursor = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(preview, preview));
+        DrawShapePreview(ImGui::GetWindowDrawList(), shape, cursor, ImVec2(cursor.x + preview, cursor.y + preview));
+        ImGui::Spacing();
+        if (ImGui::Button("Select", ImVec2(-FLT_MIN, 0.0f)) && m_OnSelectShape) {
+            m_OnSelectShape(shape);
+            m_Open = false;
+        }
+        return;
+    }
+
     if (m_SelectedIndex < 0 || m_SelectedIndex >= static_cast<int>(m_Entries.size())) {
-        ImGui::TextDisabled("Select a sprite to inspect or assign.");
+        ImGui::TextDisabled("Select a sprite or default shape to inspect or assign.");
         return;
     }
 
@@ -444,4 +707,12 @@ void SpritePicker::DrawInspector() {
     if (ImGui::Button("Edit in Sprite Editor", ImVec2(-FLT_MIN, 0.0f)) && m_OnEditInSpriteEditor) {
         m_OnEditInSpriteEditor(entry.path);
     }
+    ImGui::Spacing();
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.60f, 0.18f, 0.18f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.74f, 0.22f, 0.22f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.50f, 0.14f, 0.14f, 1.0f));
+    if (ImGui::Button("Delete Sprite", ImVec2(-FLT_MIN, 0.0f))) {
+        RequestDelete(entry.path, entry.handle);
+    }
+    ImGui::PopStyleColor(3);
 }

@@ -86,6 +86,7 @@ Editor::Editor(bool smoke)
     , m_InputEditor(m_Actions, m_Window.GetInput())
     , m_SpriteEditor(m_Resources)
     , m_SpritePicker(m_Resources)
+    , m_MeshPicker(m_Resources)
     , m_Framebuffer(m_Window.FramebufferWidth(), m_Window.FramebufferHeight())
     , m_Renderer(
           m_Resources,
@@ -238,6 +239,7 @@ void Editor::Run() {
         profile.fps = rawDt > 0.0f ? 1.0f / rawDt : 0.0f;
 
         m_SpriteEditor.ServiceDialogs();
+        m_MeshPicker.ServiceDialogs();
         ServiceFileDialog();
         ServiceImportMap();
         ServicePrefabDialog();
@@ -379,6 +381,39 @@ void Editor::RenderScene() {
         const float shaderTime = static_cast<float>(hyko::Window::GetTime());
         m_Renderer3D.Begin(m_Camera, shaderTime);
         m_Scene.RenderMeshes(m_Renderer3D, m_Resources);
+        if (m_HoveredEntity != hyko::kNullEntity && !IsSelected(m_HoveredEntity)) {
+            m_Scene.RenderMeshOutline(
+                m_HoveredEntity,
+                m_Renderer3D,
+                m_Resources,
+                glm::vec4(1.0f, 1.0f, 1.0f, 0.70f),
+                1.75f,
+                width,
+                height);
+        }
+        for (hyko::EntityId id : m_Selection) {
+            if (id == m_Selected) {
+                continue;
+            }
+            m_Scene.RenderMeshOutline(
+                id,
+                m_Renderer3D,
+                m_Resources,
+                glm::vec4(1.0f, 196.0f / 255.0f, 64.0f / 255.0f, 0.65f),
+                1.75f,
+                width,
+                height);
+        }
+        if (m_Selected != hyko::kNullEntity) {
+            m_Scene.RenderMeshOutline(
+                m_Selected,
+                m_Renderer3D,
+                m_Resources,
+                glm::vec4(1.0f, 196.0f / 255.0f, 64.0f / 255.0f, 0.95f),
+                2.5f,
+                width,
+                height);
+        }
         m_Renderer3D.End();
         m_Renderer.Begin(m_Camera, true, shaderTime);
         if (m_ViewportMode == ViewportMode::View2D) {
@@ -465,6 +500,7 @@ void Editor::RenderUi() {
     DrawDebugWindow();
     m_SpriteEditor.Draw();
     m_SpritePicker.Draw();
+    m_MeshPicker.Draw();
     {
         const int fbW = m_Framebuffer.Width() > 0 ? m_Framebuffer.Width() : 1280;
         const int fbH = m_Framebuffer.Height() > 0 ? m_Framebuffer.Height() : 720;
@@ -615,6 +651,10 @@ void Editor::DrawDockspace() {
             bool spriteEditor = m_SpriteEditor.IsOpen();
             if (ImGui::MenuItem("Sprite Editor", nullptr, &spriteEditor)) {
                 m_SpriteEditor.SetOpen(spriteEditor);
+            }
+            bool meshBrowser = m_MeshPicker.IsOpen();
+            if (ImGui::MenuItem("Mesh Browser", nullptr, &meshBrowser)) {
+                m_MeshPicker.SetOpen(meshBrowser);
             }
             bool uiEditor = m_UiEditor.IsOpen();
             if (ImGui::MenuItem("UI Editor", nullptr, &uiEditor)) {

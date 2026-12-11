@@ -63,9 +63,20 @@ struct SubTexture {
     glm::vec2 uvMax{1.0f, 1.0f};
 };
 
+enum class ShapeKind {
+    Square,
+    Circle,
+    Triangle,
+    Diamond,
+    Hexagon,
+    Star,
+};
+
 struct SpriteComponent {
     glm::vec4 tint{1.0f, 1.0f, 1.0f, 1.0f};
-    // Empty path draws as a solid tinted quad. `asset` is the loaded file, when it resolved.
+    // Drawn when `spritePath` is empty and no `subTexture` is bound.
+    ShapeKind shape = ShapeKind::Square;
+    // Empty path draws `shape` tinted with `tint`. `asset` is the loaded file, when it resolved.
     std::string spritePath;
     SpriteHandle asset;
     // Empty animation holds `frame` as a grid index. Otherwise `frame` is the position in that clip.
@@ -92,15 +103,6 @@ struct SpriteComponent {
     float blendAccumulator = 0.0f;
     // Weight of the current clip. 0 shows only the outgoing clip, 1 shows only the current clip.
     float blendWeight = 1.0f;
-};
-
-enum class ShapeKind {
-    Square,
-    Circle,
-    Triangle,
-    Diamond,
-    Hexagon,
-    Star,
 };
 
 struct ShapeComponent {

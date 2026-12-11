@@ -1139,43 +1139,220 @@ void Editor::ApplyBatchInspectorTransform(
 
 void Editor::DrawHighlight() {
     if (m_Playing) {
+        m_HoveredEntity = hyko::kNullEntity;
         return;
     }
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     drawList->PushClipRect(ImVec2(m_ViewportMin.x, m_ViewportMin.y), ImVec2(m_ViewportMax.x, m_ViewportMax.y), true);
 
+    const auto drawSegment3D = [&](const glm::vec3& a, const glm::vec3& b, ImU32 color, float thickness) {
+        glm::vec2 sA(0.0f);
+        glm::vec2 sB(0.0f);
+        if (ClipSegmentToViewport(a, b, sA, sB)) {
+            drawList->AddLine(ImVec2(sA.x, sA.y), ImVec2(sB.x, sB.y), color, thickness);
+        }
+    };
+
+    const auto drawLoopLocal2D =
+        [&](const glm::mat4& matrix, const std::vector<glm::vec2>& local, ImU32 color, float thickness) {
+            if (local.size() < 2) {
+                return;
+            }
+            for (std::size_t i = 0; i < local.size(); ++i) {
+                const glm::vec2& p0 = local[i];
+                const glm::vec2& p1 = local[(i + 1) % local.size()];
+                const glm::vec3 w0(matrix * glm::vec4(p0, 0.0f, 1.0f));
+                const glm::vec3 w1(matrix * glm::vec4(p1, 0.0f, 1.0f));
+                drawSegment3D(w0, w1, color, thickness);
+            }
+        };
+
+    const auto drawShapeKind = [&](const glm::mat4& matrix, hyko::ShapeKind kind, ImU32 color, float thickness) {
+        constexpr float kTwoPi = 6.28318530718f;
+        constexpr float kHalfPi = 1.57079632679f;
+        std::vector<glm::vec2> pts;
+        switch (kind) {
+        case hyko::ShapeKind::Square:
+            pts = {{-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, 0.5f}};
+            break;
+        case hyko::ShapeKind::Circle:
+            pts.reserve(36);
+            for (int i = 0; i < 36; ++i) {
+                const float angle = (static_cast<float>(i) / 36.0f) * kTwoPi;
+                pts.emplace_back(std::cos(angle) * 0.5f, std::sin(angle) * 0.5f);
+            }
+            break;
+        case hyko::ShapeKind::Triangle:
+            pts = {{0.0f, 0.5f}, {-0.5f, -0.5f}, {0.5f, -0.5f}};
+            break;
+        case hyko::ShapeKind::Diamond:
+            pts = {{0.0f, -0.5f}, {0.5f, 0.0f}, {0.0f, 0.5f}, {-0.5f, 0.0f}};
+            break;
+        case hyko::ShapeKind::Hexagon:
+            pts.reserve(6);
+            for (int i = 0; i < 6; ++i) {
+                const float angle = (static_cast<float>(i) / 6.0f) * kTwoPi;
+                pts.emplace_back(std::cos(angle) * 0.5f, std::sin(angle) * 0.5f);
+            }
+            break;
+        case hyko::ShapeKind::Star:
+            pts.reserve(10);
+            for (int i = 0; i < 10; ++i) {
+                const float angle = kHalfPi + (static_cast<float>(i) / 10.0f) * kTwoPi;
+                const float radius = (i % 2 == 0) ? 0.5f : (0.5f * 0.45f);
+                pts.emplace_back(std::cos(angle) * radius, std::sin(angle) * radius);
+            }
+            break;
+        }
+        drawLoopLocal2D(matrix, pts, color, thickness);
+    };
+
     const auto outline = [&](hyko::EntityId id, ImU32 color, float thickness) {
         const hyko::Entity* entity = m_Scene.Find(id);
-        if (entity == nullptr || !entity->transform) {
+        if (entity == nullptr || !entity->transform || !m_Scene.IsActiveInHierarchy(id)) {
             return;
         }
-        if (entity->camera && !entity->sprite && !entity->shape && !entity->tilemap) {
+        // 3D meshes are outlined by the GPU stencil silhouette pass in RenderScene().
+        if (entity->mesh) {
             return;
         }
 
         const hyko::Scene::WorldTransform world = m_Scene.GetWorldTransform(id);
-        glm::vec2 local[4];
-        if (entity->tilemap && !entity->sprite && !entity->shape && entity->tilemap->tileSize > 0.0f) {
-            const float width = entity->tilemap->tileSize * static_cast<float>(entity->tilemap->columns);
-            const float height = entity->tilemap->tileSize * static_cast<float>(entity->tilemap->rows);
-            local[0] = {0.0f, 0.0f};
-            local[1] = {width, 0.0f};
-            local[2] = {width, height};
-            local[3] = {0.0f, height};
-        } else {
-            local[0] = {-0.5f, -0.5f};
-            local[1] = {0.5f, -0.5f};
-            local[2] = {0.5f, 0.5f};
-            local[3] = {-0.5f, 0.5f};
+
+        if (entity->sprite) {
+            if (entity->sprite->spritePath.empty()) {
+                drawShapeKind(world.matrix, entity->sprite->shape, color, thickness);
+            } else {
+                drawLoopLocal2D(world.matrix, {{-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, 0.5f}}, color, thickness);
+            }
+            return;
         }
 
-        ImVec2 screen[4];
-        for (int corner = 0; corner < 4; ++corner) {
-            const glm::vec3 point(world.matrix * glm::vec4(local[corner], 0.0f, 1.0f));
-            const glm::vec2 viewport = WorldToViewport(point);
-            screen[corner] = ImVec2(viewport.x, viewport.y);
+        if (entity->shape) {
+            drawShapeKind(world.matrix, entity->shape->kind, color, thickness);
+            return;
         }
-        drawList->AddPolyline(screen, 4, color, ImDrawFlags_Closed, thickness);
+
+        if (entity->tilemap && entity->tilemap->tileSize > 0.0f) {
+            const float width = entity->tilemap->tileSize * static_cast<float>(entity->tilemap->columns);
+            const float height = entity->tilemap->tileSize * static_cast<float>(entity->tilemap->rows);
+            drawLoopLocal2D(world.matrix, {{0.0f, 0.0f}, {width, 0.0f}, {width, height}, {0.0f, height}}, color, thickness);
+            return;
+        }
+
+        if (entity->text && !entity->text->text.empty() && entity->text->size > 0.0f) {
+            const hyko::TextComponent& text = *entity->text;
+            const hyko::Font* font = m_Resources.Get(text.font);
+            if (font == nullptr) {
+                font = DefaultFont();
+            }
+            if (font == nullptr) {
+                return;
+            }
+            const glm::vec2 measured = font->Measure(text.text, text.size, text.align);
+            if (measured.x <= 0.0f && measured.y <= 0.0f) {
+                return;
+            }
+            glm::vec3 axisX(world.matrix[0]);
+            glm::vec3 axisY(world.matrix[1]);
+            if (text.billboard) {
+                const float spin = glm::roll(world.rotation);
+                const float c = std::cos(spin);
+                const float s = std::sin(spin);
+                const glm::vec3 right = m_Camera.Right();
+                const glm::vec3 up = m_Camera.Up();
+                axisX = (right * c + up * s) * world.scale.x;
+                axisY = (up * c - right * s) * world.scale.y;
+            }
+            float along = 0.0f;
+            if (text.align == hyko::TextAlign::Left) {
+                along = measured.x * 0.5f;
+            } else if (text.align == hyko::TextAlign::Right) {
+                along = -measured.x * 0.5f;
+            }
+            const float pad = std::max(text.outline, 0.0f) +
+                std::max(std::abs(text.shadowOffset.x), std::abs(text.shadowOffset.y));
+            const glm::vec3 center = world.position + axisX * along;
+            const glm::vec3 halfX = axisX * (measured.x * 0.5f + pad);
+            const glm::vec3 halfY = axisY * (measured.y * 0.5f + pad);
+            const glm::vec3 corners[4] = {
+                center - halfX - halfY,
+                center + halfX - halfY,
+                center + halfX + halfY,
+                center - halfX + halfY,
+            };
+            for (int i = 0; i < 4; ++i) {
+                drawSegment3D(corners[i], corners[(i + 1) % 4], color, thickness);
+            }
+            return;
+        }
+
+        if (entity->particles) {
+            const hyko::ParticleEmitterComponent& emitter = *entity->particles;
+            constexpr float kTwoPi = 6.28318530718f;
+            if (emitter.shape == hyko::ParticleShape::Box) {
+                const glm::vec3 h = emitter.shapeSize * 0.5f;
+                if (m_ViewportMode == ViewportMode::View3D && h.z > 0.001f) {
+                    const glm::vec3 c[8] = {
+                        glm::vec3(world.matrix * glm::vec4(-h.x, -h.y, -h.z, 1.0f)),
+                        glm::vec3(world.matrix * glm::vec4(h.x, -h.y, -h.z, 1.0f)),
+                        glm::vec3(world.matrix * glm::vec4(h.x, h.y, -h.z, 1.0f)),
+                        glm::vec3(world.matrix * glm::vec4(-h.x, h.y, -h.z, 1.0f)),
+                        glm::vec3(world.matrix * glm::vec4(-h.x, -h.y, h.z, 1.0f)),
+                        glm::vec3(world.matrix * glm::vec4(h.x, -h.y, h.z, 1.0f)),
+                        glm::vec3(world.matrix * glm::vec4(h.x, h.y, h.z, 1.0f)),
+                        glm::vec3(world.matrix * glm::vec4(-h.x, h.y, h.z, 1.0f)),
+                    };
+                    const int edges[12][2] = {
+                        {0, 1}, {1, 2}, {2, 3}, {3, 0},
+                        {4, 5}, {5, 6}, {6, 7}, {7, 4},
+                        {0, 4}, {1, 5}, {2, 6}, {3, 7},
+                    };
+                    for (const auto& edge : edges) {
+                        drawSegment3D(c[edge[0]], c[edge[1]], color, thickness);
+                    }
+                } else {
+                    drawLoopLocal2D(world.matrix, {{-h.x, -h.y}, {h.x, -h.y}, {h.x, h.y}, {-h.x, h.y}}, color, thickness);
+                }
+            } else if (emitter.shape == hyko::ParticleShape::Circle ||
+                       emitter.shape == hyko::ParticleShape::Sphere ||
+                       emitter.shape == hyko::ParticleShape::Hemisphere) {
+                const float r = std::max(emitter.shapeRadius, 0.05f);
+                std::vector<glm::vec2> pts;
+                pts.reserve(32);
+                for (int i = 0; i < 32; ++i) {
+                    const float angle = (static_cast<float>(i) / 32.0f) * kTwoPi;
+                    pts.emplace_back(std::cos(angle) * r, std::sin(angle) * r);
+                }
+                drawLoopLocal2D(world.matrix, pts, color, thickness);
+                if (m_ViewportMode == ViewportMode::View3D &&
+                    (emitter.shape == hyko::ParticleShape::Sphere || emitter.shape == hyko::ParticleShape::Hemisphere)) {
+                    for (int i = 0; i < 32; ++i) {
+                        const float a0 = (static_cast<float>(i) / 32.0f) * kTwoPi;
+                        const float a1 = (static_cast<float>(i + 1) / 32.0f) * kTwoPi;
+                        const glm::vec3 p0(world.matrix * glm::vec4(std::cos(a0) * r, 0.0f, std::sin(a0) * r, 1.0f));
+                        const glm::vec3 p1(world.matrix * glm::vec4(std::cos(a1) * r, 0.0f, std::sin(a1) * r, 1.0f));
+                        drawSegment3D(p0, p1, color, thickness);
+                    }
+                }
+            } else {
+                glm::vec2 center(0.0f);
+                if (ProjectToViewport(world.position, center)) {
+                    const float r = 7.0f;
+                    const ImVec2 diamond[4] = {
+                        ImVec2(center.x, center.y - r),
+                        ImVec2(center.x + r, center.y),
+                        ImVec2(center.x, center.y + r),
+                        ImVec2(center.x - r, center.y),
+                    };
+                    drawList->AddPolyline(diamond, 4, color, ImDrawFlags_Closed, thickness);
+                }
+            }
+            return;
+        }
+
+        // Empty entities, cameras, and lights have no 2D/3D shape outline here
+        // (cameras and lights already draw dedicated gizmos).
     };
 
     hyko::EntityId hover = hyko::kNullEntity;
@@ -1189,6 +1366,7 @@ void Editor::DrawHighlight() {
             }
         }
     }
+    m_HoveredEntity = hover;
     if (hover != hyko::kNullEntity && !IsSelected(hover)) {
         outline(hover, IM_COL32(255, 255, 255, 170), 1.5f);
     }

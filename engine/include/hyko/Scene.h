@@ -384,6 +384,14 @@ public:
     // Depth-tested meshes. A mesh path that failed to load draws nothing.
     // An empty path uses the built-in primitive. Missing materials use defaults.
     void RenderMeshes(Renderer3D& renderer, ResourceManager& resources) const;
+    void RenderMeshOutline(
+        EntityId id,
+        Renderer3D& renderer,
+        ResourceManager& resources,
+        const glm::vec4& color,
+        float thicknessPx,
+        int viewportWidth,
+        int viewportHeight) const;
     void RenderUi(
         Renderer2D& renderer,
         const Font& font,

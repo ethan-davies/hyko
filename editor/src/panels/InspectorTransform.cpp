@@ -94,38 +94,4 @@ void Editor::DrawInspectorTransform(hyko::Entity* entity) {
             }
             ImGui::PopID();
         }
-
-        if (entity->shape) {
-            ImGui::PushID("Shape");
-            const SectionMenu menu = DrawSectionHeader("Shape", true);
-            if (menu.remove) {
-                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::Shape);
-            } else if (menu.open) {
-                if (menu.reset) {
-                    *entity->shape = hyko::ShapeComponent{};
-                }
-                hyko::ShapeComponent& shape = *entity->shape;
-                static constexpr const char* kShapeKinds[] = {
-                    "Square",
-                    "Circle",
-                    "Triangle",
-                    "Diamond",
-                    "Hexagon",
-                    "Star",
-                };
-                int kindIndex = static_cast<int>(shape.kind);
-                ImGui::TextUnformatted("Kind");
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::Combo("##kind", &kindIndex, kShapeKinds, IM_ARRAYSIZE(kShapeKinds))) {
-                    shape.kind = static_cast<hyko::ShapeKind>(kindIndex);
-                }
-                ImGui::TextUnformatted("Color");
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                ImGui::ColorEdit4("##color", &shape.color.x, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_NoLabel);
-                EditBlendMode(shape.blend);
-                EditShaderSurface(shape.shader.vertexPath, shape.shader.fragmentPath, shape.shader.shader, shape.shader.uniforms);
-                DrawSorting(shape.sortingLayer, shape.orderInLayer);
-            }
-            ImGui::PopID();
-        }
 }

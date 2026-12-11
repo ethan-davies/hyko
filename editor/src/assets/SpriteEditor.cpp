@@ -215,6 +215,28 @@ void SpriteEditor::NoteReloaded(hyko::SpriteHandle handle) {
     ClampFrame();
 }
 
+void SpriteEditor::NoteDeleted(const std::filesystem::path& path) {
+    if (path.empty()) {
+        return;
+    }
+    if (Sprite() != nullptr && SameFile(Sprite()->Path(), path)) {
+        m_Sprite = {};
+        m_SavedRevision = 0;
+        m_Undo.clear();
+        m_Redo.clear();
+        m_Frame = 0;
+        m_SelectedClip = 0;
+    }
+}
+
+void SpriteEditor::RequestDelete(const std::filesystem::path& path) {
+    if (path.empty()) {
+        return;
+    }
+    m_PendingDelete = path;
+    m_OpenDeletePrompt = true;
+}
+
 void SpriteEditor::ConfirmClose(std::function<void()> then) {
     if (!Dirty()) {
         if (then) {
@@ -450,6 +472,7 @@ void SpriteEditor::Draw() {
         m_OpenPrompt = true;
     }
     DrawPrompt();
+    DrawDeletePrompt();
 }
 
 void SpriteEditor::ServiceDialogs() {
@@ -550,6 +573,16 @@ void SpriteEditor::DrawSpriteList() {
         if (ImGui::Selectable(label.c_str(), selected)) {
             OpenFile(path);
         }
+        if (ImGui::BeginPopupContextItem("SpriteListItemContext")) {
+            if (ImGui::MenuItem("Open")) {
+                OpenFile(path);
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Delete")) {
+                RequestDelete(path);
+            }
+            ImGui::EndPopup();
+        }
         ImGui::PopID();
     }
     ImGui::EndChild();
@@ -589,6 +622,16 @@ void SpriteEditor::DrawDocument() {
     ImGui::SameLine();
     if (ImGui::Button("Import PNG") && Sprite() != nullptr) {
         BeginBrowse(Browse::Import);
+    }
+    if (Sprite() != nullptr && !Sprite()->Path().empty()) {
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.60f, 0.18f, 0.18f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.74f, 0.22f, 0.22f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.50f, 0.14f, 0.14f, 1.0f));
+        if (ImGui::Button("Delete")) {
+            RequestDelete(Sprite()->Path());
+        }
+        ImGui::PopStyleColor(3);
     }
 
     if (Sprite() == nullptr) {
@@ -1476,6 +1519,56 @@ void SpriteEditor::DrawPrompt() {
     if (ImGui::Button("Cancel")) {
         m_Prompt = Prompt::None;
         m_OnResolved = nullptr;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+void SpriteEditor::DrawDeletePrompt() {
+    if (m_OpenDeletePrompt) {
+        ImGui::OpenPopup("Delete Sprite###HykoDeleteSpriteEditor");
+        m_OpenDeletePrompt = false;
+    }
+    if (!ImGui::BeginPopupModal("Delete Sprite###HykoDeleteSpriteEditor", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        return;
+    }
+    const std::string filename = m_PendingDelete.filename().string();
+    ImGui::Text("Delete '%s' from disk?", filename.c_str());
+    ImGui::TextDisabled("This also removes its .meta file and cannot be undone.");
+    ImGui::Spacing();
+    if (ImGui::Button("Delete", ImVec2(110.0f, 0.0f))) {
+        const std::filesystem::path target = m_PendingDelete;
+        m_PendingDelete.clear();
+        if (Sprite() != nullptr && SameFile(Sprite()->Path(), target)) {
+            m_Resources->Unload(m_Sprite);
+            m_Sprite = {};
+            m_SavedRevision = 0;
+            m_Undo.clear();
+            m_Redo.clear();
+            m_Frame = 0;
+            m_SelectedClip = 0;
+        } else {
+            const hyko::SpriteHandle loaded = m_Resources->LoadSprite(target);
+            if (!loaded.IsNull()) {
+                m_Resources->Unload(loaded);
+            }
+        }
+        std::error_code error;
+        std::filesystem::remove(target, error);
+        if (error) {
+            hyko::Error("Could not delete {}: {}", target.generic_string(), error.message());
+        } else {
+            std::filesystem::path meta = target;
+            meta.replace_extension(".meta");
+            std::error_code metaError;
+            std::filesystem::remove(meta, metaError);
+            hyko::Info("Deleted sprite {}", target.generic_string());
+        }
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(110.0f, 0.0f))) {
+        m_PendingDelete.clear();
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();

@@ -99,6 +99,7 @@ void CheckRoundTrip() {
         return;
     }
 
+    sprite->sprite->shape = hyko::ShapeKind::Star;
     sprite->sprite->blend = hyko::BlendMode::Additive;
     sprite->sprite->shader.vertexPath = "shaders/sprite.vert";
     sprite->sprite->shader.fragmentPath = "shaders/flash.frag";
@@ -136,11 +137,12 @@ void CheckRoundTrip() {
     const hyko::Entity* savedUi = loaded.Find(uiId);
     const hyko::Entity* savedParticles = loaded.Find(particleId);
     CHECK(savedSprite != nullptr && savedSprite->sprite);
-    CHECK(savedShape != nullptr && savedShape->shape);
+    CHECK(savedShape != nullptr && savedShape->sprite && !savedShape->shape);
     CHECK(savedMap != nullptr && savedMap->tilemap);
     CHECK(savedUi != nullptr && savedUi->ui);
     CHECK(savedParticles != nullptr && savedParticles->particles);
     if (savedSprite != nullptr && savedSprite->sprite) {
+        CHECK(savedSprite->sprite->shape == hyko::ShapeKind::Star);
         CHECK(savedSprite->sprite->blend == hyko::BlendMode::Additive);
         CHECK(savedSprite->sprite->shader.vertexPath == "shaders/sprite.vert");
         CHECK(savedSprite->sprite->shader.fragmentPath == "shaders/flash.frag");
@@ -162,10 +164,10 @@ void CheckRoundTrip() {
             CHECK(savedPalette.texture.IsNull());
         }
     }
-    if (savedShape != nullptr && savedShape->shape) {
-        CHECK(savedShape->shape->blend == hyko::BlendMode::Multiply);
-        CHECK(savedShape->shape->shader.fragmentPath == "shaders/outline.frag");
-        CHECK(savedShape->shape->shader.vertexPath.empty());
+    if (savedShape != nullptr && savedShape->sprite) {
+        CHECK(savedShape->sprite->blend == hyko::BlendMode::Multiply);
+        CHECK(savedShape->sprite->shader.fragmentPath == "shaders/outline.frag");
+        CHECK(savedShape->sprite->shader.vertexPath.empty());
     }
     if (savedMap != nullptr && savedMap->tilemap) {
         CHECK(savedMap->tilemap->blend == hyko::BlendMode::Additive);

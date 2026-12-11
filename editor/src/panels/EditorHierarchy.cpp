@@ -838,9 +838,9 @@ hyko::EntityId Editor::CreateShape(hyko::EntityId parent, hyko::ShapeKind kind) 
     case hyko::ShapeKind::Star: base = "Star"; break;
     }
     const hyko::EntityId id = m_Scene.CreateEntity(NextEntityName(base), parent);
-    m_Scene.AddComponent(id, hyko::ComponentType::Shape);
-    if (hyko::Entity* entity = m_Scene.Find(id); entity != nullptr && entity->shape) {
-        entity->shape->kind = kind;
+    m_Scene.AddComponent(id, hyko::ComponentType::Sprite);
+    if (hyko::Entity* entity = m_Scene.Find(id); entity != nullptr && entity->sprite) {
+        entity->sprite->shape = kind;
     }
     m_Selected = id;
     return id;

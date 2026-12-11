@@ -47,10 +47,11 @@ bool SameSubTexture(const SubTexture& a, const SubTexture& b) {
 }
 
 bool SameSprite(const SpriteComponent& a, const SpriteComponent& b) {
-    return a.tint == b.tint && a.spritePath == b.spritePath && a.asset == b.asset && a.animation == b.animation &&
-        a.frame == b.frame && a.framesPerSecond == b.framesPerSecond && a.accumulator == b.accumulator &&
-        a.sortingLayer == b.sortingLayer && a.orderInLayer == b.orderInLayer && a.flipX == b.flipX &&
-        a.flipY == b.flipY && a.normalMapPath == b.normalMapPath && a.normalMap == b.normalMap &&
+    return a.tint == b.tint && a.shape == b.shape && a.spritePath == b.spritePath && a.asset == b.asset &&
+        a.animation == b.animation && a.frame == b.frame && a.framesPerSecond == b.framesPerSecond &&
+        a.accumulator == b.accumulator && a.sortingLayer == b.sortingLayer && a.orderInLayer == b.orderInLayer &&
+        a.flipX == b.flipX && a.flipY == b.flipY && a.blend == b.blend && a.shader == b.shader &&
+        a.normalMapPath == b.normalMapPath && a.normalMap == b.normalMap &&
         SameSubTexture(a.subTexture, b.subTexture);
 }
 

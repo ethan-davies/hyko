@@ -103,6 +103,7 @@ Renderer3D::Renderer3D(ResourceManager& resources, ShaderHandle shader)
     , m_Shader(shader)
     , m_DepthShader(resources.LoadShader(AssetPath("shaders/depth.vert"), AssetPath("shaders/depth.frag")))
     , m_PointShader(resources.LoadShader(AssetPath("shaders/depth.vert"), AssetPath("shaders/depth_point.frag")))
+    , m_OutlineShader(resources.LoadShader(AssetPath("shaders/outline.vert"), AssetPath("shaders/outline.frag")))
     , m_Environment(resources)
     , m_White(Texture::White())
     , m_FlatNormal(Texture::Create(1, 1, std::array<unsigned char, 4>{128, 128, 255, 255}.data())) {
@@ -465,6 +466,78 @@ void Renderer3D::Draw(
     program->SetMat3("u_NormalMatrix", normalMatrix);
     ApplyBones(*program, bones);
     mesh.Draw();
+}
+
+void Renderer3D::DrawOutline(
+    const Mesh& mesh,
+    const glm::mat4& model,
+    std::span<const glm::mat4> bones,
+    const glm::vec4& color,
+    float thicknessPx,
+    int viewportWidth,
+    int viewportHeight) {
+    if (mesh.IndexCount() == 0 || viewportWidth <= 0 || viewportHeight <= 0 || thicknessPx <= 0.0f) {
+        return;
+    }
+    const Shader* shader = m_Resources.Get(m_OutlineShader);
+    if (shader == nullptr || !shader->IsValid()) {
+        return;
+    }
+
+    SavedPass saved;
+    saved.Save();
+
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE);
+    glEnable(GL_STENCIL_TEST);
+    glStencilMask(0xFF);
+    glClearStencil(0);
+    glClear(GL_STENCIL_BUFFER_BIT);
+
+    shader->Bind();
+    shader->SetMat4("u_Model", model);
+    shader->SetMat4("u_ViewProjection", m_Camera.ViewProjection());
+    shader->SetVec4("u_Color", color);
+    ApplyBones(*shader, bones);
+
+    // Pass 1: mark the exact mesh silhouette in the stencil buffer.
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glStencilFunc(GL_ALWAYS, 1, 0xFF);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+    shader->SetVec2("u_ScreenOffset", glm::vec2(0.0f));
+    mesh.Draw();
+
+    // Pass 2: expand the silhouette radially in screen space where stencil != 1,
+    // marking each drawn outline pixel so overlapping taps never double-blend.
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glEnable(GL_BLEND);
+    ApplyBlendMode(BlendMode::Alpha);
+    glStencilFunc(GL_NOTEQUAL, 1, 0xFF);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+
+    const float ndcX = (2.0f * thicknessPx) / static_cast<float>(viewportWidth);
+    const float ndcY = (2.0f * thicknessPx) / static_cast<float>(viewportHeight);
+    constexpr float kDiag = 0.70710678f;
+    const std::array<glm::vec2, 8> offsets = {
+        glm::vec2(ndcX, 0.0f),
+        glm::vec2(-ndcX, 0.0f),
+        glm::vec2(0.0f, ndcY),
+        glm::vec2(0.0f, -ndcY),
+        glm::vec2(ndcX * kDiag, ndcY * kDiag),
+        glm::vec2(-ndcX * kDiag, ndcY * kDiag),
+        glm::vec2(ndcX * kDiag, -ndcY * kDiag),
+        glm::vec2(-ndcX * kDiag, -ndcY * kDiag),
+    };
+    for (const glm::vec2& offset : offsets) {
+        shader->SetVec2("u_ScreenOffset", offset);
+        mesh.Draw();
+    }
+
+    glStencilMask(0xFF);
+    glDisable(GL_STENCIL_TEST);
+    saved.Restore();
 }
 
 void Renderer3D::End() {
