@@ -379,6 +379,7 @@ void Scene::BeginPlay() {
         if (entity.ui) {
             entity.ui->hovered = false;
             entity.ui->focused = false;
+            entity.ui->pressed = false;
             entity.ui->clicked = false;
         }
         if (entity.audioSource) {

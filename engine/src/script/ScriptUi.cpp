@@ -4,6 +4,7 @@
 
 #include "hyko/ActionMap.h"
 #include "hyko/AudioEngine.h"
+#include "hyko/Localization.h"
 #include "hyko/Log.h"
 #include "hyko/SceneSerializer.h"
 #include "hyko/PhysicsWorld.h"
@@ -236,6 +237,77 @@ int ScriptRuntime::Impl::LoadGame(const char* slot) {
     return progress.Load(file) ? 1 : 0;
 }
 
+int ScriptRuntime::Impl::SaveGameBinary(const char* slot) {
+    if (!playing || !services.saveSlotPath || !ValidSlotName(slot)) {
+        return 0;
+    }
+    std::filesystem::path file = services.saveSlotPath(slot);
+    file.replace_extension(".save");
+    return progress.SaveBinary(file) ? 1 : 0;
+}
+
+int ScriptRuntime::Impl::LoadGameBinary(const char* slot) {
+    if (!playing || !services.saveSlotPath || !ValidSlotName(slot)) {
+        return 0;
+    }
+    std::filesystem::path file = services.saveSlotPath(slot);
+    file.replace_extension(".save");
+    return progress.LoadBinary(file) ? 1 : 0;
+}
+
+int ScriptRuntime::Impl::SetLanguage(const char* language) {
+    if (services.localization == nullptr || language == nullptr || language[0] == '\0') {
+        return 0;
+    }
+    if (!services.localization->SetLanguage(language)) {
+        return 0;
+    }
+    if (services.inputOverridesPath) {
+        const std::filesystem::path overrides = services.inputOverridesPath();
+        if (!overrides.empty()) {
+            services.localization->SavePreference(overrides.parent_path() / "locale.json");
+        }
+    }
+    return 1;
+}
+
+const char* ScriptRuntime::Impl::Language() {
+    if (services.localization == nullptr) {
+        scratch.clear();
+        return scratch.c_str();
+    }
+    scratch = services.localization->Language();
+    return scratch.c_str();
+}
+
+const char* ScriptRuntime::Impl::Localize(const char* id, const char* fallback) {
+    const std::string fallbackText = fallback != nullptr ? std::string(fallback) : std::string();
+    if (services.localization == nullptr || id == nullptr) {
+        scratch = fallbackText;
+        return scratch.c_str();
+    }
+    scratch = services.localization->Get(id, fallbackText);
+    return scratch.c_str();
+}
+
+void ScriptRuntime::Impl::SetUiDisabled(EntityId id, int disabled) {
+    if (services.scene == nullptr) {
+        return;
+    }
+    Entity* entity = services.scene->Find(id);
+    if (entity == nullptr || !entity->ui) {
+        return;
+    }
+    entity->ui->disabled = disabled != 0;
+}
+
+int ScriptRuntime::Impl::UiDisabled(EntityId id) const {
+    if (services.scene == nullptr) {
+        return 0;
+    }
+    const Entity* entity = services.scene->Find(id);
+    return entity != nullptr && entity->ui && entity->ui->disabled ? 1 : 0;
+}
 
 int ScriptRuntime::Impl::UiClicked(EntityId id) const {
     if (services.scene == nullptr) {

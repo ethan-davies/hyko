@@ -100,6 +100,8 @@ void Editor::DrawInspectorUi(hyko::Entity* entity) {
                 hyko::TextComponent& label = *entity->text;
                 ImGui::TextUnformatted("Text");
                 EditText("##world-text", label.text, 256);
+                ImGui::TextUnformatted("Loc Id");
+                EditText("##world-text-loc", label.locId, 128);
                 DragInputFloat("text-size", "Size", &label.size, 0.01f, 0.05f, 8.0f, "%.2f");
                 float color[4] = {label.color.r, label.color.g, label.color.b, label.color.a};
                 if (ImGui::ColorEdit4("Color", color, ImGuiColorEditFlags_AlphaBar)) {

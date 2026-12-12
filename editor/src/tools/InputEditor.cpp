@@ -69,28 +69,68 @@ float EvaluateActionLive(const hyko::ActionMap::Action& action, const hyko::Inpu
                 digital += binding.scale;
             }
             break;
-        case hyko::ActionMap::Control::PadButton:
-            if (snapshot.pad.connected && binding.code >= 0 && binding.code < hyko::kGamepadButtonCount &&
-                snapshot.pad.buttons[static_cast<std::size_t>(binding.code)]) {
+        case hyko::ActionMap::Control::PadButton: {
+            const hyko::GamepadSnapshot* pad = nullptr;
+            if (binding.padSlot >= 0 && binding.padSlot < hyko::kMaxGamepads) {
+                pad = snapshot.pads[static_cast<std::size_t>(binding.padSlot)].connected
+                    ? &snapshot.pads[static_cast<std::size_t>(binding.padSlot)]
+                    : nullptr;
+            } else {
+                for (const hyko::GamepadSnapshot& candidate : snapshot.pads) {
+                    if (candidate.connected) {
+                        pad = &candidate;
+                        break;
+                    }
+                }
+            }
+            if (pad != nullptr && binding.code >= 0 && binding.code < hyko::kGamepadButtonCount &&
+                pad->buttons[static_cast<std::size_t>(binding.code)]) {
                 digital += binding.scale;
             }
             break;
+        }
         case hyko::ActionMap::Control::PadAxis: {
-            if (!snapshot.pad.connected || binding.code < 0 || binding.code >= hyko::kGamepadAxisCount) {
+            const hyko::GamepadSnapshot* pad = nullptr;
+            if (binding.padSlot >= 0 && binding.padSlot < hyko::kMaxGamepads) {
+                pad = snapshot.pads[static_cast<std::size_t>(binding.padSlot)].connected
+                    ? &snapshot.pads[static_cast<std::size_t>(binding.padSlot)]
+                    : nullptr;
+            } else {
+                for (const hyko::GamepadSnapshot& candidate : snapshot.pads) {
+                    if (candidate.connected) {
+                        pad = &candidate;
+                        break;
+                    }
+                }
+            }
+            if (pad == nullptr || binding.code < 0 || binding.code >= hyko::kGamepadAxisCount) {
                 break;
             }
-            const float raw = snapshot.pad.axes[static_cast<std::size_t>(binding.code)];
             float cooked = 0.0f;
             if (binding.code == static_cast<int>(hyko::GamepadAxis::LeftTrigger) ||
                 binding.code == static_cast<int>(hyko::GamepadAxis::RightTrigger)) {
+                const float raw = pad->axes[static_cast<std::size_t>(binding.code)];
                 const float pressed = std::clamp((raw + 1.0f) * 0.5f, 0.0f, 1.0f);
                 if (pressed >= binding.deadzone && binding.deadzone < 1.0f) {
                     cooked = (pressed - binding.deadzone) / (1.0f - binding.deadzone);
                 }
             } else {
-                const float mag = std::abs(raw);
-                if (mag >= binding.deadzone && binding.deadzone < 1.0f) {
-                    cooked = std::copysign((mag - binding.deadzone) / (1.0f - binding.deadzone), raw);
+                const float rawX = (binding.code == static_cast<int>(hyko::GamepadAxis::LeftX) ||
+                                       binding.code == static_cast<int>(hyko::GamepadAxis::LeftY))
+                    ? pad->axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftX)]
+                    : pad->axes[static_cast<std::size_t>(hyko::GamepadAxis::RightX)];
+                const float rawY = (binding.code == static_cast<int>(hyko::GamepadAxis::LeftX) ||
+                                       binding.code == static_cast<int>(hyko::GamepadAxis::LeftY))
+                    ? pad->axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftY)]
+                    : pad->axes[static_cast<std::size_t>(hyko::GamepadAxis::RightY)];
+                const float mag = std::sqrt(rawX * rawX + rawY * rawY);
+                if (mag >= binding.deadzone && binding.deadzone < 1.0f && mag > 0.00001f) {
+                    const float scaled = (mag - binding.deadzone) / (1.0f - binding.deadzone);
+                    const float axis = (binding.code == static_cast<int>(hyko::GamepadAxis::LeftX) ||
+                                           binding.code == static_cast<int>(hyko::GamepadAxis::RightX))
+                        ? rawX
+                        : rawY;
+                    cooked = (axis / mag) * scaled;
                 }
             }
             const float contribution = cooked * binding.scale;
@@ -180,9 +220,27 @@ void InputEditor::Draw() {
         Reload();
     }
     ImGui::SameLine();
-    if (snapshot.pad.connected) {
-        ImGui::TextColored(ImVec4(0.45f, 0.88f, 0.50f, 1.0f), "Gamepad: %s", snapshot.pad.name.c_str());
-    } else {
+    int connectedPads = 0;
+    for (int slot = 0; slot < hyko::kMaxGamepads; ++slot) {
+        if (snapshot.pads[static_cast<std::size_t>(slot)].connected) {
+            if (connectedPads == 0) {
+                ImGui::TextColored(
+                    ImVec4(0.45f, 0.88f, 0.50f, 1.0f),
+                    "Gamepad %d: %s",
+                    slot,
+                    snapshot.pads[static_cast<std::size_t>(slot)].name.c_str());
+            } else {
+                ImGui::SameLine();
+                ImGui::TextColored(
+                    ImVec4(0.45f, 0.88f, 0.50f, 1.0f),
+                    "| %d: %s",
+                    slot,
+                    snapshot.pads[static_cast<std::size_t>(slot)].name.c_str());
+            }
+            ++connectedPads;
+        }
+    }
+    if (connectedPads == 0) {
         ImGui::TextDisabled("Gamepad: not connected");
     }
 
@@ -284,31 +342,37 @@ void InputEditor::PollListen(hyko::ActionMap::Action& action, const hyko::InputS
             return;
         }
     }
-    for (const hyko::NamedGamepadButton& entry : hyko::AllGamepadButtons()) {
-        const std::size_t idx = static_cast<std::size_t>(entry.button);
-        if (snapshot.pad.connected && idx < hyko::kGamepadButtonCount &&
-            snapshot.pad.buttons[idx] && !m_ListenBaseline.pad.buttons[idx]) {
-            binding.control = hyko::ActionMap::Control::PadButton;
-            binding.code = static_cast<int>(entry.button);
-            m_ListeningBinding = -1;
-            m_Dirty = true;
-            m_Status = "Bound to gamepad " + std::string(entry.name);
-            return;
+    for (int slot = 0; slot < hyko::kMaxGamepads; ++slot) {
+        const hyko::GamepadSnapshot& pad = snapshot.pads[static_cast<std::size_t>(slot)];
+        const hyko::GamepadSnapshot& baseline = m_ListenBaseline.pads[static_cast<std::size_t>(slot)];
+        if (!pad.connected) {
+            continue;
         }
-    }
-    if (snapshot.pad.connected) {
+        for (const hyko::NamedGamepadButton& entry : hyko::AllGamepadButtons()) {
+            const std::size_t idx = static_cast<std::size_t>(entry.button);
+            if (idx < hyko::kGamepadButtonCount && pad.buttons[idx] && !baseline.buttons[idx]) {
+                binding.control = hyko::ActionMap::Control::PadButton;
+                binding.code = static_cast<int>(entry.button);
+                binding.padSlot = slot;
+                m_ListeningBinding = -1;
+                m_Dirty = true;
+                m_Status = "Bound to gamepad " + std::string(entry.name) + " (slot " + std::to_string(slot) + ")";
+                return;
+            }
+        }
         for (const hyko::NamedGamepadAxis& entry : hyko::AllGamepadAxes()) {
             const std::size_t idx = static_cast<std::size_t>(entry.axis);
             if (idx >= hyko::kGamepadAxisCount) {
                 continue;
             }
-            const float delta = std::abs(snapshot.pad.axes[idx] - m_ListenBaseline.pad.axes[idx]);
+            const float delta = std::abs(pad.axes[idx] - baseline.axes[idx]);
             if (delta > 0.45f) {
                 binding.control = hyko::ActionMap::Control::PadAxis;
                 binding.code = static_cast<int>(entry.axis);
+                binding.padSlot = slot;
                 m_ListeningBinding = -1;
                 m_Dirty = true;
-                m_Status = "Bound to axis " + std::string(entry.name);
+                m_Status = "Bound to axis " + std::string(entry.name) + " (slot " + std::to_string(slot) + ")";
                 return;
             }
         }
@@ -480,6 +544,19 @@ void InputEditor::DrawActionDetails(const hyko::InputSnapshot& snapshot) {
             m_Dirty = true;
         }
 
+        if (binding.control == hyko::ActionMap::Control::PadButton ||
+            binding.control == hyko::ActionMap::Control::PadAxis) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(70.0f);
+            if (ImGui::DragInt("Slot", &binding.padSlot, 0.1f, -1, hyko::kMaxGamepads - 1)) {
+                binding.padSlot = std::clamp(binding.padSlot, -1, hyko::kMaxGamepads - 1);
+                m_Dirty = true;
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Pad slot (-1 = any connected)");
+            }
+        }
+
         if (binding.control == hyko::ActionMap::Control::PadAxis) {
             ImGui::SameLine();
             ImGui::SetNextItemWidth(75.0f);
@@ -487,7 +564,7 @@ void InputEditor::DrawActionDetails(const hyko::InputSnapshot& snapshot) {
                 m_Dirty = true;
             }
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Axis deadzone [0, 0.95]");
+                ImGui::SetTooltip("Radial stick / trigger deadzone [0, 0.95]");
             }
         }
 

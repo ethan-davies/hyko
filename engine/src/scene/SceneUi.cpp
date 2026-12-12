@@ -5,6 +5,7 @@
 #include "hyko/EventBus.h"
 #include "hyko/Events.h"
 #include "hyko/Font.h"
+#include "hyko/Localization.h"
 #include "hyko/Camera.h"
 #include "hyko/Frustum.h"
 #include "hyko/Mesh.h"
@@ -261,18 +262,55 @@ void ClampScroll(UiComponent& widget, const Aabb& view) {
     widget.scroll = glm::clamp(widget.scroll, glm::vec2(0.0f), limit);
 }
 
-glm::vec4 HoverTint(const UiComponent& widget, bool active) {
-    glm::vec4 color = widget.color;
-    if (!active) {
+glm::vec4 Lighten(glm::vec4 color, float amount = 0.16f) {
+    color.r = std::min(color.r + amount, 1.0f);
+    color.g = std::min(color.g + amount, 1.0f);
+    color.b = std::min(color.b + amount, 1.0f);
+    return color;
+}
+
+glm::vec4 Darken(glm::vec4 color, float amount = 0.12f) {
+    color.r = std::max(color.r - amount, 0.0f);
+    color.g = std::max(color.g - amount, 0.0f);
+    color.b = std::max(color.b - amount, 0.0f);
+    return color;
+}
+
+glm::vec4 ResolveUiColor(const UiComponent& widget) {
+    if (widget.disabled) {
+        if (widget.disabledColor.a > 0.0f) {
+            return widget.disabledColor;
+        }
+        glm::vec4 color = widget.color;
+        color.a *= 0.55f;
         return color;
     }
-    if (widget.hoverColor.a > 0.0f) {
-        return widget.hoverColor;
+    if (widget.pressed) {
+        if (widget.pressedColor.a > 0.0f) {
+            return widget.pressedColor;
+        }
+        return Darken(widget.color);
     }
-    color.r = std::min(color.r + 0.16f, 1.0f);
-    color.g = std::min(color.g + 0.16f, 1.0f);
-    color.b = std::min(color.b + 0.16f, 1.0f);
-    return color;
+    if (widget.focused) {
+        if (widget.focusedColor.a > 0.0f) {
+            return widget.focusedColor;
+        }
+        if (widget.hoverColor.a > 0.0f) {
+            return widget.hoverColor;
+        }
+        return Lighten(widget.color);
+    }
+    if (widget.hovered) {
+        if (widget.hoverColor.a > 0.0f) {
+            return widget.hoverColor;
+        }
+        return Lighten(widget.color);
+    }
+    return widget.color;
+}
+
+bool CanFocusUi(const Scene& scene, const Entity& entity) {
+    return entity.ui && IsUiFocusable(entity.ui->kind) && !entity.ui->disabled && scene.IsUiVisible(entity.id);
 }
 
 struct SliceSource {
@@ -714,6 +752,7 @@ void Scene::UpdateUi(const ActionMap* actions, const Camera* view, EventBus* eve
         }
         entity.ui->hovered = false;
         entity.ui->focused = false;
+        entity.ui->pressed = false;
         entity.ui->clicked = false;
     }
     if (view == nullptr) {
@@ -734,10 +773,20 @@ void Scene::UpdateUi(const ActionMap* actions, const Camera* view, EventBus* eve
     const bool leftReleased = !leftNow && m_UiPointerLeft;
     m_UiPointerLeft = leftNow;
 
+    const bool pointerMoved = !m_UiHasPointerSample || m_Pointer.world.x != static_cast<float>(m_UiLastPointerX) ||
+        m_Pointer.world.y != static_cast<float>(m_UiLastPointerY);
+    m_UiLastPointerX = m_Pointer.world.x;
+    m_UiLastPointerY = m_Pointer.world.y;
+    m_UiHasPointerSample = true;
+
     auto rectOf = [&](EntityId id) { return UiEntityRect(id, ui); };
+    auto focusable = [&](const Entity* entity) {
+        return entity != nullptr && CanFocusUi(*this, *entity);
+    };
 
     if (m_UiDrag != kNullEntity && leftNow) {
-        if (Entity* dragged = Find(m_UiDrag); dragged != nullptr && dragged->ui && dragged->ui->kind == UiWidget::Slider) {
+        if (Entity* dragged = Find(m_UiDrag); dragged != nullptr && dragged->ui && dragged->ui->kind == UiWidget::Slider &&
+            !dragged->ui->disabled) {
             SetSliderFromPoint(*dragged->ui, rectOf(dragged->id), point);
         }
     }
@@ -746,7 +795,7 @@ void Scene::UpdateUi(const ActionMap* actions, const Camera* view, EventBus* eve
     if (m_Pointer.over) {
         for (auto it = ordered.rbegin(); it != ordered.rend(); ++it) {
             const Entity* entity = Find(*it);
-            if (entity == nullptr || !entity->ui || !IsUiFocusable(entity->ui->kind)) {
+            if (!focusable(entity)) {
                 continue;
             }
             if (!PointerInsideScroll(*this, entity->id, ui, point)) {
@@ -761,7 +810,9 @@ void Scene::UpdateUi(const ActionMap* actions, const Camera* view, EventBus* eve
     if (m_UiDrag == kNullEntity) {
         if (Entity* hovered = Find(under); hovered != nullptr && hovered->ui) {
             hovered->ui->hovered = true;
-            m_UiFocus = hovered->id;
+            if (pointerMoved || leftPressed) {
+                m_UiFocus = hovered->id;
+            }
         }
     } else if (Entity* dragged = Find(m_UiDrag); dragged != nullptr && dragged->ui) {
         dragged->ui->hovered = true;
@@ -769,7 +820,7 @@ void Scene::UpdateUi(const ActionMap* actions, const Camera* view, EventBus* eve
     }
 
     const auto activate = [&](Entity& entity) {
-        if (!entity.ui || entity.ui->clicked) {
+        if (!entity.ui || entity.ui->clicked || entity.ui->disabled) {
             return;
         }
         if (entity.ui->kind == UiWidget::Toggle) {
@@ -784,17 +835,30 @@ void Scene::UpdateUi(const ActionMap* actions, const Camera* view, EventBus* eve
 
     const bool clickEdge = actions != nullptr && DirectionPressed(*actions, "ui_click", m_UiHoldClick);
     if ((clickEdge || leftPressed) && under != kNullEntity) {
-        if (Entity* target = Find(under); target != nullptr && target->ui) {
+        if (Entity* target = Find(under); target != nullptr && target->ui && !target->ui->disabled) {
             if (target->ui->kind == UiWidget::Slider) {
                 m_UiDrag = target->id;
                 m_UiFocus = target->id;
                 SetSliderFromPoint(*target->ui, rectOf(target->id), point);
             } else if (target->ui->kind == UiWidget::TextInput) {
                 m_UiFocus = target->id;
+            } else if (target->ui->kind == UiWidget::ScrollView) {
+                m_UiFocus = target->id;
             } else {
                 activate(*target);
             }
         }
+    }
+    if ((leftNow || (actions != nullptr && actions->IsActionHeld("ui_submit"))) && under != kNullEntity) {
+        if (Entity* target = Find(under); target != nullptr && target->ui && !target->ui->disabled &&
+            target->ui->kind != UiWidget::ScrollView) {
+            target->ui->pressed = true;
+        }
+    }
+    if (Entity* focused = Find(m_UiFocus); focused != nullptr && focused->ui && !focused->ui->disabled &&
+        actions != nullptr && actions->IsActionHeld("ui_submit") && focused->ui->kind != UiWidget::ScrollView &&
+        focused->ui->kind != UiWidget::Slider) {
+        focused->ui->pressed = true;
     }
 
     if (leftReleased && m_UiDrag != kNullEntity) {
@@ -881,60 +945,105 @@ void Scene::UpdateUi(const ActionMap* actions, const Camera* view, EventBus* eve
             m_UiCaret = StepCodepoint(focused->ui->text, m_UiCaret, dirX);
         }
     } else if (sliderFocused && dirY == 0 && dirX != 0) {
-        if (Entity* focused = Find(m_UiFocus); focused != nullptr && focused->ui) {
+        if (Entity* focused = Find(m_UiFocus); focused != nullptr && focused->ui && !focused->ui->disabled) {
             NudgeSlider(*focused->ui, dirX);
         }
     } else if (dirX != 0 || dirY != 0) {
         EntityId next = kNullEntity;
         const Entity* from = Find(m_UiFocus);
-        const bool fromFocusable = from != nullptr && from->ui && IsUiFocusable(from->ui->kind) && IsUiVisible(from->id);
-        if (!fromFocusable) {
-            float best = -1.0e9f;
-            for (const EntityId id : ordered) {
-                const Entity* entity = Find(id);
-                if (entity == nullptr || !entity->ui || !IsUiFocusable(entity->ui->kind)) {
-                    continue;
-                }
-                const glm::vec2 center = RectCenter(rectOf(entity->id));
-                const float score = -(center.x * static_cast<float>(dirX) + center.y * static_cast<float>(dirY));
-                if (score > best) {
-                    best = score;
-                    next = entity->id;
-                }
-            }
+        const bool fromFocusable = focusable(from);
+        if (fromFocusable && from->ui->kind == UiWidget::ScrollView && dirY != 0) {
+            Entity* scroll = Find(m_UiFocus);
+            const Aabb viewRect = rectOf(scroll->id);
+            const glm::vec2 viewSize = RectSize(viewRect);
+            const float step = std::max(viewSize.y, viewSize.x) * 0.12f * static_cast<float>(dirY);
+            scroll->ui->scroll.y -= step;
+            ClampScroll(*scroll->ui, viewRect);
         } else {
-            const glm::vec2 origin = RectCenter(rectOf(from->id));
-            float best = 1.0e9f;
-            for (const EntityId id : ordered) {
-                if (id == from->id) {
-                    continue;
-                }
-                const Entity* entity = Find(id);
-                if (entity == nullptr || !entity->ui || !IsUiFocusable(entity->ui->kind)) {
-                    continue;
-                }
-                const glm::vec2 delta = RectCenter(rectOf(entity->id)) - origin;
-                const float along = delta.x * static_cast<float>(dirX) + delta.y * static_cast<float>(dirY);
-                if (along <= 0.01f) {
-                    continue;
-                }
-                const float lateral = std::abs(delta.x * static_cast<float>(dirY) - delta.y * static_cast<float>(dirX));
-                const float score = lateral * 4.0f + along;
-                if (score < best) {
-                    best = score;
-                    next = entity->id;
+            if (fromFocusable) {
+                const EntityId explicitId = dirY > 0   ? from->ui->navUp
+                    : dirY < 0                        ? from->ui->navDown
+                    : dirX < 0                        ? from->ui->navLeft
+                                                      : from->ui->navRight;
+                if (explicitId != kNullEntity && focusable(Find(explicitId))) {
+                    next = explicitId;
                 }
             }
-        }
-        if (next != kNullEntity) {
-            m_UiFocus = next;
+            if (next == kNullEntity) {
+                if (!fromFocusable) {
+                    float best = -1.0e9f;
+                    for (const EntityId id : ordered) {
+                        const Entity* entity = Find(id);
+                        if (!focusable(entity)) {
+                            continue;
+                        }
+                        const glm::vec2 center = RectCenter(rectOf(entity->id));
+                        const float score =
+                            -(center.x * static_cast<float>(dirX) + center.y * static_cast<float>(dirY));
+                        if (score > best) {
+                            best = score;
+                            next = entity->id;
+                        }
+                    }
+                } else {
+                    const glm::vec2 origin = RectCenter(rectOf(from->id));
+                    float best = 1.0e9f;
+                    for (const EntityId id : ordered) {
+                        if (id == from->id) {
+                            continue;
+                        }
+                        const Entity* entity = Find(id);
+                        if (!focusable(entity)) {
+                            continue;
+                        }
+                        const glm::vec2 delta = RectCenter(rectOf(entity->id)) - origin;
+                        const float along = delta.x * static_cast<float>(dirX) + delta.y * static_cast<float>(dirY);
+                        if (along <= 0.01f) {
+                            continue;
+                        }
+                        const float lateral =
+                            std::abs(delta.x * static_cast<float>(dirY) - delta.y * static_cast<float>(dirX));
+                        const float score = lateral * 4.0f + along;
+                        if (score < best) {
+                            best = score;
+                            next = entity->id;
+                        }
+                    }
+                }
+            }
+            if (next != kNullEntity) {
+                m_UiFocus = next;
+            }
         }
     }
 
+    if (actions != nullptr && DirectionPressed(*actions, "ui_tab", m_UiHoldTab)) {
+        std::vector<EntityId> cycle;
+        for (const EntityId id : ordered) {
+            if (focusable(Find(id))) {
+                cycle.push_back(id);
+            }
+        }
+        if (!cycle.empty()) {
+            std::size_t index = 0;
+            for (std::size_t i = 0; i < cycle.size(); ++i) {
+                if (cycle[i] == m_UiFocus) {
+                    index = (i + 1) % cycle.size();
+                    break;
+                }
+            }
+            m_UiFocus = cycle[index];
+        }
+    }
+
+    if (actions != nullptr && DirectionPressed(*actions, "ui_cancel", m_UiHoldCancel)) {
+        m_UiFocus = kNullEntity;
+        m_UiDrag = kNullEntity;
+    }
+
     if (actions != nullptr && DirectionPressed(*actions, "ui_submit", m_UiHoldSubmit)) {
-        if (Entity* focused = Find(m_UiFocus);
-            focused != nullptr && focused->ui && IsUiFocusable(focused->ui->kind) &&
-            focused->ui->kind != UiWidget::Slider && IsUiVisible(focused->id)) {
+        if (Entity* focused = Find(m_UiFocus); focusable(focused) && focused->ui->kind != UiWidget::Slider &&
+            focused->ui->kind != UiWidget::ScrollView) {
             activate(*focused);
         }
     }
@@ -953,9 +1062,10 @@ void Scene::UpdateUi(const ActionMap* actions, const Camera* view, EventBus* eve
         }
     }
 
-    if (Entity* focused = Find(m_UiFocus);
-        focused != nullptr && focused->ui && IsUiFocusable(focused->ui->kind) && IsUiVisible(focused->id)) {
+    if (Entity* focused = Find(m_UiFocus); focusable(focused)) {
         focused->ui->focused = true;
+    } else {
+        m_UiFocus = kNullEntity;
     }
 }
 
@@ -984,7 +1094,10 @@ void Scene::RenderUi(
         if (widget.kind == UiWidget::Label) {
             UseSurface(renderer, nullptr, BlendMode::Alpha, nullptr);
             const Font* labelFont = ResolveFont(resources, widget.font, font);
-            DrawTextInBounds(renderer, *labelFont, widget.text, bounds, widget.textSize, StyleForUi(widget, widget.color), widget.textAlign);
+            const std::string labelText = (!widget.locId.empty() && m_Localization != nullptr)
+                ? m_Localization->Get(widget.locId, widget.text)
+                : widget.text;
+            DrawTextInBounds(renderer, *labelFont, labelText, bounds, widget.textSize, StyleForUi(widget, widget.color), widget.textAlign);
             if (clip) {
                 renderer.PopClip();
             }
@@ -993,7 +1106,7 @@ void Scene::RenderUi(
 
         UseSurface(renderer, resources, widget.blend, &widget.shader);
         const SliceSource sprite = ResolveSprite(resources, widget);
-        const bool hot = widget.hovered || widget.focused;
+        const glm::vec4 resolved = ResolveUiColor(widget);
 
         if (widget.kind == UiWidget::Bar) {
             renderer.DrawQuad(center, 0.0f, size, widget.color);
@@ -1015,7 +1128,8 @@ void Scene::RenderUi(
                     widget.fill);
             }
             const float knob = std::min(size.y, std::max(size.x * 0.08f, trackHeight * 1.6f));
-            const glm::vec4 knobColor = hot ? HoverTint(widget, true) : glm::vec4(1.0f);
+            const glm::vec4 knobColor =
+                (widget.hovered || widget.focused || widget.pressed) ? resolved : glm::vec4(1.0f);
             renderer.DrawQuad(glm::vec2(bounds.min.x + size.x * t, center.y), 0.0f, glm::vec2(knob, knob), knobColor);
         } else if (widget.kind == UiWidget::Toggle) {
             const float box = std::min(size.x, size.y);
@@ -1023,16 +1137,16 @@ void Scene::RenderUi(
                 glm::vec2(bounds.min.x, center.y - box * 0.5f),
                 glm::vec2(bounds.min.x + box, center.y + box * 0.5f),
             };
-            renderer.DrawQuad(RectCenter(boxBounds), 0.0f, RectSize(boxBounds), HoverTint(widget, hot));
+            renderer.DrawQuad(RectCenter(boxBounds), 0.0f, RectSize(boxBounds), resolved);
             if (widget.checked) {
                 const glm::vec2 mark = RectSize(boxBounds) * 0.55f;
                 renderer.DrawQuad(RectCenter(boxBounds), 0.0f, mark, widget.fill);
             }
         } else if (widget.kind == UiWidget::Image || widget.kind == UiWidget::Panel || widget.kind == UiWidget::Button ||
             widget.kind == UiWidget::TextInput || widget.kind == UiWidget::ScrollView || IsUiLayout(widget.kind)) {
-            const glm::vec4 color = widget.kind == UiWidget::Image || IsUiLayout(widget.kind) || widget.kind == UiWidget::ScrollView
+            const glm::vec4 color = widget.kind == UiWidget::Image || IsUiLayout(widget.kind)
                 ? widget.color
-                : HoverTint(widget, hot && widget.kind != UiWidget::Panel);
+                : (widget.kind == UiWidget::Panel ? widget.color : resolved);
             const bool sliced = widget.nineSlice &&
                 (widget.kind == UiWidget::Panel || widget.kind == UiWidget::Button || widget.kind == UiWidget::Image);
             DrawTexturedQuad(renderer, bounds, color, sprite, sliced, widget.slice, screen);
@@ -1066,7 +1180,17 @@ void Scene::RenderUi(
                 textBounds.min.x += box + size.x * 0.06f;
             }
             const bool placeholder = widget.kind == UiWidget::TextInput && widget.text.empty();
-            const std::string_view caption = placeholder ? std::string_view(widget.placeholder) : std::string_view(widget.text);
+            std::string resolvedCaption;
+            if (placeholder) {
+                resolvedCaption = (!widget.placeholderLocId.empty() && m_Localization != nullptr)
+                    ? m_Localization->Get(widget.placeholderLocId, widget.placeholder)
+                    : widget.placeholder;
+            } else {
+                resolvedCaption = (!widget.locId.empty() && m_Localization != nullptr)
+                    ? m_Localization->Get(widget.locId, widget.text)
+                    : widget.text;
+            }
+            const std::string_view caption = resolvedCaption;
             glm::vec4 textColor = widget.textColor;
             if (placeholder) {
                 textColor.a *= 0.45f;

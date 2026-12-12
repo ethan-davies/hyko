@@ -436,6 +436,37 @@ void ScriptRuntime::Impl::BuildHost() {
     host.cursorVisible = [](void* user) { return static_cast<Impl*>(user)->CursorVisible(); };
     host.setCursorLocked = [](void* user, int locked) { static_cast<Impl*>(user)->SetCursorLocked(locked); };
     host.cursorLocked = [](void* user) { return static_cast<Impl*>(user)->CursorLocked(); };
+    host.clearActionBindings = [](void* user, const char* name) {
+        return static_cast<Impl*>(user)->ClearActionBindings(name);
+    };
+    host.bindActionKey = [](void* user, const char* name, int key, float scale) {
+        return static_cast<Impl*>(user)->BindActionKey(name, key, scale);
+    };
+    host.bindActionPadButton = [](void* user, const char* name, int button, int padSlot, float scale) {
+        return static_cast<Impl*>(user)->BindActionPadButton(name, button, padSlot, scale);
+    };
+    host.bindActionPadAxis = [](void* user, const char* name, int axis, int padSlot, float scale, float deadzone) {
+        return static_cast<Impl*>(user)->BindActionPadAxis(name, axis, padSlot, scale, deadzone);
+    };
+    host.saveInputOverrides = [](void* user) { return static_cast<Impl*>(user)->SaveInputOverrides(); };
+    host.loadInputOverrides = [](void* user) { return static_cast<Impl*>(user)->LoadInputOverrides(); };
+    host.beginRebind = [](void* user, const char* name) { static_cast<Impl*>(user)->BeginRebind(name); };
+    host.pollRebind = [](void* user) { return static_cast<Impl*>(user)->PollRebind(); };
+    host.cancelRebind = [](void* user) { static_cast<Impl*>(user)->CancelRebind(); };
+    host.setGamepadRumble = [](void* user, int slot, float lowFreq, float highFreq, float durationSec) {
+        static_cast<Impl*>(user)->SetGamepadRumble(slot, lowFreq, highFreq, durationSec);
+    };
+    host.setLanguage = [](void* user, const char* language) { return static_cast<Impl*>(user)->SetLanguage(language); };
+    host.language = [](void* user) { return static_cast<Impl*>(user)->Language(); };
+    host.localize = [](void* user, const char* id, const char* fallback) {
+        return static_cast<Impl*>(user)->Localize(id, fallback);
+    };
+    host.setUiDisabled = [](void* user, EntityId id, int disabled) {
+        static_cast<Impl*>(user)->SetUiDisabled(id, disabled);
+    };
+    host.uiDisabled = [](void* user, EntityId id) { return static_cast<Impl*>(user)->UiDisabled(id); };
+    host.saveGameBinary = [](void* user, const char* slot) { return static_cast<Impl*>(user)->SaveGameBinary(slot); };
+    host.loadGameBinary = [](void* user, const char* slot) { return static_cast<Impl*>(user)->LoadGameBinary(slot); };
 }
 
 

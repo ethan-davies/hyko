@@ -1,4 +1,4 @@
-#include "hyko/ActionMap.h"
+﻿#include "hyko/ActionMap.h"
 #include "hyko/AssetPath.h"
 #include "hyko/EventBus.h"
 #include "hyko/Events.h"
@@ -166,8 +166,8 @@ void CheckActions(const std::filesystem::path& dir) {
     pressed.clear();
     released.clear();
     hyko::InputSnapshot pad;
-    pad.pad.connected = true;
-    pad.pad.buttons[static_cast<std::size_t>(hyko::GamepadButton::A)] = true;
+    pad.pads[0].connected = true;
+    pad.pads[0].buttons[static_cast<std::size_t>(hyko::GamepadButton::A)] = true;
     map.Update(pad, bus);
     bus.Dispatch();
     CHECK(map.IsActionHeld("jump"));
@@ -224,42 +224,42 @@ void CheckActions(const std::filesystem::path& dir) {
     CHECK(Near(axes.ActionValue("move"), 1.0f));
 
     hyko::InputSnapshot inside;
-    inside.pad.connected = true;
-    inside.pad.axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftX)] = 0.1f;
+    inside.pads[0].connected = true;
+    inside.pads[0].axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftX)] = 0.1f;
     axes.Update(inside, bus);
     CHECK(Near(axes.ActionValue("move"), 0.0f));
 
     const float raw = 0.575f;
     const float expected = (raw - 0.15f) / (1.0f - 0.15f);
     hyko::InputSnapshot scaled;
-    scaled.pad.connected = true;
-    scaled.pad.axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftX)] = raw;
+    scaled.pads[0].connected = true;
+    scaled.pads[0].axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftX)] = raw;
     axes.Update(scaled, bus);
     CHECK(Near(axes.ActionValue("move"), expected));
 
     hyko::InputSnapshot replaced;
-    replaced.pad.connected = true;
+    replaced.pads[0].connected = true;
     SetKey(replaced, hyko::Key::D);
-    replaced.pad.axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftX)] = 1.0f;
+    replaced.pads[0].axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftX)] = 1.0f;
     axes.Update(replaced, bus);
     CHECK(Near(axes.ActionValue("soft"), 1.0f));
 
     hyko::InputSnapshot stacked;
-    stacked.pad.connected = true;
+    stacked.pads[0].connected = true;
     SetKey(stacked, hyko::Key::D);
-    stacked.pad.axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftX)] = 0.5f;
+    stacked.pads[0].axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftX)] = 0.5f;
     axes.Update(stacked, bus);
     CHECK(Near(axes.ActionValue("soft"), 0.5f));
 
     hyko::InputSnapshot rested;
-    rested.pad.connected = true;
-    rested.pad.axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftTrigger)] = -1.0f;
+    rested.pads[0].connected = true;
+    rested.pads[0].axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftTrigger)] = -1.0f;
     axes.Update(rested, bus);
     CHECK(Near(axes.ActionValue("trigger"), 0.0f));
 
     hyko::InputSnapshot pulled;
-    pulled.pad.connected = true;
-    pulled.pad.axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftTrigger)] = 1.0f;
+    pulled.pads[0].connected = true;
+    pulled.pads[0].axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftTrigger)] = 1.0f;
     axes.Update(pulled, bus);
     CHECK(Near(axes.ActionValue("trigger"), 1.0f));
 
@@ -270,26 +270,60 @@ void CheckActions(const std::filesystem::path& dir) {
     loaded.Update(scaled, bus);
     CHECK(Near(loaded.ActionValue("move"), expected));
     hyko::InputSnapshot below;
-    below.pad.connected = true;
-    below.pad.axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftX)] = 0.1f;
+    below.pads[0].connected = true;
+    below.pads[0].axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftX)] = 0.1f;
     loaded.Update(below, bus);
     CHECK(Near(loaded.ActionValue("move"), 0.0f));
     hyko::InputSnapshot softAxis;
-    softAxis.pad.connected = true;
-    softAxis.pad.axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftX)] = 0.5f;
+    softAxis.pads[0].connected = true;
+    softAxis.pads[0].axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftX)] = 0.5f;
     loaded.Update(softAxis, bus);
     CHECK(Near(loaded.ActionValue("soft"), 0.5f));
 
     hyko::ActionMap shipped;
     CHECK(shipped.Load(hyko::AssetPath("input.json")));
     hyko::InputSnapshot stickUp;
-    stickUp.pad.connected = true;
-    stickUp.pad.axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftY)] = -1.0f;
+    stickUp.pads[0].connected = true;
+    stickUp.pads[0].axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftY)] = -1.0f;
     shipped.Update(stickUp, bus);
     CHECK(Near(shipped.ActionValue("move_vertical"), 1.0f));
     SetKey(stickUp, hyko::Key::A);
     shipped.Update(stickUp, bus);
     CHECK(Near(shipped.ActionValue("move_horizontal"), -1.0f));
+
+    // Radial deadzone: diagonal below the circle stays at zero.
+    hyko::InputSnapshot diagonalInside;
+    diagonalInside.pads[0].connected = true;
+    diagonalInside.pads[0].axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftX)] = 0.1f;
+    diagonalInside.pads[0].axes[static_cast<std::size_t>(hyko::GamepadAxis::LeftY)] = 0.1f;
+    axes.Update(diagonalInside, bus);
+    CHECK(Near(axes.ActionValue("move"), 0.0f));
+
+    // Slot pinning: only the requested pad feeds the action.
+    const std::filesystem::path slotPath = dir / "slot.json";
+    CHECK(WriteText(
+        slotPath,
+        R"({
+  "version": 1,
+  "actions": {
+    "p1": [ { "padButton": "A", "padSlot": 0 } ],
+    "p2": [ { "padButton": "A", "padSlot": 1 } ]
+  }
+})"));
+    hyko::ActionMap slots;
+    CHECK(slots.Load(slotPath));
+    hyko::InputSnapshot dual;
+    dual.pads[0].connected = true;
+    dual.pads[0].buttons[static_cast<std::size_t>(hyko::GamepadButton::A)] = true;
+    dual.pads[1].connected = true;
+    slots.Update(dual, bus);
+    CHECK(slots.IsActionHeld("p1"));
+    CHECK(!slots.IsActionHeld("p2"));
+    dual.pads[0].buttons[static_cast<std::size_t>(hyko::GamepadButton::A)] = false;
+    dual.pads[1].buttons[static_cast<std::size_t>(hyko::GamepadButton::A)] = true;
+    slots.Update(dual, bus);
+    CHECK(!slots.IsActionHeld("p1"));
+    CHECK(slots.IsActionHeld("p2"));
 }
 
 void CheckPads() {

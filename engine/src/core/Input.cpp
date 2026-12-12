@@ -6,7 +6,16 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#include <Xinput.h>
+#endif
+
 #include <algorithm>
+#include <cmath>
 #include <unordered_map>
 
 namespace hyko {
@@ -386,6 +395,9 @@ Input::Input(GLFWwindow* window)
 }
 
 Input::~Input() {
+    for (int slot = 0; slot < kMaxGamepads; ++slot) {
+        StopRumble(slot);
+    }
     if (g_JoystickInput == this) {
         glfwSetJoystickCallback(g_PreviousJoystick);
         g_JoystickInput = nullptr;
@@ -469,22 +481,90 @@ InputSnapshot Input::Capture() const {
     }
     GetMousePosition(snapshot.mouseX, snapshot.mouseY);
 
-    if (!m_Pads.empty()) {
-        const ConnectedPad& pad = m_Pads.front();
+    const std::size_t count = std::min(m_Pads.size(), static_cast<std::size_t>(kMaxGamepads));
+    for (std::size_t slot = 0; slot < count; ++slot) {
+        const ConnectedPad& pad = m_Pads[slot];
         GLFWgamepadstate state{};
-        if (glfwGetGamepadState(pad.id, &state) == GLFW_TRUE) {
-            snapshot.pad.connected = true;
-            snapshot.pad.id = pad.id;
-            snapshot.pad.name = pad.name;
-            for (int button = 0; button < kGamepadButtonCount; ++button) {
-                snapshot.pad.buttons[static_cast<std::size_t>(button)] = state.buttons[button] == GLFW_PRESS;
-            }
-            for (int axis = 0; axis < kGamepadAxisCount; ++axis) {
-                snapshot.pad.axes[static_cast<std::size_t>(axis)] = state.axes[axis];
-            }
+        if (glfwGetGamepadState(pad.id, &state) != GLFW_TRUE) {
+            continue;
+        }
+        GamepadSnapshot& out = snapshot.pads[slot];
+        out.connected = true;
+        out.id = pad.id;
+        out.name = pad.name;
+        for (int button = 0; button < kGamepadButtonCount; ++button) {
+            out.buttons[static_cast<std::size_t>(button)] = state.buttons[button] == GLFW_PRESS;
+        }
+        for (int axis = 0; axis < kGamepadAxisCount; ++axis) {
+            out.axes[static_cast<std::size_t>(axis)] = state.axes[axis];
         }
     }
     return snapshot;
+}
+
+std::span<const ConnectedPad> Input::ConnectedPads() const {
+    const std::size_t count = std::min(m_Pads.size(), static_cast<std::size_t>(kMaxGamepads));
+    return std::span<const ConnectedPad>(m_Pads.data(), count);
+}
+
+void Input::SetRumble(int slot, float lowFreq, float highFreq, float durationSec) {
+    if (slot < 0 || slot >= kMaxGamepads) {
+        return;
+    }
+    RumbleState& rumble = m_Rumble[static_cast<std::size_t>(slot)];
+    if (durationSec <= 0.0f) {
+        rumble = {};
+        StopRumble(slot);
+        return;
+    }
+    rumble.low = std::clamp(lowFreq, 0.0f, 1.0f);
+    rumble.high = std::clamp(highFreq, 0.0f, 1.0f);
+    rumble.remaining = durationSec;
+    ApplyRumble(slot);
+}
+
+void Input::UpdateRumble(float deltaSeconds) {
+    if (deltaSeconds <= 0.0f) {
+        return;
+    }
+    for (int slot = 0; slot < kMaxGamepads; ++slot) {
+        RumbleState& rumble = m_Rumble[static_cast<std::size_t>(slot)];
+        if (rumble.remaining <= 0.0f) {
+            continue;
+        }
+        rumble.remaining -= deltaSeconds;
+        if (rumble.remaining <= 0.0f) {
+            rumble = {};
+            StopRumble(slot);
+        }
+    }
+}
+
+void Input::ApplyRumble(int slot) const {
+#if defined(_WIN32)
+    if (slot < 0 || slot >= kMaxGamepads) {
+        return;
+    }
+    const RumbleState& rumble = m_Rumble[static_cast<std::size_t>(slot)];
+    XINPUT_VIBRATION vibration{};
+    vibration.wLeftMotorSpeed = static_cast<WORD>(std::lround(rumble.low * 65535.0f));
+    vibration.wRightMotorSpeed = static_cast<WORD>(std::lround(rumble.high * 65535.0f));
+    XInputSetState(static_cast<DWORD>(slot), &vibration);
+#else
+    (void)slot;
+#endif
+}
+
+void Input::StopRumble(int slot) const {
+#if defined(_WIN32)
+    if (slot < 0 || slot >= kMaxGamepads) {
+        return;
+    }
+    XINPUT_VIBRATION vibration{};
+    XInputSetState(static_cast<DWORD>(slot), &vibration);
+#else
+    (void)slot;
+#endif
 }
 
 void Input::OnChar(unsigned int codepoint) {
@@ -574,6 +654,12 @@ void Input::EmitFrameEvents(EventBus& events) {
     m_LastMouseX = x;
     m_LastMouseY = y;
     PublishPads(EnumerateGamepads(), &events);
+
+    const double now = glfwGetTime();
+    if (m_LastRumbleTime >= 0.0) {
+        UpdateRumble(static_cast<float>(now - m_LastRumbleTime));
+    }
+    m_LastRumbleTime = now;
 }
 
 void Input::PublishPads(std::vector<ConnectedPad> next, EventBus* events) {

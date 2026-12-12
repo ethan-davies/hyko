@@ -1,6 +1,9 @@
+#include "hyko/AssetPath.h"
+#include "hyko/Localization.h"
 #include "hyko/UserData.h"
 
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 
@@ -70,10 +73,45 @@ void CheckUserData() {
     CHECK(hyko::UserDataDirectoryFor("///", hyko::UserDataPlatform::MacOS, env).empty());
 }
 
+void CheckLocalization() {
+    hyko::Localization tables;
+    CHECK(tables.Load(hyko::AssetPath("locale/strings.json")));
+    CHECK(tables.Language() == "en");
+    CHECK(tables.Get("ui.play", "") == "Play");
+    CHECK(tables.Get("missing", "fallback") == "fallback");
+    CHECK(tables.SetLanguage("es"));
+    CHECK(tables.Language() == "es");
+    CHECK(tables.Get("ui.play", "") == "Jugar");
+    CHECK(!tables.SetLanguage("de"));
+
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "hyko-locale-test";
+    std::error_code error;
+    std::filesystem::create_directories(dir, error);
+    const std::filesystem::path csv = dir / "strings.csv";
+    {
+        std::ofstream out(csv);
+        out << "id,en,fr\n";
+        out << "hello,Hello,Bonjour\n";
+    }
+    hyko::Localization csvTables;
+    CHECK(csvTables.Load(csv));
+    CHECK(csvTables.Get("hello", "") == "Hello");
+    CHECK(csvTables.SetLanguage("fr"));
+    CHECK(csvTables.Get("hello", "") == "Bonjour");
+
+    const std::filesystem::path pref = dir / "locale.json";
+    CHECK(csvTables.SavePreference(pref));
+    hyko::Localization reloaded;
+    reloaded.Load(csv);
+    CHECK(reloaded.LoadPreference(pref));
+    CHECK(reloaded.Language() == "fr");
+}
+
 }  // namespace
 
 int main() {
     CheckUserData();
+    CheckLocalization();
     if (g_Failures != 0) {
         std::cerr << g_Failures << " failure(s)\n";
         return 1;

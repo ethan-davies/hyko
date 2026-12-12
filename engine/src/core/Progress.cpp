@@ -4,7 +4,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
+#include <cstring>
 #include <fstream>
+#include <vector>
 
 namespace hyko {
 
@@ -222,16 +225,221 @@ bool Progress::Save(const std::filesystem::path& path) const {
     }
     doc["values"] = std::move(values);
 
-    std::ofstream out(path, std::ios::binary);
-    if (!out) {
-        Error("Could not write save {}", path.generic_string());
+    const std::filesystem::path temp = path.string() + ".tmp";
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            Error("Could not write save {}", path.generic_string());
+            return false;
+        }
+        out << doc.dump(2) << '\n';
+        if (!out) {
+            Error("Could not write save {}", path.generic_string());
+            std::filesystem::remove(temp, error);
+            return false;
+        }
+    }
+    std::filesystem::rename(temp, path, error);
+    if (error) {
+        Error("Could not finalize save {}: {}", path.generic_string(), error.message());
+        std::filesystem::remove(temp, error);
         return false;
     }
-    out << doc.dump(2) << '\n';
-    if (!out) {
-        Error("Could not write save {}", path.generic_string());
+    return true;
+}
+
+namespace {
+constexpr char kBinaryMagic[4] = {'H', 'K', 'S', 'V'};
+
+template <typename T>
+void WritePod(std::ostream& out, const T& value) {
+    out.write(reinterpret_cast<const char*>(&value), static_cast<std::streamsize>(sizeof(T)));
+}
+
+template <typename T>
+bool ReadPod(std::istream& in, T& value) {
+    in.read(reinterpret_cast<char*>(&value), static_cast<std::streamsize>(sizeof(T)));
+    return static_cast<bool>(in);
+}
+
+void WriteString(std::ostream& out, const std::string& value) {
+    const std::uint32_t size = static_cast<std::uint32_t>(value.size());
+    WritePod(out, size);
+    if (size > 0) {
+        out.write(value.data(), static_cast<std::streamsize>(size));
+    }
+}
+
+bool ReadString(std::istream& in, std::string& value) {
+    std::uint32_t size = 0;
+    if (!ReadPod(in, size) || size > 16u * 1024u * 1024u) {
         return false;
     }
+    value.assign(static_cast<std::size_t>(size), '\0');
+    if (size > 0) {
+        in.read(value.data(), static_cast<std::streamsize>(size));
+        if (!in) {
+            return false;
+        }
+    }
+    return true;
+}
+}  // namespace
+
+bool Progress::SaveBinary(const std::filesystem::path& path) const {
+    std::error_code error;
+    if (path.has_parent_path()) {
+        std::filesystem::create_directories(path.parent_path(), error);
+        if (error) {
+            Error("Could not create {}: {}", path.parent_path().generic_string(), error.message());
+            return false;
+        }
+    }
+
+    const std::filesystem::path temp = path.string() + ".tmp";
+    {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            Error("Could not write binary save {}", path.generic_string());
+            return false;
+        }
+        out.write(kBinaryMagic, 4);
+        const std::int32_t version = kVersion;
+        WritePod(out, version);
+        const std::uint32_t count = static_cast<std::uint32_t>(m_Values.size());
+        WritePod(out, count);
+        for (const auto& [key, value] : m_Values) {
+            WriteString(out, key);
+            struct Visitor {
+                std::ostream& out;
+                void operator()(bool v) const {
+                    const std::uint8_t type = 1;
+                    WritePod(out, type);
+                    const std::uint8_t raw = v ? 1 : 0;
+                    WritePod(out, raw);
+                }
+                void operator()(int v) const {
+                    const std::uint8_t type = 2;
+                    WritePod(out, type);
+                    WritePod(out, v);
+                }
+                void operator()(float v) const {
+                    const std::uint8_t type = 3;
+                    WritePod(out, type);
+                    WritePod(out, v);
+                }
+                void operator()(const glm::vec2& v) const {
+                    const std::uint8_t type = 4;
+                    WritePod(out, type);
+                    WritePod(out, v.x);
+                    WritePod(out, v.y);
+                }
+                void operator()(const std::string& v) const {
+                    const std::uint8_t type = 5;
+                    WritePod(out, type);
+                    WriteString(out, v);
+                }
+            };
+            std::visit(Visitor{out}, value);
+        }
+        if (!out) {
+            Error("Could not write binary save {}", path.generic_string());
+            std::filesystem::remove(temp, error);
+            return false;
+        }
+    }
+    std::filesystem::rename(temp, path, error);
+    if (error) {
+        Error("Could not finalize binary save {}: {}", path.generic_string(), error.message());
+        std::filesystem::remove(temp, error);
+        return false;
+    }
+    return true;
+}
+
+bool Progress::LoadBinary(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return false;
+    }
+
+    char magic[4] = {};
+    in.read(magic, 4);
+    if (!in || std::memcmp(magic, kBinaryMagic, 4) != 0) {
+        Error("Binary save {} has a bad header", path.generic_string());
+        return false;
+    }
+    std::int32_t version = 0;
+    if (!ReadPod(in, version) || version != kVersion) {
+        Error("Binary save {} uses an unsupported version {}", path.generic_string(), version);
+        return false;
+    }
+    std::uint32_t count = 0;
+    if (!ReadPod(in, count)) {
+        return false;
+    }
+
+    std::unordered_map<std::string, Value> next;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        std::string key;
+        if (!ReadString(in, key)) {
+            return false;
+        }
+        std::uint8_t type = 0;
+        if (!ReadPod(in, type)) {
+            return false;
+        }
+        Value value;
+        switch (type) {
+        case 1: {
+            std::uint8_t raw = 0;
+            if (!ReadPod(in, raw)) {
+                return false;
+            }
+            value = raw != 0;
+            break;
+        }
+        case 2: {
+            int raw = 0;
+            if (!ReadPod(in, raw)) {
+                return false;
+            }
+            value = raw;
+            break;
+        }
+        case 3: {
+            float raw = 0.0f;
+            if (!ReadPod(in, raw)) {
+                return false;
+            }
+            value = raw;
+            break;
+        }
+        case 4: {
+            float x = 0.0f;
+            float y = 0.0f;
+            if (!ReadPod(in, x) || !ReadPod(in, y)) {
+                return false;
+            }
+            value = glm::vec2(x, y);
+            break;
+        }
+        case 5: {
+            std::string raw;
+            if (!ReadString(in, raw)) {
+                return false;
+            }
+            value = std::move(raw);
+            break;
+        }
+        default:
+            Error("Binary save {} has an unknown value type", path.generic_string());
+            return false;
+        }
+        next.emplace(std::move(key), std::move(value));
+    }
+
+    m_Values = std::move(next);
     return true;
 }
 

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "defaultLanguage": "en",
+  "strings": {
+    "ui.play": {
+      "en": "Play",
+      "es": "Jugar"
+    },
+    "ui.quit": {
+      "en": "Quit",
+      "es": "Salir"
+    }
+  }
+}

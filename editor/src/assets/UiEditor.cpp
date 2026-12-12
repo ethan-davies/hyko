@@ -1407,12 +1407,34 @@ void UiEditor::DrawInspectorPane(Context& ctx, const hyko::Camera& view) {
         widget.color = glm::vec4(color[0], color[1], color[2], color[3]);
     }
     if (hyko::IsUiFocusable(widget.kind)) {
+        ImGui::Checkbox("Disabled", &widget.disabled);
         float hover[4] = {widget.hoverColor.r, widget.hoverColor.g, widget.hoverColor.b, widget.hoverColor.a};
         if (ImGui::ColorEdit4("Hover", hover, ImGuiColorEditFlags_AlphaBar)) {
             widget.hoverColor = glm::vec4(hover[0], hover[1], hover[2], hover[3]);
         }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Alpha 0 automatically lightens the base color on hover");
+        float focused[4] = {
+            widget.focusedColor.r,
+            widget.focusedColor.g,
+            widget.focusedColor.b,
+            widget.focusedColor.a};
+        if (ImGui::ColorEdit4("Focused", focused, ImGuiColorEditFlags_AlphaBar)) {
+            widget.focusedColor = glm::vec4(focused[0], focused[1], focused[2], focused[3]);
+        }
+        float pressed[4] = {
+            widget.pressedColor.r,
+            widget.pressedColor.g,
+            widget.pressedColor.b,
+            widget.pressedColor.a};
+        if (ImGui::ColorEdit4("Pressed", pressed, ImGuiColorEditFlags_AlphaBar)) {
+            widget.pressedColor = glm::vec4(pressed[0], pressed[1], pressed[2], pressed[3]);
+        }
+        float disabledColor[4] = {
+            widget.disabledColor.r,
+            widget.disabledColor.g,
+            widget.disabledColor.b,
+            widget.disabledColor.a};
+        if (ImGui::ColorEdit4("Disabled Col", disabledColor, ImGuiColorEditFlags_AlphaBar)) {
+            widget.disabledColor = glm::vec4(disabledColor[0], disabledColor[1], disabledColor[2], disabledColor[3]);
         }
     }
     if (widget.kind != hyko::UiWidget::Label) {

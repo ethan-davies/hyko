@@ -25,6 +25,7 @@ add_library(hyko STATIC
     src/core/EventBus.cpp
     src/core/Input.cpp
     src/core/Log.cpp
+    src/core/Localization.cpp
     src/core/Profiler.cpp
     src/core/Progress.cpp
     src/core/UserData.cpp
@@ -113,6 +114,9 @@ if(TARGET Jolt)
 endif()
 target_link_libraries(hyko PRIVATE glfw glad nlohmann_json::nlohmann_json zlibstatic)
 target_link_libraries(hyko PUBLIC hyko_miniaudio)
+if(WIN32)
+    target_link_libraries(hyko PRIVATE Xinput)
+endif()
 
 if(MSVC)
     set_source_files_properties(src/third_party/cgltf.c PROPERTIES COMPILE_OPTIONS "/w")

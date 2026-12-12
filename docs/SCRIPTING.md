@@ -276,12 +276,16 @@ A running transition survives a scene change. Opening a scene in the editor clea
 - `int OrderInLayer(EntityId id)` / `void SetOrderInLayer(EntityId id, int order)`
 
 ### Input & Pointer
-Actions are configured in `<project>/assets/input.json` (or the Editor's Input panel):
+Actions are configured in `<project>/assets/input.json` (or the Editor's Input panel). Stick axes use a radial deadzone. Pad bindings may pin a `padSlot` (`-1` = any connected pad).
 - `bool IsActionHeld(std::string_view name)`
 - `bool IsActionPressed(std::string_view name)`
 - `bool IsActionReleased(std::string_view name)`
 - `float ActionValue(std::string_view name)` — axis or button value (`-1..1` or `0..1`).
 - `PointerState Pointer()`
+- `bool ClearActionBindings(name)` / `BindActionKey(name, key, scale)` / `BindActionPadButton(...)` / `BindActionPadAxis(...)`
+- `bool SaveInputOverrides()` / `bool LoadInputOverrides()` — user remaps under `<user-data>/Hyko/<project>/input-overrides.json`
+- `void BeginRebind(name)` / `bool PollRebind()` / `void CancelRebind()` — replace bindings with the next key or pad button
+- `void SetGamepadRumble(slot, lowFreq, highFreq, durationSec)` — Windows XInput; no-op elsewhere
 
 ### Physics (2D & 3D Namespaces)
 Target 2D or 3D physics explicitly via `ctx.Physics2D()` and `ctx.Physics3D()`:
@@ -316,9 +320,11 @@ For convenience in 2D scripts, `Velocity`, `SetVelocity`, `ApplyForce`, `ApplyIm
 - `void BurstParticles(EntityId id, int count)` — spawns `count` particles immediately, even when stopped or the rate is `0`.
 
 ### In-Game UI
+Focus navigates with `ui_left` / `ui_right` / `ui_up` / `ui_down`, cycles with `ui_tab`, submits with `ui_submit`, and clears with `ui_cancel`. Widgets may set explicit `navUp` / `navDown` / `navLeft` / `navRight` neighbors. Style colors cover Normal / Hovered / Focused / Pressed / Disabled.
 - `bool UiClicked(EntityId id)` — true on the frame a button or toggle was clicked, a text field was submitted with Enter, or a slider drag was released.
 - `bool UiHovered(EntityId id)`
 - `bool UiFocused(EntityId id)`
+- `void SetUiDisabled(EntityId id, bool disabled)` / `bool UiDisabled(EntityId id)`
 - `std::string UiText(EntityId id)` / `void SetUiText(EntityId id, std::string_view text)` — labels, buttons, and text fields. Setting the text of the focused field moves the caret to the end.
 - `float UiValue(EntityId id)` / `void SetUiValue(EntityId id, float value)` — bar fill (`0..1`), slider value (`min..max`), or `0`/`1` for a toggle.
 - `bool UiChecked(EntityId id)` / `void SetUiChecked(EntityId id, bool checked)` — toggle checkbox.
@@ -370,14 +376,21 @@ void OnUpdate(hyko::Context& ctx, float) override {
 - `void DontDestroy(EntityId id)` — marks an entity and its descendants as persistent across runtime scene switches.
 
 ### Progress & Save Files
-Key-value player progress stored in JSON save slots:
+Key-value player progress stored in versioned slots (atomic temp+rename writes):
 - `void SetProgressBool(key, bool)` / `bool ProgressBool(key, fallback)`
 - `void SetProgressInt(key, int)` / `int ProgressInt(key, fallback)`
 - `void SetProgressFloat(key, float)` / `float ProgressFloat(key, fallback)`
 - `void SetProgressVec2(key, Vec2)` / `Vec2 ProgressVec2(key, fallback)`
 - `void SetProgressString(key, std::string_view)` / `std::string ProgressString(key, fallback)`
-- `bool SaveGame(std::string_view slot)` — writes progress to `<user-data>/Hyko/<project>/saves/<slot>.save.json`. User data is `%APPDATA%` on Windows, `~/Library/Application Support` on macOS, and `$XDG_DATA_HOME` (or `~/.local/share`) on Linux. If that directory cannot be resolved, the file is written under the project `saves/` folder instead.
-- `bool LoadGame(std::string_view slot)` — loads progress from that slot.
+- `bool SaveGame(std::string_view slot)` — JSON to `<user-data>/Hyko/<project>/saves/<slot>.save.json`. User data is `%APPDATA%` on Windows, `~/Library/Application Support` on macOS, and `$XDG_DATA_HOME` (or `~/.local/share`) on Linux. If that directory cannot be resolved, the file is written under the project `saves/` folder instead.
+- `bool LoadGame(std::string_view slot)` — loads progress from that JSON slot.
+- `bool SaveGameBinary(std::string_view slot)` / `bool LoadGameBinary(std::string_view slot)` — compact binary at `<slot>.save`.
+
+### Localization
+Load `assets/locale/strings.json` (or `.csv`) on startup. Prefer `locId` on UI / Text components so captions resolve at render time.
+- `bool SetLanguage(std::string_view language)` — switches language and persists to `locale.json` under user data.
+- `std::string Language()`
+- `std::string Localize(std::string_view id, std::string_view fallback = {})`
 
 ### Custom Script Events
 - `void EmitEvent(std::string_view name, std::string_view payload = {})` — broadcasts a named event with an optional string payload to all active behaviors via `Behavior::OnEvent`.

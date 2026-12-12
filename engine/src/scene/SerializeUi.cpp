@@ -126,9 +126,30 @@ json WriteUi(const UiComponent& widget) {
     node["color"] = WriteVec4(widget.color);
     node["fill"] = WriteVec4(widget.fill);
     node["hoverColor"] = WriteVec4(widget.hoverColor);
+    node["focusedColor"] = WriteVec4(widget.focusedColor);
+    node["pressedColor"] = WriteVec4(widget.pressedColor);
+    node["disabledColor"] = WriteVec4(widget.disabledColor);
+    if (widget.disabled) {
+        node["disabled"] = true;
+    }
+    if (widget.navUp != kNullEntity) {
+        node["navUp"] = static_cast<int>(widget.navUp);
+    }
+    if (widget.navDown != kNullEntity) {
+        node["navDown"] = static_cast<int>(widget.navDown);
+    }
+    if (widget.navLeft != kNullEntity) {
+        node["navLeft"] = static_cast<int>(widget.navLeft);
+    }
+    if (widget.navRight != kNullEntity) {
+        node["navRight"] = static_cast<int>(widget.navRight);
+    }
     node["borderWidth"] = widget.borderWidth;
     node["borderColor"] = WriteVec4(widget.borderColor);
     node["text"] = widget.text;
+    if (!widget.locId.empty()) {
+        node["locId"] = widget.locId;
+    }
     node["textSize"] = widget.textSize;
     node["textColor"] = WriteVec4(widget.textColor);
     node["textAlign"] = TextAlignName(widget.textAlign);
@@ -155,6 +176,9 @@ json WriteUi(const UiComponent& widget) {
     }
     if (!widget.placeholder.empty()) {
         node["placeholder"] = widget.placeholder;
+    }
+    if (!widget.placeholderLocId.empty()) {
+        node["placeholderLocId"] = widget.placeholderLocId;
     }
     if (widget.maxChars != 128) {
         node["maxChars"] = widget.maxChars;
@@ -221,6 +245,30 @@ UiComponent ReadUi(const json& node, const SceneAssetLookup& assets, const std::
     if (node.contains("hoverColor")) {
         ReadVec4(node.at("hoverColor"), widget.hoverColor);
     }
+    if (node.contains("focusedColor")) {
+        ReadVec4(node.at("focusedColor"), widget.focusedColor);
+    }
+    if (node.contains("pressedColor")) {
+        ReadVec4(node.at("pressedColor"), widget.pressedColor);
+    }
+    if (node.contains("disabledColor")) {
+        ReadVec4(node.at("disabledColor"), widget.disabledColor);
+    }
+    if (node.contains("disabled") && node.at("disabled").is_boolean()) {
+        widget.disabled = node.at("disabled").get<bool>();
+    }
+    if (node.contains("navUp") && node.at("navUp").is_number_integer()) {
+        widget.navUp = static_cast<EntityId>(node.at("navUp").get<int>());
+    }
+    if (node.contains("navDown") && node.at("navDown").is_number_integer()) {
+        widget.navDown = static_cast<EntityId>(node.at("navDown").get<int>());
+    }
+    if (node.contains("navLeft") && node.at("navLeft").is_number_integer()) {
+        widget.navLeft = static_cast<EntityId>(node.at("navLeft").get<int>());
+    }
+    if (node.contains("navRight") && node.at("navRight").is_number_integer()) {
+        widget.navRight = static_cast<EntityId>(node.at("navRight").get<int>());
+    }
     if (node.contains("borderWidth") && node.at("borderWidth").is_number()) {
         widget.borderWidth = std::max(node.at("borderWidth").get<float>(), 0.0f);
     }
@@ -228,6 +276,7 @@ UiComponent ReadUi(const json& node, const SceneAssetLookup& assets, const std::
         ReadVec4(node.at("borderColor"), widget.borderColor);
     }
     widget.text = ReadString(node, "text");
+    widget.locId = ReadString(node, "locId");
     if (node.contains("textSize") && node.at("textSize").is_number()) {
         widget.textSize = node.at("textSize").get<float>();
     }
@@ -266,6 +315,7 @@ UiComponent ReadUi(const json& node, const SceneAssetLookup& assets, const std::
         widget.checked = node.at("checked").get<bool>();
     }
     widget.placeholder = ReadString(node, "placeholder");
+    widget.placeholderLocId = ReadString(node, "placeholderLocId");
     if (node.contains("maxChars") && node.at("maxChars").is_number_integer()) {
         widget.maxChars = std::max(node.at("maxChars").get<int>(), 0);
     }
@@ -314,6 +364,9 @@ void WriteUiEntity(json& node, const Entity& entity, const SceneAssetLookup& ass
         json text;
         const TextComponent& label = *entity.text;
         text["text"] = label.text;
+        if (!label.locId.empty()) {
+            text["locId"] = label.locId;
+        }
         if (!label.fontPath.empty()) {
             text["font"] = label.fontPath;
         }
@@ -350,6 +403,7 @@ void ReadUiEntity(const json& node, const SceneAssetLookup& assets, int version,
         TextComponent label;
         const json& value = node.at("text");
         label.text = ReadString(value, "text");
+        label.locId = ReadString(value, "locId");
         label.fontPath = ReadString(value, "font");
         if (!label.fontPath.empty() && assets.fontFromId) {
             label.font = assets.fontFromId(label.fontPath);

@@ -29,6 +29,8 @@ public:
         int code = 0;
         float scale = 1.0f;
         float deadzone = kDefaultDeadzone;
+        // PadButton / PadAxis only. -1 matches the first connected pad; 0..kMaxGamepads-1 pins a slot.
+        int padSlot = -1;
     };
 
     struct Action {
@@ -42,8 +44,11 @@ public:
 
     bool Load(const std::filesystem::path& path);
     bool Save(const std::filesystem::path& path) const;
+    // Overlay bindings from an overrides file onto the current map (matching action names).
+    bool LoadOverrides(const std::filesystem::path& path);
+    bool SaveOverrides(const std::filesystem::path& path) const;
     void Clear();
-    // Adds ui_left, ui_right, ui_up, ui_down, ui_submit, and ui_click when those names are absent.
+    // Adds ui_* navigation actions when those names are absent.
     void EnsureUiDefaults();
 
     // Samples actions, then enqueues press and release events. Does not dispatch.
@@ -59,6 +64,8 @@ public:
     bool AddAction(std::string name);
     bool RemoveAction(std::string_view name);
     bool RenameAction(std::string_view oldName, std::string newName);
+    bool ClearBindings(std::string_view name);
+    bool AddBinding(std::string_view name, Binding binding);
 
 private:
     const Action* Find(std::string_view name) const;

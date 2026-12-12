@@ -26,6 +26,7 @@ class ActionMap;
 class AudioEngine;
 class EventBus;
 class Font;
+class Localization;
 class PhysicsWorld3D;
 class Renderer2D;
 class Renderer3D;
@@ -419,6 +420,9 @@ public:
         const Font& font,
         const Camera& view,
         const ResourceManager* resources = nullptr) const;
+    // Optional string tables used when UI / world text components have a locId.
+    void SetLocalization(const Localization* localization) { m_Localization = localization; }
+    const Localization* GetLocalization() const { return m_Localization; }
     // Replaces the widget string. A focused text field moves its caret to the end.
     void SetUiText(EntityId id, std::string_view text);
     // Resolved world-space rectangle for a UI entity, honoring parent UI bounds if any.
@@ -495,6 +499,7 @@ private:
     ScreenTransitionPlayback m_ScreenTransition;
     EntityId m_NextId = 1;
     ViewportPointer m_Pointer;
+    const Localization* m_Localization = nullptr;
     EntityId m_UiFocus = kNullEntity;
     EntityId m_UiDrag = kNullEntity;
     int m_UiCaret = 0;
@@ -504,10 +509,15 @@ private:
     bool m_UiHoldDown = false;
     bool m_UiHoldSubmit = false;
     bool m_UiHoldClick = false;
+    bool m_UiHoldCancel = false;
+    bool m_UiHoldTab = false;
     bool m_UiPointerLeft = false;
     bool m_UiHoldBackspace = false;
     bool m_UiHoldTextLeft = false;
     bool m_UiHoldTextRight = false;
+    double m_UiLastPointerX = 0.0;
+    double m_UiLastPointerY = 0.0;
+    bool m_UiHasPointerSample = false;
 
     std::unordered_map<EntityId, ParticlePool> m_ParticlePools;
     std::unordered_map<EntityId, VoiceHandle> m_AudioVoices;

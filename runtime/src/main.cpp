@@ -7,6 +7,7 @@
 #include "hyko/AudioEngine.h"
 #include "hyko/CVar.h"
 #include "hyko/Font.h"
+#include "hyko/Localization.h"
 #include "hyko/Log.h"
 #include "hyko/Camera.h"
 #include "hyko/DebugRenderer.h"
@@ -224,6 +225,29 @@ public:
         if (std::filesystem::is_regular_file(inputFile, error) && !error) {
             Actions().Load(inputFile);
         }
+        error.clear();
+        const std::filesystem::path userRoot = hyko::UserDataDirectory(m_Config.name);
+        const std::filesystem::path overrideFile =
+            !userRoot.empty() ? userRoot / "input-overrides.json" : m_Config.projectRoot / "input-overrides.json";
+        if (std::filesystem::is_regular_file(overrideFile, error) && !error) {
+            Actions().LoadOverrides(overrideFile);
+        }
+        error.clear();
+        const std::filesystem::path localeJson = m_Config.projectRoot / "assets" / "locale" / "strings.json";
+        const std::filesystem::path localeCsv = m_Config.projectRoot / "assets" / "locale" / "strings.csv";
+        if (std::filesystem::is_regular_file(localeJson, error) && !error) {
+            m_Localization.Load(localeJson);
+        } else {
+            error.clear();
+            if (std::filesystem::is_regular_file(localeCsv, error) && !error) {
+                m_Localization.Load(localeCsv);
+            }
+        }
+        error.clear();
+        const std::filesystem::path localePref =
+            !userRoot.empty() ? userRoot / "locale.json" : m_Config.projectRoot / "locale.json";
+        m_Localization.LoadPreference(localePref);
+        m_Scene.SetLocalization(&m_Localization);
 
         const std::filesystem::path fontPath = hyko::AssetPath("fonts/Roboto-Regular.ttf");
         if (std::filesystem::is_regular_file(fontPath, error) && !error) {
@@ -480,6 +504,8 @@ private:
         hyko::ScriptRuntime::Services services;
         services.scene = &m_Scene;
         services.actions = &Actions();
+        services.input = &GetWindow().GetInput();
+        services.localization = &m_Localization;
         services.physics = m_Physics.get();
         services.physics3D = m_Physics3D.get();
         services.resources = &m_Resources;
@@ -534,6 +560,13 @@ private:
             return SaveFile(m_Config, std::string(slot) + ".save.json");
         };
         services.audioSettingsPath = [this]() { return AudioSettingsFile(m_Config); };
+        services.inputOverridesPath = [this]() {
+            const std::filesystem::path userRoot = hyko::UserDataDirectory(m_Config.name);
+            if (!userRoot.empty()) {
+                return userRoot / "input-overrides.json";
+            }
+            return m_Config.projectRoot / "input-overrides.json";
+        };
         services.window = &GetWindow();
         m_Scripts.Bind(std::move(services));
     }
@@ -750,6 +783,7 @@ private:
     std::unique_ptr<hyko::PhysicsWorld> m_Physics;
     std::unique_ptr<hyko::PhysicsWorld3D> m_Physics3D;
     hyko::Scene m_Scene;
+    hyko::Localization m_Localization;
     hyko::ScriptRuntime m_Scripts;
     glm::vec4 m_ClearColor{41.0f / 255.0f, 41.0f / 255.0f, 41.0f / 255.0f, 1.0f};
     int m_Frames = 0;

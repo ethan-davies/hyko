@@ -48,6 +48,13 @@
     ],
     "ui_click": [
       { "mouseButton": "Left" }
+    ],
+    "ui_cancel": [
+      { "key": "Escape" },
+      { "padButton": "B" }
+    ],
+    "ui_tab": [
+      { "key": "Tab" }
     ]
   }
 }

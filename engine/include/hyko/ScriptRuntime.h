@@ -18,6 +18,8 @@ namespace hyko {
 class ActionMap;
 class AudioEngine;
 class EventBus;
+class Input;
+class Localization;
 class PhysicsWorld;
 class PhysicsWorld3D;
 class ResourceManager;
@@ -29,7 +31,9 @@ class ScriptRuntime {
 public:
     struct Services {
         Scene* scene = nullptr;
-        const ActionMap* actions = nullptr;
+        ActionMap* actions = nullptr;
+        Input* input = nullptr;
+        Localization* localization = nullptr;
         PhysicsWorld* physics = nullptr;
         PhysicsWorld3D* physics3D = nullptr;
         ResourceManager* resources = nullptr;
@@ -47,6 +51,8 @@ public:
         std::function<std::filesystem::path(std::string_view slot)> saveSlotPath;
         // Full path of the mix file used by settings menus. Empty skips save and load.
         std::function<std::filesystem::path()> audioSettingsPath;
+        // User remaps overlaid on project input.json. Empty skips save and load.
+        std::function<std::filesystem::path()> inputOverridesPath;
         // Display, icon, and cursor calls. Null leaves those script calls as no-ops.
         Window* window = nullptr;
     };

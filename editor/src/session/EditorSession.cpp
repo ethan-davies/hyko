@@ -465,6 +465,8 @@ void Editor::BindScriptHost() {
     hyko::ScriptRuntime::Services services;
     services.scene = &m_Scene;
     services.actions = &m_Actions;
+    services.input = &m_Window.GetInput();
+    services.localization = &m_Localization;
     services.physics = m_Physics.get();
     services.physics3D = m_Physics3D.get();
     services.resources = &m_Resources;
@@ -522,6 +524,16 @@ void Editor::BindScriptHost() {
         return UserSaveFile(m_Project->Name(), m_Project->Root(), std::string(slot) + ".save.json");
     };
     services.audioSettingsPath = [this]() { return AudioSettingsPath(); };
+    services.inputOverridesPath = [this]() {
+        if (!m_Project) {
+            return std::filesystem::path{};
+        }
+        const std::filesystem::path userRoot = hyko::UserDataDirectory(m_Project->Name());
+        if (!userRoot.empty()) {
+            return userRoot / "input-overrides.json";
+        }
+        return m_Project->Root() / "input-overrides.json";
+    };
     services.window = &m_Window;
     m_Scripts.Bind(std::move(services));
 }
@@ -684,7 +696,32 @@ void Editor::LoadProjectInput() {
     } else {
         m_Actions.Load(path);
     }
+    error.clear();
+    const std::filesystem::path userRoot = hyko::UserDataDirectory(m_Project->Name());
+    const std::filesystem::path overrideFile =
+        !userRoot.empty() ? userRoot / "input-overrides.json" : m_Project->Root() / "input-overrides.json";
+    if (std::filesystem::is_regular_file(overrideFile, error) && !error) {
+        m_Actions.LoadOverrides(overrideFile);
+    }
     m_InputEditor.SetInputPath(path);
+
+    m_Localization.Clear();
+    error.clear();
+    const std::filesystem::path localeJson = m_Project->Root() / "assets" / "locale" / "strings.json";
+    const std::filesystem::path localeCsv = m_Project->Root() / "assets" / "locale" / "strings.csv";
+    if (std::filesystem::is_regular_file(localeJson, error) && !error) {
+        m_Localization.Load(localeJson);
+    } else {
+        error.clear();
+        if (std::filesystem::is_regular_file(localeCsv, error) && !error) {
+            m_Localization.Load(localeCsv);
+        }
+    }
+    error.clear();
+    const std::filesystem::path localePref =
+        !userRoot.empty() ? userRoot / "locale.json" : m_Project->Root() / "locale.json";
+    m_Localization.LoadPreference(localePref);
+    m_Scene.SetLocalization(&m_Localization);
 }
 
 void Editor::ServiceFolderPicker() {

@@ -17,15 +17,6 @@ namespace {
 
 using json = nlohmann::json;
 
-float ApplyStick(float raw, float deadzone) {
-    const float magnitude = std::abs(raw);
-    if (magnitude < deadzone || deadzone >= 1.0f) {
-        return 0.0f;
-    }
-    const float scaled = (magnitude - deadzone) / (1.0f - deadzone);
-    return std::copysign(scaled, raw);
-}
-
 // GLFW triggers rest at -1 and reach +1 when pressed.
 float ApplyTrigger(float raw, float deadzone) {
     const float pressed = std::clamp((raw + 1.0f) * 0.5f, 0.0f, 1.0f);
@@ -33,6 +24,18 @@ float ApplyTrigger(float raw, float deadzone) {
         return 0.0f;
     }
     return (pressed - deadzone) / (1.0f - deadzone);
+}
+
+float ApplyRadialStick(float rawX, float rawY, int axisCode, float deadzone) {
+    const float magnitude = std::sqrt(rawX * rawX + rawY * rawY);
+    if (magnitude < deadzone || deadzone >= 1.0f || magnitude <= 0.00001f) {
+        return 0.0f;
+    }
+    const float scaled = (magnitude - deadzone) / (1.0f - deadzone);
+    const float axis = (axisCode == static_cast<int>(GamepadAxis::LeftX) || axisCode == static_cast<int>(GamepadAxis::RightX))
+        ? rawX
+        : rawY;
+    return (axis / magnitude) * scaled;
 }
 
 bool Nearly(float value, float target) {
@@ -53,22 +56,173 @@ bool MouseDown(const InputSnapshot& snapshot, int code) {
     return snapshot.mouse[static_cast<std::size_t>(code)];
 }
 
-bool PadButtonDown(const InputSnapshot& snapshot, int code) {
-    if (!snapshot.pad.connected || code < 0 || code >= kGamepadButtonCount) {
-        return false;
+const GamepadSnapshot* ResolvePad(const InputSnapshot& snapshot, int padSlot) {
+    if (padSlot >= 0) {
+        if (padSlot >= kMaxGamepads) {
+            return nullptr;
+        }
+        const GamepadSnapshot& pad = snapshot.pads[static_cast<std::size_t>(padSlot)];
+        return pad.connected ? &pad : nullptr;
     }
-    return snapshot.pad.buttons[static_cast<std::size_t>(code)];
+    for (const GamepadSnapshot& pad : snapshot.pads) {
+        if (pad.connected) {
+            return &pad;
+        }
+    }
+    return nullptr;
 }
 
-float PadAxisValue(const InputSnapshot& snapshot, int code, float deadzone) {
-    if (!snapshot.pad.connected || code < 0 || code >= kGamepadAxisCount) {
+bool PadButtonDown(const InputSnapshot& snapshot, int code, int padSlot) {
+    const GamepadSnapshot* pad = ResolvePad(snapshot, padSlot);
+    if (pad == nullptr || code < 0 || code >= kGamepadButtonCount) {
+        return false;
+    }
+    return pad->buttons[static_cast<std::size_t>(code)];
+}
+
+float PadAxisValue(const InputSnapshot& snapshot, int code, float deadzone, int padSlot) {
+    const GamepadSnapshot* pad = ResolvePad(snapshot, padSlot);
+    if (pad == nullptr || code < 0 || code >= kGamepadAxisCount) {
         return 0.0f;
     }
-    const float raw = snapshot.pad.axes[static_cast<std::size_t>(code)];
     if (code == static_cast<int>(GamepadAxis::LeftTrigger) || code == static_cast<int>(GamepadAxis::RightTrigger)) {
-        return ApplyTrigger(raw, deadzone);
+        return ApplyTrigger(pad->axes[static_cast<std::size_t>(code)], deadzone);
     }
-    return ApplyStick(raw, deadzone);
+
+    float rawX = 0.0f;
+    float rawY = 0.0f;
+    if (code == static_cast<int>(GamepadAxis::LeftX) || code == static_cast<int>(GamepadAxis::LeftY)) {
+        rawX = pad->axes[static_cast<std::size_t>(GamepadAxis::LeftX)];
+        rawY = pad->axes[static_cast<std::size_t>(GamepadAxis::LeftY)];
+    } else {
+        rawX = pad->axes[static_cast<std::size_t>(GamepadAxis::RightX)];
+        rawY = pad->axes[static_cast<std::size_t>(GamepadAxis::RightY)];
+    }
+    return ApplyRadialStick(rawX, rawY, code, deadzone);
+}
+
+bool ParseBinding(const json& entry, const std::string& actionName, const std::filesystem::path& path, ActionMap::Binding& binding) {
+    const bool hasKey = entry.contains("key");
+    const bool hasMouse = entry.contains("mouseButton");
+    const bool hasButton = entry.contains("padButton");
+    const bool hasAxis = entry.contains("padAxis");
+    const int controls = static_cast<int>(hasKey) + static_cast<int>(hasMouse) + static_cast<int>(hasButton) +
+        static_cast<int>(hasAxis);
+    if (controls != 1) {
+        Error("A binding for '{}' in {} needs one control", actionName, path.generic_string());
+        return false;
+    }
+
+    if (hasKey) {
+        if (!entry["key"].is_string()) {
+            Error("A key binding for '{}' in {} is not a name", actionName, path.generic_string());
+            return false;
+        }
+        const std::optional<Key> key = FindKey(entry["key"].get<std::string>());
+        if (!key) {
+            Error("Unknown key '{}' in {}", entry["key"].get<std::string>(), path.generic_string());
+            return false;
+        }
+        binding.control = ActionMap::Control::Key;
+        binding.code = static_cast<int>(*key);
+    } else if (hasMouse) {
+        if (!entry["mouseButton"].is_string()) {
+            Error("A mouse binding for '{}' in {} is not a name", actionName, path.generic_string());
+            return false;
+        }
+        const std::optional<MouseButton> button = FindMouseButton(entry["mouseButton"].get<std::string>());
+        if (!button) {
+            Error("Unknown mouse button '{}' in {}", entry["mouseButton"].get<std::string>(), path.generic_string());
+            return false;
+        }
+        binding.control = ActionMap::Control::Mouse;
+        binding.code = static_cast<int>(*button);
+    } else if (hasButton) {
+        if (!entry["padButton"].is_string()) {
+            Error("A gamepad binding for '{}' in {} is not a name", actionName, path.generic_string());
+            return false;
+        }
+        const std::optional<GamepadButton> button = FindGamepadButton(entry["padButton"].get<std::string>());
+        if (!button) {
+            Error("Unknown gamepad button '{}' in {}", entry["padButton"].get<std::string>(), path.generic_string());
+            return false;
+        }
+        binding.control = ActionMap::Control::PadButton;
+        binding.code = static_cast<int>(*button);
+    } else {
+        if (!entry["padAxis"].is_string()) {
+            Error("A gamepad axis for '{}' in {} is not a name", actionName, path.generic_string());
+            return false;
+        }
+        const std::optional<GamepadAxis> axis = FindGamepadAxis(entry["padAxis"].get<std::string>());
+        if (!axis) {
+            Error("Unknown gamepad axis '{}' in {}", entry["padAxis"].get<std::string>(), path.generic_string());
+            return false;
+        }
+        binding.control = ActionMap::Control::PadAxis;
+        binding.code = static_cast<int>(*axis);
+    }
+
+    if (entry.contains("scale")) {
+        if (!entry["scale"].is_number()) {
+            Error("Scale for '{}' in {} is not a number", actionName, path.generic_string());
+            return false;
+        }
+        binding.scale = entry["scale"].get<float>();
+    }
+    if (entry.contains("deadzone")) {
+        if (binding.control != ActionMap::Control::PadAxis || !entry["deadzone"].is_number()) {
+            Error("Deadzone for '{}' in {} is not valid", actionName, path.generic_string());
+            return false;
+        }
+        binding.deadzone = entry["deadzone"].get<float>();
+        if (binding.deadzone < 0.0f || binding.deadzone >= 1.0f) {
+            Error("Deadzone for '{}' in {} must be in [0, 1)", actionName, path.generic_string());
+            return false;
+        }
+    }
+    if (entry.contains("padSlot")) {
+        if ((binding.control != ActionMap::Control::PadButton && binding.control != ActionMap::Control::PadAxis) ||
+            !entry["padSlot"].is_number_integer()) {
+            Error("padSlot for '{}' in {} is not valid", actionName, path.generic_string());
+            return false;
+        }
+        binding.padSlot = entry["padSlot"].get<int>();
+        if (binding.padSlot < -1 || binding.padSlot >= kMaxGamepads) {
+            Error("padSlot for '{}' in {} must be in [-1, {})", actionName, path.generic_string(), kMaxGamepads);
+            return false;
+        }
+    }
+    return true;
+}
+
+json WriteBinding(const ActionMap::Binding& binding) {
+    json entry = json::object();
+    switch (binding.control) {
+    case ActionMap::Control::Key:
+        entry["key"] = std::string(KeyName(static_cast<Key>(binding.code)));
+        break;
+    case ActionMap::Control::Mouse:
+        entry["mouseButton"] = std::string(MouseButtonName(static_cast<MouseButton>(binding.code)));
+        break;
+    case ActionMap::Control::PadButton:
+        entry["padButton"] = std::string(GamepadButtonName(static_cast<GamepadButton>(binding.code)));
+        break;
+    case ActionMap::Control::PadAxis:
+        entry["padAxis"] = std::string(GamepadAxisName(static_cast<GamepadAxis>(binding.code)));
+        break;
+    }
+    if (!Nearly(binding.scale, 1.0f)) {
+        entry["scale"] = binding.scale;
+    }
+    if (binding.control == ActionMap::Control::PadAxis && !Nearly(binding.deadzone, kDefaultDeadzone)) {
+        entry["deadzone"] = binding.deadzone;
+    }
+    if ((binding.control == ActionMap::Control::PadButton || binding.control == ActionMap::Control::PadAxis) &&
+        binding.padSlot >= 0) {
+        entry["padSlot"] = binding.padSlot;
+    }
+    return entry;
 }
 
 }  // namespace
@@ -119,85 +273,9 @@ bool ActionMap::Load(const std::filesystem::path& path) {
                 Error("A binding for '{}' in {} is not an object", action.name, path.generic_string());
                 return false;
             }
-            const bool hasKey = entry.contains("key");
-            const bool hasMouse = entry.contains("mouseButton");
-            const bool hasButton = entry.contains("padButton");
-            const bool hasAxis = entry.contains("padAxis");
-            const int controls = static_cast<int>(hasKey) + static_cast<int>(hasMouse) + static_cast<int>(hasButton) +
-                static_cast<int>(hasAxis);
-            if (controls != 1) {
-                Error("A binding for '{}' in {} needs one control", action.name, path.generic_string());
-                return false;
-            }
-
             Binding binding;
-            if (hasKey) {
-                if (!entry["key"].is_string()) {
-                    Error("A key binding for '{}' in {} is not a name", action.name, path.generic_string());
-                    return false;
-                }
-                const std::optional<Key> key = FindKey(entry["key"].get<std::string>());
-                if (!key) {
-                    Error("Unknown key '{}' in {}", entry["key"].get<std::string>(), path.generic_string());
-                    return false;
-                }
-                binding.control = Control::Key;
-                binding.code = static_cast<int>(*key);
-            } else if (hasMouse) {
-                if (!entry["mouseButton"].is_string()) {
-                    Error("A mouse binding for '{}' in {} is not a name", action.name, path.generic_string());
-                    return false;
-                }
-                const std::optional<MouseButton> button = FindMouseButton(entry["mouseButton"].get<std::string>());
-                if (!button) {
-                    Error("Unknown mouse button '{}' in {}", entry["mouseButton"].get<std::string>(), path.generic_string());
-                    return false;
-                }
-                binding.control = Control::Mouse;
-                binding.code = static_cast<int>(*button);
-            } else if (hasButton) {
-                if (!entry["padButton"].is_string()) {
-                    Error("A gamepad binding for '{}' in {} is not a name", action.name, path.generic_string());
-                    return false;
-                }
-                const std::optional<GamepadButton> button = FindGamepadButton(entry["padButton"].get<std::string>());
-                if (!button) {
-                    Error("Unknown gamepad button '{}' in {}", entry["padButton"].get<std::string>(), path.generic_string());
-                    return false;
-                }
-                binding.control = Control::PadButton;
-                binding.code = static_cast<int>(*button);
-            } else {
-                if (!entry["padAxis"].is_string()) {
-                    Error("A gamepad axis for '{}' in {} is not a name", action.name, path.generic_string());
-                    return false;
-                }
-                const std::optional<GamepadAxis> axis = FindGamepadAxis(entry["padAxis"].get<std::string>());
-                if (!axis) {
-                    Error("Unknown gamepad axis '{}' in {}", entry["padAxis"].get<std::string>(), path.generic_string());
-                    return false;
-                }
-                binding.control = Control::PadAxis;
-                binding.code = static_cast<int>(*axis);
-            }
-
-            if (entry.contains("scale")) {
-                if (!entry["scale"].is_number()) {
-                    Error("Scale for '{}' in {} is not a number", action.name, path.generic_string());
-                    return false;
-                }
-                binding.scale = entry["scale"].get<float>();
-            }
-            if (entry.contains("deadzone")) {
-                if (binding.control != Control::PadAxis || !entry["deadzone"].is_number()) {
-                    Error("Deadzone for '{}' in {} is not valid", action.name, path.generic_string());
-                    return false;
-                }
-                binding.deadzone = entry["deadzone"].get<float>();
-                if (binding.deadzone < 0.0f || binding.deadzone >= 1.0f) {
-                    Error("Deadzone for '{}' in {} must be in [0, 1)", action.name, path.generic_string());
-                    return false;
-                }
+            if (!ParseBinding(entry, action.name, path, binding)) {
+                return false;
             }
             action.bindings.push_back(binding);
         }
@@ -252,6 +330,8 @@ void ActionMap::EnsureUiDefaults() {
     add("ui_down", {key(Key::Down), pad(GamepadButton::DpadDown), axis(GamepadAxis::LeftY, 1.0f)});
     add("ui_submit", {key(Key::Enter), pad(GamepadButton::A)});
     add("ui_click", {mouse(MouseButton::Left)});
+    add("ui_cancel", {key(Key::Escape), pad(GamepadButton::B)});
+    add("ui_tab", {key(Key::Tab)});
 }
 
 bool ActionMap::Save(const std::filesystem::path& path) const {
@@ -259,28 +339,7 @@ bool ActionMap::Save(const std::filesystem::path& path) const {
     for (const Action& action : m_Actions) {
         json bindings = json::array();
         for (const Binding& binding : action.bindings) {
-            json entry = json::object();
-            switch (binding.control) {
-            case Control::Key:
-                entry["key"] = std::string(KeyName(static_cast<Key>(binding.code)));
-                break;
-            case Control::Mouse:
-                entry["mouseButton"] = std::string(MouseButtonName(static_cast<MouseButton>(binding.code)));
-                break;
-            case Control::PadButton:
-                entry["padButton"] = std::string(GamepadButtonName(static_cast<GamepadButton>(binding.code)));
-                break;
-            case Control::PadAxis:
-                entry["padAxis"] = std::string(GamepadAxisName(static_cast<GamepadAxis>(binding.code)));
-                break;
-            }
-            if (!Nearly(binding.scale, 1.0f)) {
-                entry["scale"] = binding.scale;
-            }
-            if (binding.control == Control::PadAxis && !Nearly(binding.deadzone, kDefaultDeadzone)) {
-                entry["deadzone"] = binding.deadzone;
-            }
-            bindings.push_back(std::move(entry));
+            bindings.push_back(WriteBinding(binding));
         }
         actions[action.name] = std::move(bindings);
     }
@@ -297,6 +356,65 @@ bool ActionMap::Save(const std::filesystem::path& path) const {
         return false;
     }
     return true;
+}
+
+bool ActionMap::LoadOverrides(const std::filesystem::path& path) {
+    std::ifstream in(path);
+    if (!in) {
+        return false;
+    }
+
+    json document;
+    try {
+        document = json::parse(in);
+    } catch (const json::exception& ex) {
+        Error("Could not read {}: {}", path.generic_string(), ex.what());
+        return false;
+    }
+    if (!document.is_object() || !document.contains("version") || !document["version"].is_number_integer() ||
+        document["version"].get<int>() != 1 || !document.contains("actions") || !document["actions"].is_object()) {
+        Error("{} is not an input override map", path.generic_string());
+        return false;
+    }
+
+    for (auto it = document["actions"].begin(); it != document["actions"].end(); ++it) {
+        if (!it.value().is_array()) {
+            Error("Action '{}' in {} is not a binding list", it.key(), path.generic_string());
+            return false;
+        }
+        Action* action = nullptr;
+        for (Action& candidate : m_Actions) {
+            if (candidate.name == it.key()) {
+                action = &candidate;
+                break;
+            }
+        }
+        if (action == nullptr) {
+            Action created;
+            created.name = it.key();
+            m_Actions.push_back(std::move(created));
+            action = &m_Actions.back();
+        }
+
+        std::vector<Binding> bindings;
+        for (const json& entry : it.value()) {
+            if (!entry.is_object()) {
+                Error("A binding for '{}' in {} is not an object", action->name, path.generic_string());
+                return false;
+            }
+            Binding binding;
+            if (!ParseBinding(entry, action->name, path, binding)) {
+                return false;
+            }
+            bindings.push_back(binding);
+        }
+        action->bindings = std::move(bindings);
+    }
+    return true;
+}
+
+bool ActionMap::SaveOverrides(const std::filesystem::path& path) const {
+    return Save(path);
 }
 
 void ActionMap::Clear() {
@@ -322,15 +440,13 @@ void ActionMap::Update(const InputSnapshot& snapshot, EventBus& events) {
                 }
                 break;
             case Control::PadButton:
-                if (PadButtonDown(snapshot, binding.code)) {
+                if (PadButtonDown(snapshot, binding.code, binding.padSlot)) {
                     digital += binding.scale;
                 }
                 break;
             case Control::PadAxis: {
-                if (!snapshot.pad.connected) {
-                    break;
-                }
-                const float contribution = PadAxisValue(snapshot, binding.code, binding.deadzone) * binding.scale;
+                const float contribution =
+                    PadAxisValue(snapshot, binding.code, binding.deadzone, binding.padSlot) * binding.scale;
                 if (!anyAxis || std::abs(contribution) > axisAbs) {
                     anyAxis = true;
                     axisValue = contribution;
@@ -416,6 +532,26 @@ bool ActionMap::RenameAction(std::string_view oldName, std::string newName) {
     return false;
 }
 
+bool ActionMap::ClearBindings(std::string_view name) {
+    for (Action& action : m_Actions) {
+        if (action.name == name) {
+            action.bindings.clear();
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ActionMap::AddBinding(std::string_view name, Binding binding) {
+    for (Action& action : m_Actions) {
+        if (action.name == name) {
+            action.bindings.push_back(std::move(binding));
+            return true;
+        }
+    }
+    return false;
+}
+
 void PumpInput(Input& input, ActionMap& actions, EventBus& events, InputGate gate) {
     input.EmitFrameEvents(events);
     InputSnapshot snapshot = input.Capture();
@@ -426,7 +562,7 @@ void PumpInput(Input& input, ActionMap& actions, EventBus& events, InputGate gat
         snapshot.mouse.fill(false);
     }
     if (!gate.gamepad) {
-        snapshot.pad = {};
+        snapshot.pads = {};
     }
     actions.Update(snapshot, events);
     events.Dispatch();

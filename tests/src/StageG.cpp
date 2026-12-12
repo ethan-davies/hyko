@@ -217,6 +217,14 @@ void CheckSaveFormatAndSlotValidation() {
             out << R"({"version": 999, "values": {}})";
         }
         CHECK(!loaded.Load(bad));
+
+        const std::filesystem::path binary = directory / "direct.save";
+        CHECK(progress.SaveBinary(binary));
+        hyko::Progress fromBinary;
+        CHECK(fromBinary.LoadBinary(binary));
+        CHECK(fromBinary.GetBool("b", false));
+        CHECK(fromBinary.GetInt("i", 0) == 7);
+        CHECK(fromBinary.GetString("s", "") == "hello");
     }
 
     // ScriptRuntime slot validation + save/load.

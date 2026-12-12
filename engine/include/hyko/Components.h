@@ -409,7 +409,8 @@ inline bool IsUiLayout(UiWidget kind) {
 }
 
 inline bool IsUiFocusable(UiWidget kind) {
-    return kind == UiWidget::Button || kind == UiWidget::Slider || kind == UiWidget::Toggle || kind == UiWidget::TextInput;
+    return kind == UiWidget::Button || kind == UiWidget::Slider || kind == UiWidget::Toggle ||
+        kind == UiWidget::TextInput || kind == UiWidget::ScrollView;
 }
 
 inline bool IsUiContainer(UiWidget kind) {
@@ -432,11 +433,23 @@ struct UiComponent {
     glm::vec2 size{4.0f, 1.0f};
     glm::vec4 color{0.16f, 0.18f, 0.22f, 0.92f};
     glm::vec4 fill{0.35f, 0.75f, 0.40f, 1.0f};
-    // When alpha == 0, buttons lighten `color` automatically on hover/focus.
+    // When alpha == 0, interactive widgets lighten `color` for that state.
     glm::vec4 hoverColor{0.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec4 focusedColor{0.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec4 pressedColor{0.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec4 disabledColor{0.0f, 0.0f, 0.0f, 0.0f};
+    bool disabled = false;
+    // Explicit focus neighbors. kNullEntity falls back to spatial navigation.
+    EntityId navUp = kNullEntity;
+    EntityId navDown = kNullEntity;
+    EntityId navLeft = kNullEntity;
+    EntityId navRight = kNullEntity;
     float borderWidth = 0.0f;
     glm::vec4 borderColor{1.0f, 1.0f, 1.0f, 0.35f};
     std::string text;
+    // When non-empty, display Localization::Get(locId, text) at render time.
+    std::string locId;
+    std::string placeholderLocId;
     float textSize = 0.45f;
     glm::vec4 textColor{1.0f, 1.0f, 1.0f, 1.0f};
     TextAlign textAlign = TextAlign::Center;
@@ -473,22 +486,28 @@ struct UiComponent {
     ShaderBinding shader;
     bool hovered = false;
     bool focused = false;
+    bool pressed = false;
     bool clicked = false;
 
     bool operator==(const UiComponent& other) const {
         return kind == other.kind && visible == other.visible && zOrder == other.zOrder &&
             anchorMin == other.anchorMin && anchorMax == other.anchorMax && pivot == other.pivot &&
             offset == other.offset && size == other.size && color == other.color && fill == other.fill &&
-            hoverColor == other.hoverColor && borderWidth == other.borderWidth && borderColor == other.borderColor &&
-            text == other.text && textSize == other.textSize && textColor == other.textColor &&
-            textAlign == other.textAlign && fontPath == other.fontPath && font == other.font &&
-            outline == other.outline && outlineColor == other.outlineColor && shadowOffset == other.shadowOffset &&
+            hoverColor == other.hoverColor && focusedColor == other.focusedColor &&
+            pressedColor == other.pressedColor && disabledColor == other.disabledColor &&
+            disabled == other.disabled && navUp == other.navUp && navDown == other.navDown &&
+            navLeft == other.navLeft && navRight == other.navRight && borderWidth == other.borderWidth &&
+            borderColor == other.borderColor && text == other.text && locId == other.locId &&
+            textSize == other.textSize && textColor == other.textColor && textAlign == other.textAlign &&
+            fontPath == other.fontPath && font == other.font && outline == other.outline &&
+            outlineColor == other.outlineColor && shadowOffset == other.shadowOffset &&
             shadowColor == other.shadowColor && value == other.value && minValue == other.minValue &&
             maxValue == other.maxValue && checked == other.checked && placeholder == other.placeholder &&
-            maxChars == other.maxChars && contentSize == other.contentSize && scroll == other.scroll &&
-            spacing == other.spacing && padding == other.padding && columns == other.columns &&
-            nineSlice == other.nineSlice && slice == other.slice && spritePath == other.spritePath &&
-            asset == other.asset && frame == other.frame && blend == other.blend && shader == other.shader;
+            placeholderLocId == other.placeholderLocId && maxChars == other.maxChars &&
+            contentSize == other.contentSize && scroll == other.scroll && spacing == other.spacing &&
+            padding == other.padding && columns == other.columns && nineSlice == other.nineSlice &&
+            slice == other.slice && spritePath == other.spritePath && asset == other.asset &&
+            frame == other.frame && blend == other.blend && shader == other.shader;
     }
 };
 
@@ -496,6 +515,8 @@ struct UiComponent {
 // and sort with sprites. An empty `fontPath` uses the font passed into Scene::Render.
 struct TextComponent {
     std::string text;
+    // When non-empty, display Localization::Get(locId, text) at render time.
+    std::string locId;
     std::string fontPath;
     FontHandle font;
     float size = 0.5f;

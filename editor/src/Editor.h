@@ -21,6 +21,7 @@
 #include "hyko/EventBus.h"
 #include "hyko/Font.h"
 #include "hyko/Framebuffer.h"
+#include "hyko/Localization.h"
 #include "hyko/GpuProfiler.h"
 #include "hyko/Log.h"
 #include "hyko/PhysicsWorld.h"
@@ -313,6 +314,7 @@ private:
     hyko::GpuProfiler m_GpuProfiler;
     hyko::PostProcessStack m_Post;
     hyko::Scene m_Scene;
+    hyko::Localization m_Localization;
     hyko::ScriptRuntime m_Scripts;
     std::unique_ptr<hyko::PhysicsWorld> m_Physics;
     std::unique_ptr<hyko::PhysicsWorld3D> m_Physics3D;

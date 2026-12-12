@@ -29,8 +29,11 @@ public:
     std::string GetString(std::string_view key, std::string_view fallback) const;
 
     // Returns false and leaves existing values unchanged on any failure.
+    // JSON for `.save.json` (default). Binary for `.save`.
     bool Load(const std::filesystem::path& path);
     bool Save(const std::filesystem::path& path) const;
+    bool LoadBinary(const std::filesystem::path& path);
+    bool SaveBinary(const std::filesystem::path& path) const;
 
 private:
     std::unordered_map<std::string, Value> m_Values;

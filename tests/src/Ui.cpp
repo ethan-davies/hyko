@@ -130,6 +130,49 @@ void CheckNavigation() {
     CHECK(!scene.Find(top)->ui->focused);
 }
 
+void CheckTabCancelNeighborsAndDisabled() {
+    hyko::ResourceManager resources;
+    hyko::Scene scene;
+    hyko::ActionMap actions;
+    CHECK(actions.Load(hyko::AssetPath("input.json")));
+    hyko::EventBus bus;
+    const hyko::Camera camera = View();
+    const hyko::EntityId a = AddButton(scene, "A", {-3.0f, 0.0f});
+    const hyko::EntityId b = AddButton(scene, "B", {0.0f, 0.0f});
+    const hyko::EntityId c = AddButton(scene, "C", {3.0f, 0.0f});
+    scene.Find(a)->ui->navRight = b;
+    scene.Find(b)->ui->navLeft = a;
+    scene.Find(b)->ui->navRight = c;
+    scene.Find(c)->ui->disabled = true;
+
+    hyko::ViewportPointer pointer;
+    pointer.over = true;
+    pointer.world = {-3.0f, 0.0f};
+    scene.Update(0.016f, resources, pointer, &actions, &camera, &bus);
+    CHECK(scene.Find(a)->ui->focused);
+
+    pointer.over = false;
+    Press(actions, bus, hyko::Key::Right, true);
+    scene.Update(0.016f, resources, pointer, &actions, &camera, &bus);
+    CHECK(scene.Find(b)->ui->focused);
+
+    Press(actions, bus, hyko::Key::Tab, true);
+    scene.Update(0.016f, resources, pointer, &actions, &camera, &bus);
+    CHECK(scene.Find(a)->ui->focused);
+
+    Press(actions, bus, hyko::Key::Escape, true);
+    scene.Update(0.016f, resources, pointer, &actions, &camera, &bus);
+    CHECK(!scene.Find(a)->ui->focused);
+    CHECK(!scene.Find(b)->ui->focused);
+
+    pointer.over = true;
+    pointer.world = {3.0f, 0.0f};
+    Press(actions, bus, hyko::Key::Enter, true);
+    scene.Update(0.016f, resources, pointer, &actions, &camera, &bus);
+    CHECK(!scene.Find(c)->ui->clicked);
+    CHECK(!scene.Find(c)->ui->focused);
+}
+
 void CheckStretchAndParentLayout() {
     hyko::Scene scene;
     const hyko::Camera camera = View();  // [-10, 10] x [-10, 10]
@@ -438,6 +481,7 @@ int main() {
     CheckRect();
     CheckClickAndSubmit();
     CheckNavigation();
+    CheckTabCancelNeighborsAndDisabled();
     CheckStretchAndParentLayout();
     CheckHorizontalLayout();
     CheckGridLayout();

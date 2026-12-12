@@ -581,6 +581,205 @@ float ScriptRuntime::Impl::ActionValue(const char* name) const {
     return services.actions->ActionValue(name);
 }
 
+int ScriptRuntime::Impl::ClearActionBindings(const char* name) {
+    if (services.actions == nullptr || name == nullptr || name[0] == '\0') {
+        return 0;
+    }
+    return services.actions->ClearBindings(name) ? 1 : 0;
+}
+
+int ScriptRuntime::Impl::BindActionKey(const char* name, int key, float scale) {
+    if (services.actions == nullptr || name == nullptr || name[0] == '\0') {
+        return 0;
+    }
+    bool exists = false;
+    for (const ActionMap::Action& action : services.actions->Actions()) {
+        if (action.name == name) {
+            exists = true;
+            break;
+        }
+    }
+    if (!exists && !services.actions->AddAction(name)) {
+        return 0;
+    }
+    ActionMap::Binding binding;
+    binding.control = ActionMap::Control::Key;
+    binding.code = key;
+    binding.scale = scale;
+    return services.actions->AddBinding(name, binding) ? 1 : 0;
+}
+
+int ScriptRuntime::Impl::BindActionPadButton(const char* name, int button, int padSlot, float scale) {
+    if (services.actions == nullptr || name == nullptr || name[0] == '\0') {
+        return 0;
+    }
+    bool exists = false;
+    for (const ActionMap::Action& action : services.actions->Actions()) {
+        if (action.name == name) {
+            exists = true;
+            break;
+        }
+    }
+    if (!exists && !services.actions->AddAction(name)) {
+        return 0;
+    }
+    ActionMap::Binding binding;
+    binding.control = ActionMap::Control::PadButton;
+    binding.code = button;
+    binding.padSlot = padSlot;
+    binding.scale = scale;
+    return services.actions->AddBinding(name, binding) ? 1 : 0;
+}
+
+int ScriptRuntime::Impl::BindActionPadAxis(
+    const char* name,
+    int axis,
+    int padSlot,
+    float scale,
+    float deadzone) {
+    if (services.actions == nullptr || name == nullptr || name[0] == '\0') {
+        return 0;
+    }
+    bool exists = false;
+    for (const ActionMap::Action& action : services.actions->Actions()) {
+        if (action.name == name) {
+            exists = true;
+            break;
+        }
+    }
+    if (!exists && !services.actions->AddAction(name)) {
+        return 0;
+    }
+    ActionMap::Binding binding;
+    binding.control = ActionMap::Control::PadAxis;
+    binding.code = axis;
+    binding.padSlot = padSlot;
+    binding.scale = scale;
+    binding.deadzone = deadzone;
+    return services.actions->AddBinding(name, binding) ? 1 : 0;
+}
+
+int ScriptRuntime::Impl::SaveInputOverrides() {
+    if (services.actions == nullptr || !services.inputOverridesPath) {
+        return 0;
+    }
+    const std::filesystem::path path = services.inputOverridesPath();
+    if (path.empty()) {
+        return 0;
+    }
+    std::error_code error;
+    if (path.has_parent_path()) {
+        std::filesystem::create_directories(path.parent_path(), error);
+        if (error) {
+            return 0;
+        }
+    }
+    return services.actions->SaveOverrides(path) ? 1 : 0;
+}
+
+int ScriptRuntime::Impl::LoadInputOverrides() {
+    if (services.actions == nullptr || !services.inputOverridesPath) {
+        return 0;
+    }
+    const std::filesystem::path path = services.inputOverridesPath();
+    if (path.empty()) {
+        return 0;
+    }
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error) || error) {
+        return 0;
+    }
+    return services.actions->LoadOverrides(path) ? 1 : 0;
+}
+
+void ScriptRuntime::Impl::BeginRebind(const char* name) {
+    if (name == nullptr || name[0] == '\0' || services.input == nullptr) {
+        rebindListening = false;
+        rebindAction.clear();
+        return;
+    }
+    rebindAction = name;
+    rebindBaseline = services.input->Capture();
+    rebindListening = true;
+}
+
+int ScriptRuntime::Impl::PollRebind() {
+    if (!rebindListening || services.input == nullptr || services.actions == nullptr || rebindAction.empty()) {
+        return 0;
+    }
+    const InputSnapshot snapshot = services.input->Capture();
+    if (snapshot.keys[static_cast<std::size_t>(Key::Escape)] &&
+        !rebindBaseline.keys[static_cast<std::size_t>(Key::Escape)]) {
+        CancelRebind();
+        return 0;
+    }
+
+    ActionMap::Binding binding;
+    for (const NamedKey& entry : AllKeys()) {
+        const std::size_t idx = static_cast<std::size_t>(entry.key);
+        if (idx < kKeySlotCount && snapshot.keys[idx] && !rebindBaseline.keys[idx]) {
+            binding.control = ActionMap::Control::Key;
+            binding.code = static_cast<int>(entry.key);
+            services.actions->ClearBindings(rebindAction);
+            bool exists = false;
+            for (const ActionMap::Action& action : services.actions->Actions()) {
+                if (action.name == rebindAction) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                services.actions->AddAction(rebindAction);
+            }
+            services.actions->AddBinding(rebindAction, binding);
+            CancelRebind();
+            return 1;
+        }
+    }
+    for (int slot = 0; slot < kMaxGamepads; ++slot) {
+        const GamepadSnapshot& pad = snapshot.pads[static_cast<std::size_t>(slot)];
+        const GamepadSnapshot& baseline = rebindBaseline.pads[static_cast<std::size_t>(slot)];
+        if (!pad.connected) {
+            continue;
+        }
+        for (const NamedGamepadButton& entry : AllGamepadButtons()) {
+            const std::size_t idx = static_cast<std::size_t>(entry.button);
+            if (idx < kGamepadButtonCount && pad.buttons[idx] && !baseline.buttons[idx]) {
+                binding.control = ActionMap::Control::PadButton;
+                binding.code = static_cast<int>(entry.button);
+                binding.padSlot = slot;
+                services.actions->ClearBindings(rebindAction);
+                bool exists = false;
+                for (const ActionMap::Action& action : services.actions->Actions()) {
+                    if (action.name == rebindAction) {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (!exists) {
+                    services.actions->AddAction(rebindAction);
+                }
+                services.actions->AddBinding(rebindAction, binding);
+                CancelRebind();
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+void ScriptRuntime::Impl::CancelRebind() {
+    rebindListening = false;
+    rebindAction.clear();
+    rebindBaseline = {};
+}
+
+void ScriptRuntime::Impl::SetGamepadRumble(int slot, float lowFreq, float highFreq, float durationSec) {
+    if (services.input != nullptr) {
+        services.input->SetRumble(slot, lowFreq, highFreq, durationSec);
+    }
+}
+
 void ScriptRuntime::Impl::ReadPointer(HykoPointer* out) const {
     if (out == nullptr) {
         return;

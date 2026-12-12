@@ -601,9 +601,50 @@ inline void DrawUiEditor(
         widget.color = glm::vec4(color[0], color[1], color[2], color[3]);
     }
     if (hyko::IsUiFocusable(widget.kind)) {
+        ImGui::Checkbox("Disabled", &widget.disabled);
         float hover[4] = {widget.hoverColor.r, widget.hoverColor.g, widget.hoverColor.b, widget.hoverColor.a};
         if (ImGui::ColorEdit4("Hover Color", hover, ImGuiColorEditFlags_AlphaBar)) {
             widget.hoverColor = glm::vec4(hover[0], hover[1], hover[2], hover[3]);
+        }
+        float focused[4] = {
+            widget.focusedColor.r,
+            widget.focusedColor.g,
+            widget.focusedColor.b,
+            widget.focusedColor.a};
+        if (ImGui::ColorEdit4("Focused Color", focused, ImGuiColorEditFlags_AlphaBar)) {
+            widget.focusedColor = glm::vec4(focused[0], focused[1], focused[2], focused[3]);
+        }
+        float pressed[4] = {
+            widget.pressedColor.r,
+            widget.pressedColor.g,
+            widget.pressedColor.b,
+            widget.pressedColor.a};
+        if (ImGui::ColorEdit4("Pressed Color", pressed, ImGuiColorEditFlags_AlphaBar)) {
+            widget.pressedColor = glm::vec4(pressed[0], pressed[1], pressed[2], pressed[3]);
+        }
+        float disabledColor[4] = {
+            widget.disabledColor.r,
+            widget.disabledColor.g,
+            widget.disabledColor.b,
+            widget.disabledColor.a};
+        if (ImGui::ColorEdit4("Disabled Color", disabledColor, ImGuiColorEditFlags_AlphaBar)) {
+            widget.disabledColor = glm::vec4(disabledColor[0], disabledColor[1], disabledColor[2], disabledColor[3]);
+        }
+        int navUp = static_cast<int>(widget.navUp);
+        int navDown = static_cast<int>(widget.navDown);
+        int navLeft = static_cast<int>(widget.navLeft);
+        int navRight = static_cast<int>(widget.navRight);
+        if (ImGui::DragInt("Nav Up", &navUp, 0.2f, 0, 100000)) {
+            widget.navUp = navUp > 0 ? static_cast<hyko::EntityId>(navUp) : hyko::kNullEntity;
+        }
+        if (ImGui::DragInt("Nav Down", &navDown, 0.2f, 0, 100000)) {
+            widget.navDown = navDown > 0 ? static_cast<hyko::EntityId>(navDown) : hyko::kNullEntity;
+        }
+        if (ImGui::DragInt("Nav Left", &navLeft, 0.2f, 0, 100000)) {
+            widget.navLeft = navLeft > 0 ? static_cast<hyko::EntityId>(navLeft) : hyko::kNullEntity;
+        }
+        if (ImGui::DragInt("Nav Right", &navRight, 0.2f, 0, 100000)) {
+            widget.navRight = navRight > 0 ? static_cast<hyko::EntityId>(navRight) : hyko::kNullEntity;
         }
     }
     if (widget.kind != hyko::UiWidget::Label) {
@@ -685,6 +726,8 @@ inline void DrawUiEditor(
     if (widget.kind == hyko::UiWidget::TextInput) {
         ImGui::TextUnformatted("Placeholder");
         EditText("##ui-placeholder", widget.placeholder, 128);
+        ImGui::TextUnformatted("Placeholder Loc Id");
+        EditText("##ui-placeholder-loc", widget.placeholderLocId, 128);
         ImGui::DragInt("Max Characters", &widget.maxChars, 0.2f, 0, 4096);
         widget.maxChars = std::max(widget.maxChars, 0);
     }
@@ -692,6 +735,8 @@ inline void DrawUiEditor(
         widget.kind == hyko::UiWidget::Toggle || widget.kind == hyko::UiWidget::TextInput || widget.kind == hyko::UiWidget::Slider) {
         ImGui::TextUnformatted("Text");
         EditText("##ui-text", widget.text, 128);
+        ImGui::TextUnformatted("Loc Id");
+        EditText("##ui-loc", widget.locId, 128);
         DragInputFloat("text-size", "Text size", &widget.textSize, 0.01f, 0.05f, 8.0f, "%.2f");
         if (widget.kind != hyko::UiWidget::Label) {
             float tc[4] = {widget.textColor.r, widget.textColor.g, widget.textColor.b, widget.textColor.a};

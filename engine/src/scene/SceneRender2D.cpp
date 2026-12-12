@@ -5,6 +5,7 @@
 #include "hyko/EventBus.h"
 #include "hyko/Events.h"
 #include "hyko/Font.h"
+#include "hyko/Localization.h"
 #include "hyko/Camera.h"
 #include "hyko/Frustum.h"
 #include "hyko/Mesh.h"
@@ -391,10 +392,16 @@ void Scene::DrawWorldText(
     Renderer2D& renderer,
     const ResourceManager& resources,
     const Font* fallback) const {
-    if (!entity.text || entity.text->text.empty() || entity.text->size <= 0.0f) {
+    if (!entity.text || entity.text->size <= 0.0f) {
         return;
     }
     const TextComponent& text = *entity.text;
+    const std::string display = (!text.locId.empty() && m_Localization != nullptr)
+        ? m_Localization->Get(text.locId, text.text)
+        : text.text;
+    if (display.empty()) {
+        return;
+    }
     const Font* font = resources.Get(text.font);
     if (font == nullptr) {
         font = fallback;
@@ -421,7 +428,7 @@ void Scene::DrawWorldText(
         axisY = glm::vec3(world.matrix[1]);
     }
 
-    const glm::vec2 measured = font->Measure(text.text, text.size, text.align);
+    const glm::vec2 measured = font->Measure(display, text.size, text.align);
     if (measured.x <= 0.0f && measured.y <= 0.0f) {
         return;
     }
@@ -474,7 +481,7 @@ void Scene::DrawWorldText(
     style.outlineColor = text.outlineColor;
     style.shadowOffset = text.shadowOffset;
     style.shadowColor = text.shadowColor;
-    font->Draw(renderer, text.text, origin, axisX, axisY, text.size, style, text.align);
+    font->Draw(renderer, display, origin, axisX, axisY, text.size, style, text.align);
     if (perspective) {
         renderer.SetDepthTest(false);
     }

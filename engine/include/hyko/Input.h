@@ -180,6 +180,7 @@ inline constexpr int kKeySlotCount = 349;
 inline constexpr int kMouseButtonCount = 8;
 inline constexpr int kGamepadButtonCount = 15;
 inline constexpr int kGamepadAxisCount = 6;
+inline constexpr int kMaxGamepads = 4;
 
 struct GamepadSnapshot {
     int id = -1;
@@ -189,13 +190,17 @@ struct GamepadSnapshot {
     std::array<float, kGamepadAxisCount> axes{};
 };
 
-// Keys and mouse buttons that are down, plus the first connected gamepad.
+// Keys and mouse buttons that are down, plus up to kMaxGamepads connected pads
+// ordered by ascending GLFW joystick id. Slot 0 is the primary pad.
 struct InputSnapshot {
     std::array<bool, kKeySlotCount> keys{};
     std::array<bool, kMouseButtonCount> mouse{};
-    GamepadSnapshot pad;
+    std::array<GamepadSnapshot, kMaxGamepads> pads{};
     double mouseX = 0.0;
     double mouseY = 0.0;
+
+    GamepadSnapshot& pad() { return pads[0]; }
+    const GamepadSnapshot& pad() const { return pads[0]; }
 };
 
 struct ConnectedPad {
@@ -266,6 +271,13 @@ public:
     // UTF-8 typed since the last consume, including key repeat from the char callback.
     std::string ConsumeText();
     InputSnapshot Capture() const;
+    // Connected pads in slot order (ascending GLFW id), capped at kMaxGamepads.
+    std::span<const ConnectedPad> ConnectedPads() const;
+
+    // Low/high frequency motors in [0, 1]. Duration <= 0 stops rumble for that slot.
+    // Windows uses XInput for the matching user index; other platforms are no-ops.
+    void SetRumble(int slot, float lowFreq, float highFreq, float durationSec);
+    void UpdateRumble(float deltaSeconds);
 
     // GLFW callbacks. Game code uses Capture, actions, and the event bus.
     void OnScroll(double xoffset, double yoffset);
@@ -280,6 +292,14 @@ public:
 private:
     void PublishPads(std::vector<ConnectedPad> next, EventBus* events);
     void RemoveCallbacks();
+    void ApplyRumble(int slot) const;
+    void StopRumble(int slot) const;
+
+    struct RumbleState {
+        float low = 0.0f;
+        float high = 0.0f;
+        float remaining = 0.0f;
+    };
 
     GLFWwindow* m_Window = nullptr;
     EventBus* m_Events = nullptr;
@@ -290,6 +310,8 @@ private:
     double m_LastMouseY = 0.0;
     bool m_HasMouse = false;
     std::vector<ConnectedPad> m_Pads;
+    std::array<RumbleState, kMaxGamepads> m_Rumble{};
+    double m_LastRumbleTime = -1.0;
 };
 
 }  // namespace hyko

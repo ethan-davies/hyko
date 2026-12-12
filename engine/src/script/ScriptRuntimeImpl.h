@@ -4,6 +4,7 @@
 
 #include "hyko/ActionMap.h"
 #include "hyko/AudioEngine.h"
+#include "hyko/Input.h"
 #include "hyko/Log.h"
 #include "hyko/PhysicsWorld.h"
 #include "hyko/PhysicsWorld3D.h"
@@ -589,6 +590,9 @@ struct ScriptRuntime::Impl {
     std::string asyncStatus;
     float asyncProgress = 0.0f;
     DebugDraw debugOverlay;
+    bool rebindListening = false;
+    std::string rebindAction;
+    InputSnapshot rebindBaseline{};
 
     Impl() { BuildHost(); }
     ~Impl();
@@ -691,6 +695,23 @@ struct ScriptRuntime::Impl {
     int ActionPressed(const char* name) const;
     int ActionReleased(const char* name) const;
     float ActionValue(const char* name) const;
+    int ClearActionBindings(const char* name);
+    int BindActionKey(const char* name, int key, float scale);
+    int BindActionPadButton(const char* name, int button, int padSlot, float scale);
+    int BindActionPadAxis(const char* name, int axis, int padSlot, float scale, float deadzone);
+    int SaveInputOverrides();
+    int LoadInputOverrides();
+    void BeginRebind(const char* name);
+    int PollRebind();
+    void CancelRebind();
+    void SetGamepadRumble(int slot, float lowFreq, float highFreq, float durationSec);
+    int SetLanguage(const char* language);
+    const char* Language();
+    const char* Localize(const char* id, const char* fallback);
+    void SetUiDisabled(EntityId id, int disabled);
+    int UiDisabled(EntityId id) const;
+    int SaveGameBinary(const char* slot);
+    int LoadGameBinary(const char* slot);
     void ReadPointer(HykoPointer* out) const;
     EntityId Instantiate(const char* path, const HykoVec2* position);
     std::filesystem::path ResolveAssetPath(const char* path) const;

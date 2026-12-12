@@ -814,6 +814,30 @@ struct HykoHost {
         void* object,
         const struct HykoFieldDesc* fields,
         int fieldCount) = nullptr;
+    // Input rebinding, rumble, and localization. Appended so older hosts leave these null.
+    int (*clearActionBindings)(void* user, const char* name) = nullptr;
+    int (*bindActionKey)(void* user, const char* name, int key, float scale) = nullptr;
+    int (*bindActionPadButton)(void* user, const char* name, int button, int padSlot, float scale) = nullptr;
+    int (*bindActionPadAxis)(
+        void* user,
+        const char* name,
+        int axis,
+        int padSlot,
+        float scale,
+        float deadzone) = nullptr;
+    int (*saveInputOverrides)(void* user) = nullptr;
+    int (*loadInputOverrides)(void* user) = nullptr;
+    void (*beginRebind)(void* user, const char* name) = nullptr;
+    int (*pollRebind)(void* user) = nullptr;
+    void (*cancelRebind)(void* user) = nullptr;
+    void (*setGamepadRumble)(void* user, int slot, float lowFreq, float highFreq, float durationSec) = nullptr;
+    int (*setLanguage)(void* user, const char* language) = nullptr;
+    const char* (*language)(void* user) = nullptr;
+    const char* (*localize)(void* user, const char* id, const char* fallback) = nullptr;
+    void (*setUiDisabled)(void* user, EntityId id, int disabled) = nullptr;
+    int (*uiDisabled)(void* user, EntityId id) = nullptr;
+    int (*saveGameBinary)(void* user, const char* slot) = nullptr;
+    int (*loadGameBinary)(void* user, const char* slot) = nullptr;
 };
 
 struct HykoContact2D {
@@ -1052,6 +1076,25 @@ public:
     bool IsActionReleased(std::string_view name) const;
     float ActionValue(std::string_view name) const;
     PointerState Pointer() const;
+    bool ClearActionBindings(std::string_view name) const;
+    // `key` / `button` / `axis` match GLFW / Input enum numeric values.
+    bool BindActionKey(std::string_view name, int key, float scale = 1.0f) const;
+    bool BindActionPadButton(std::string_view name, int button, int padSlot = -1, float scale = 1.0f) const;
+    bool BindActionPadAxis(
+        std::string_view name,
+        int axis,
+        int padSlot = -1,
+        float scale = 1.0f,
+        float deadzone = 0.15f) const;
+    bool SaveInputOverrides() const;
+    bool LoadInputOverrides() const;
+    void BeginRebind(std::string_view name) const;
+    bool PollRebind() const;
+    void CancelRebind() const;
+    void SetGamepadRumble(int slot, float lowFreq, float highFreq, float durationSec) const;
+    bool SetLanguage(std::string_view language) const;
+    std::string Language() const;
+    std::string Localize(std::string_view id, std::string_view fallback = {}) const;
 
     // `path` is a project asset id, such as "prefabs/player.prefab".
     EntityId Instantiate(std::string_view path, Vec2 position) const;
@@ -1098,6 +1141,8 @@ public:
 
     bool SaveGame(std::string_view slot) const;
     bool LoadGame(std::string_view slot) const;
+    bool SaveGameBinary(std::string_view slot) const;
+    bool LoadGameBinary(std::string_view slot) const;
 
     void PlaySound(std::string_view path, float volume = 1.0f) const;
     // Streams a music asset from disk. `path` is a project asset id such as "music/theme.ogg".
@@ -1214,6 +1259,8 @@ public:
     void SetUiTextColor(EntityId id, Color color) const;
     bool UiChecked(EntityId id) const;
     void SetUiChecked(EntityId id, bool checked) const;
+    void SetUiDisabled(EntityId id, bool disabled) const;
+    bool UiDisabled(EntityId id) const;
     Vec2 UiScroll(EntityId id) const;
     void SetUiScroll(EntityId id, Vec2 scroll) const;
 
@@ -2514,6 +2561,103 @@ inline float Context::ActionValue(std::string_view name) const {
     return m_Host->actionValue(m_Host->user, text.c_str());
 }
 
+inline bool Context::ClearActionBindings(std::string_view name) const {
+    if (m_Host == nullptr || m_Host->clearActionBindings == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(name);
+    return m_Host->clearActionBindings(m_Host->user, text.c_str()) != 0;
+}
+
+inline bool Context::BindActionKey(std::string_view name, int key, float scale) const {
+    if (m_Host == nullptr || m_Host->bindActionKey == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(name);
+    return m_Host->bindActionKey(m_Host->user, text.c_str(), key, scale) != 0;
+}
+
+inline bool Context::BindActionPadButton(std::string_view name, int button, int padSlot, float scale) const {
+    if (m_Host == nullptr || m_Host->bindActionPadButton == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(name);
+    return m_Host->bindActionPadButton(m_Host->user, text.c_str(), button, padSlot, scale) != 0;
+}
+
+inline bool Context::BindActionPadAxis(
+    std::string_view name,
+    int axis,
+    int padSlot,
+    float scale,
+    float deadzone) const {
+    if (m_Host == nullptr || m_Host->bindActionPadAxis == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(name);
+    return m_Host->bindActionPadAxis(m_Host->user, text.c_str(), axis, padSlot, scale, deadzone) != 0;
+}
+
+inline bool Context::SaveInputOverrides() const {
+    return m_Host != nullptr && m_Host->saveInputOverrides != nullptr &&
+        m_Host->saveInputOverrides(m_Host->user) != 0;
+}
+
+inline bool Context::LoadInputOverrides() const {
+    return m_Host != nullptr && m_Host->loadInputOverrides != nullptr &&
+        m_Host->loadInputOverrides(m_Host->user) != 0;
+}
+
+inline void Context::BeginRebind(std::string_view name) const {
+    if (m_Host == nullptr || m_Host->beginRebind == nullptr) {
+        return;
+    }
+    const std::string text = Arg(name);
+    m_Host->beginRebind(m_Host->user, text.c_str());
+}
+
+inline bool Context::PollRebind() const {
+    return m_Host != nullptr && m_Host->pollRebind != nullptr && m_Host->pollRebind(m_Host->user) != 0;
+}
+
+inline void Context::CancelRebind() const {
+    if (m_Host != nullptr && m_Host->cancelRebind != nullptr) {
+        m_Host->cancelRebind(m_Host->user);
+    }
+}
+
+inline void Context::SetGamepadRumble(int slot, float lowFreq, float highFreq, float durationSec) const {
+    if (m_Host != nullptr && m_Host->setGamepadRumble != nullptr) {
+        m_Host->setGamepadRumble(m_Host->user, slot, lowFreq, highFreq, durationSec);
+    }
+}
+
+inline bool Context::SetLanguage(std::string_view language) const {
+    if (m_Host == nullptr || m_Host->setLanguage == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(language);
+    return m_Host->setLanguage(m_Host->user, text.c_str()) != 0;
+}
+
+inline std::string Context::Language() const {
+    if (m_Host == nullptr || m_Host->language == nullptr) {
+        return {};
+    }
+    const char* value = m_Host->language(m_Host->user);
+    return value != nullptr ? std::string(value) : std::string{};
+}
+
+inline std::string Context::Localize(std::string_view id, std::string_view fallback) const {
+    if (m_Host == nullptr || m_Host->localize == nullptr) {
+        return std::string(fallback);
+    }
+    const std::string idText = Arg(id);
+    const std::string fallbackText = Arg(fallback);
+    const char* value = m_Host->localize(m_Host->user, idText.c_str(), fallbackText.c_str());
+    return value != nullptr ? std::string(value) : fallbackText;
+}
+
 inline PointerState Context::Pointer() const {
     PointerState state;
     if (m_Host == nullptr || m_Host->pointer == nullptr) {
@@ -2737,6 +2881,22 @@ inline bool Context::LoadGame(std::string_view slot) const {
     }
     const std::string text = Arg(slot);
     return m_Host->loadGame(m_Host->user, text.c_str()) != 0;
+}
+
+inline bool Context::SaveGameBinary(std::string_view slot) const {
+    if (m_Host == nullptr || m_Host->saveGameBinary == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(slot);
+    return m_Host->saveGameBinary(m_Host->user, text.c_str()) != 0;
+}
+
+inline bool Context::LoadGameBinary(std::string_view slot) const {
+    if (m_Host == nullptr || m_Host->loadGameBinary == nullptr) {
+        return false;
+    }
+    const std::string text = Arg(slot);
+    return m_Host->loadGameBinary(m_Host->user, text.c_str()) != 0;
 }
 
 inline void Context::PlaySound(std::string_view path, float volume) const {
@@ -3023,6 +3183,19 @@ inline void Context::SetUiChecked(EntityId id, bool checked) const {
     if (m_Host != nullptr && m_Host->setUiChecked != nullptr) {
         m_Host->setUiChecked(m_Host->user, id, checked ? 1 : 0);
     }
+}
+
+inline void Context::SetUiDisabled(EntityId id, bool disabled) const {
+    if (m_Host != nullptr && m_Host->setUiDisabled != nullptr) {
+        m_Host->setUiDisabled(m_Host->user, id, disabled ? 1 : 0);
+    }
+}
+
+inline bool Context::UiDisabled(EntityId id) const {
+    if (m_Host == nullptr || m_Host->uiDisabled == nullptr) {
+        return false;
+    }
+    return m_Host->uiDisabled(m_Host->user, id) != 0;
 }
 
 inline Vec2 Context::UiScroll(EntityId id) const {
