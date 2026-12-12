@@ -6,7 +6,9 @@
 #include "tools/NativeFileDialog.h"
 
 #include "hyko/AssetPath.h"
+#include "hyko/Log.h"
 #include "hyko/Mesh.h"
+#include "hyko/Navigation3D.h"
 #include "hyko/Shader.h"
 #include "hyko/SpriteAsset.h"
 #include "hyko/TilemapOps.h"
@@ -19,6 +21,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -808,6 +811,24 @@ void Editor::DrawProperties() {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::CharacterController3D);
                 }
             }
+            if (!is3D && !entity->navAgent2D && matches("Nav Agent 2D")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Nav Agent 2D")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::NavAgent2D);
+                }
+            }
+            if (is3D && !entity->navAgent3D && matches("Nav Agent 3D")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Nav Agent 3D")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::NavAgent3D);
+                }
+            }
+            if (is3D && !entity->offMeshLink3D && matches("Off Mesh Link 3D")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Off Mesh Link 3D")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::OffMeshLink3D);
+                }
+            }
             if (!entity->animator && matches("Animator")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Animator")) {
@@ -1017,6 +1038,10 @@ void Editor::DrawDebugWindow() {
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Draw 2D/3D collider & trigger wireframes, contact points, and raycasts.");
     }
+    ImGui::Checkbox("NavMesh", &m_ShowNavMesh);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Draw baked 3D NavMesh polygon edges.");
+    }
     ImGui::Checkbox("Gizmo Icons", &m_ShowGizmoIcons);
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Draw selectable billboard icons for Lights, AudioSources, and Cameras.");
@@ -1038,6 +1063,32 @@ void Editor::DrawDebugWindow() {
     ImGui::Checkbox("UI overlay", &m_ShowUiInViewport);
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Preview scene UI in the editor viewport (anchored to the game camera).");
+    }
+
+    ImGui::SeparatorText("Navigation 3D");
+    hyko::NavMeshBakeSettings bake = m_Scene.NavMeshBake();
+    DragInputFloat("nav-radius", "Agent radius", &bake.agentRadius, 0.01f, 0.05f, 5.0f, "%.2f");
+    DragInputFloat("nav-height", "Agent height", &bake.agentHeight, 0.01f, 0.1f, 10.0f, "%.2f");
+    DragInputFloat("nav-slope", "Max slope", &bake.maxSlopeDegrees, 0.2f, 1.0f, 90.0f, "%.1f");
+    DragInputFloat("nav-step", "Step height", &bake.stepHeight, 0.01f, 0.0f, 2.0f, "%.2f");
+    DragInputFloat("nav-cell", "Cell size", &bake.cellSize, 0.01f, 0.05f, 2.0f, "%.2f");
+    DragInputFloat("nav-cellh", "Cell height", &bake.cellHeight, 0.01f, 0.05f, 2.0f, "%.2f");
+    if (bake != m_Scene.NavMeshBake()) {
+        m_Scene.SetNavMeshBake(bake);
+    }
+    if (ImGui::Button("Bake NavMesh", ImVec2(-FLT_MIN, 0.0f))) {
+        std::filesystem::path scenePath = m_ScenePath;
+        if (scenePath.empty()) {
+            scenePath = std::filesystem::temp_directory_path() / "hyko_nav.hyko";
+        }
+        if (hyko::BakeNavMeshToSidecar(m_Scene, scenePath, m_Scripts.Navigation())) {
+            hyko::Info("NavMesh baked to {}", m_Scene.NavMeshBake().assetPath);
+        } else {
+            hyko::Warn("NavMesh bake failed");
+        }
+    }
+    if (!bake.assetPath.empty()) {
+        ImGui::TextWrapped("Asset: %s", bake.assetPath.c_str());
     }
 
     ImGui::End();

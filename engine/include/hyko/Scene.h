@@ -110,6 +110,9 @@ enum class ComponentType {
     Skybox,
     Camera3DController,
     Text,
+    NavAgent2D,
+    NavAgent3D,
+    OffMeshLink3D,
 };
 
 // Pointer state for the frame, filled by the editor while playing.
@@ -187,6 +190,9 @@ struct Entity {
     std::optional<Rigidbody3DComponent> rigidbody3D;
     std::optional<Joint3DComponent> joint3D;
     std::optional<CharacterController3DComponent> character3D;
+    std::optional<NavAgent2DComponent> navAgent2D;
+    std::optional<NavAgent3DComponent> navAgent3D;
+    std::optional<OffMeshLink3DComponent> offMeshLink3D;
     std::vector<ScriptComponent> scripts;
 };
 
@@ -276,6 +282,8 @@ public:
     void SetPhysics2D(const Physics2DSettings& settings) { m_Physics2D = settings; }
     const Physics3DSettings& Physics3D() const { return m_Physics3D; }
     void SetPhysics3D(const Physics3DSettings& settings) { m_Physics3D = settings; }
+    const NavMeshBakeSettings& NavMeshBake() const { return m_NavMeshBake; }
+    void SetNavMeshBake(const NavMeshBakeSettings& settings) { m_NavMeshBake = settings; }
     const Lighting2DSettings& Lighting2D() const { return m_Lighting2D; }
     void SetLighting2D(const Lighting2DSettings& settings) { m_Lighting2D = settings; }
     const PostProcessSettings& PostProcess() const { return m_PostProcess; }
@@ -494,6 +502,7 @@ private:
     std::vector<SortingLayer> m_Layers{SortingLayer{"Default"}};
     Physics2DSettings m_Physics2D;
     Physics3DSettings m_Physics3D;
+    NavMeshBakeSettings m_NavMeshBake;
     Lighting2DSettings m_Lighting2D;
     PostProcessSettings m_PostProcess;
     ScreenTransitionPlayback m_ScreenTransition;

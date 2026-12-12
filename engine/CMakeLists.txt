@@ -39,6 +39,8 @@ add_library(hyko STATIC
     src/mesh/MeshGltf.cpp
     src/mesh/MeshPrimitives.cpp
     src/mesh/MeshSkeleton.cpp
+    src/navigation/Navigation2D.cpp
+    src/navigation/Navigation3D.cpp
     src/physics/JoltUtil.cpp
     src/physics/PhysicsWorld.cpp
     src/physics/PhysicsWorld3D.cpp
@@ -74,6 +76,7 @@ add_library(hyko STATIC
     src/scene/SceneSerializer.cpp
     src/scene/SceneUi.cpp
     src/scene/SerializeAudio.cpp
+    src/scene/SerializeNavigation.cpp
     src/scene/SerializePhysics2D.cpp
     src/scene/SerializePhysics3D.cpp
     src/scene/SerializeRender.cpp
@@ -84,6 +87,7 @@ add_library(hyko STATIC
     src/script/ScriptAudio.cpp
     src/script/ScriptInstances.cpp
     src/script/ScriptLibrary.cpp
+    src/script/ScriptNavigation.cpp
     src/script/ScriptPhysics.cpp
     src/script/ScriptRuntime.cpp
     src/script/ScriptScene.cpp
@@ -112,6 +116,14 @@ target_link_libraries(hyko PUBLIC $<LINK_ONLY:Jolt>)
 if(TARGET Jolt)
     hyko_set_sanitizers(Jolt)
 endif()
+# Recast/Detour stay private like Jolt.
+target_link_libraries(hyko PRIVATE Recast Detour DetourCrowd)
+target_link_libraries(hyko PUBLIC $<LINK_ONLY:Recast> $<LINK_ONLY:Detour> $<LINK_ONLY:DetourCrowd>)
+foreach(hyko_recast_target Recast Detour DetourCrowd DetourTileCache DebugUtils)
+    if(TARGET ${hyko_recast_target})
+        hyko_set_sanitizers(${hyko_recast_target})
+    endif()
+endforeach()
 target_link_libraries(hyko PRIVATE glfw glad nlohmann_json::nlohmann_json zlibstatic)
 target_link_libraries(hyko PUBLIC hyko_miniaudio)
 if(WIN32)

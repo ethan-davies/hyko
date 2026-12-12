@@ -1200,6 +1200,74 @@ struct TilemapComponent {
     void SetTerrainAt(int x, int y, int terrainId);
 };
 
+// 2D tilemap path follower. Destination and path are runtime state (not saved).
+struct NavAgent2DComponent {
+    float speed = 4.0f;
+    float stoppingDistance = 0.1f;
+    bool allowDiagonal = true;
+    bool autoRepath = true;
+    // Null uses the first active tilemap in the scene.
+    EntityId tilemapEntity = kNullEntity;
+
+    // Runtime.
+    glm::vec2 destination{0.0f};
+    bool hasDestination = false;
+    bool pathDirty = false;
+    int waypointIndex = 0;
+    std::vector<glm::vec2> path;
+
+    bool operator==(const NavAgent2DComponent& other) const {
+        return speed == other.speed && stoppingDistance == other.stoppingDistance &&
+            allowDiagonal == other.allowDiagonal && autoRepath == other.autoRepath &&
+            tilemapEntity == other.tilemapEntity;
+    }
+};
+
+struct NavMeshBakeSettings {
+    float agentRadius = 0.3f;
+    float agentHeight = 1.8f;
+    float maxSlopeDegrees = 45.0f;
+    float stepHeight = 0.3f;
+    float cellSize = 0.3f;
+    float cellHeight = 0.2f;
+    // Relative path to the baked `.navmesh` sidecar (empty until baked).
+    std::string assetPath;
+
+    friend bool operator==(const NavMeshBakeSettings&, const NavMeshBakeSettings&) = default;
+};
+
+struct NavAgent3DComponent {
+    float speed = 3.5f;
+    float acceleration = 8.0f;
+    float radius = 0.3f;
+    float height = 1.8f;
+    float stoppingDistance = 0.15f;
+    bool crowdAvoidance = true;
+
+    // Runtime.
+    glm::vec3 destination{0.0f};
+    bool hasDestination = false;
+    int crowdIndex = -1;
+
+    bool operator==(const NavAgent3DComponent& other) const {
+        return speed == other.speed && acceleration == other.acceleration && radius == other.radius &&
+            height == other.height && stoppingDistance == other.stoppingDistance &&
+            crowdAvoidance == other.crowdAvoidance;
+    }
+};
+
+// Baked into the NavMesh as a Detour off-mesh connection.
+struct OffMeshLink3DComponent {
+    glm::vec3 startOffset{0.0f};
+    glm::vec3 endOffset{0.0f, 0.0f, 2.0f};
+    // When set, end is the world position of this entity (endOffset ignored as absolute).
+    EntityId endEntity = kNullEntity;
+    float radius = 0.3f;
+    bool bidirectional = true;
+
+    friend bool operator==(const OffMeshLink3DComponent&, const OffMeshLink3DComponent&) = default;
+};
+
 // Values a behavior exposes to the inspector. Only the active type is used.
 enum class ScriptFieldType {
     Bool,

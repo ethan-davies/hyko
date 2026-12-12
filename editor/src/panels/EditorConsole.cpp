@@ -200,6 +200,16 @@ void Editor::RegisterConsoleCVars() {
             }
         });
 
+    cvars.RegisterBool(
+        "nav.show",
+        m_ShowNavMesh,
+        "Toggle baked NavMesh polygon overlay",
+        [this](const hyko::CVarValue& val) {
+            if (const auto* b = std::get_if<bool>(&val)) {
+                m_ShowNavMesh = *b;
+            }
+        });
+
     cvars.RegisterFloat(
         "time.scale",
         1.0f,

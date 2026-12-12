@@ -268,6 +268,8 @@ set(HYKO_ENGINE_TESTS
     asset_database
     scenes_and_data_assets
     profiler_and_cvar
+    navigation2d
+    navigation3d
 )
 
 add_executable(profiler_and_cvar src/ProfilerAndCVar.cpp)
@@ -276,6 +278,20 @@ target_compile_features(profiler_and_cvar PRIVATE cxx_std_20)
 hyko_set_warnings(profiler_and_cvar)
 hyko_set_sanitizers(profiler_and_cvar)
 hyko_copy_runtime_dlls(profiler_and_cvar)
+
+add_executable(navigation2d src/Navigation2D.cpp)
+target_link_libraries(navigation2d PRIVATE hyko)
+target_compile_features(navigation2d PRIVATE cxx_std_20)
+hyko_set_warnings(navigation2d)
+hyko_set_sanitizers(navigation2d)
+hyko_copy_runtime_dlls(navigation2d)
+
+add_executable(navigation3d src/Navigation3D.cpp)
+target_link_libraries(navigation3d PRIVATE hyko)
+target_compile_features(navigation3d PRIVATE cxx_std_20)
+hyko_set_warnings(navigation3d)
+hyko_set_sanitizers(navigation3d)
+hyko_copy_runtime_dlls(navigation3d)
 
 foreach(hyko_test IN LISTS HYKO_ENGINE_TESTS)
     add_test(NAME ${hyko_test} COMMAND ${hyko_test})

@@ -6,6 +6,7 @@
 #include "hyko/AudioEngine.h"
 #include "hyko/Input.h"
 #include "hyko/Log.h"
+#include "hyko/Navigation3D.h"
 #include "hyko/PhysicsWorld.h"
 #include "hyko/PhysicsWorld3D.h"
 #include "hyko/Progress.h"
@@ -45,7 +46,8 @@
 namespace hyko {
 
 inline bool ValidComponentType(int type) {
-    return type >= HykoComponentTransform && type <= HykoComponentShape;
+    return type >= static_cast<int>(ComponentType::Transform) &&
+        type <= static_cast<int>(ComponentType::OffMeshLink3D);
 }
 
 struct FieldRecord {
@@ -554,6 +556,7 @@ struct AsyncSceneLoad {
 struct ScriptRuntime::Impl {
     HykoHost host{};
     Services services;
+    std::unique_ptr<Navigation3D> navigation3D = std::make_unique<Navigation3D>();
     std::vector<std::unique_ptr<BehaviorRecord>> behaviors;
     std::vector<std::string> names;
     std::vector<std::unique_ptr<DataAssetRecord>> dataAssets;
@@ -712,6 +715,20 @@ struct ScriptRuntime::Impl {
     int UiDisabled(EntityId id) const;
     int SaveGameBinary(const char* slot);
     int LoadGameBinary(const char* slot);
+    int FindPath2D(
+        const HykoVec2* start,
+        const HykoVec2* goal,
+        int allowDiagonal,
+        HykoVec2* out,
+        int capacity);
+    int SetNavDestination2D(EntityId id, const HykoVec2* goal);
+    void ClearNavDestination2D(EntityId id);
+    int NavAgentHasPath2D(EntityId id) const;
+    int FindPath3D(const HykoVec3* start, const HykoVec3* goal, HykoVec3* out, int capacity);
+    int SetNavDestination3D(EntityId id, const HykoVec3* goal);
+    void ClearNavDestination3D(EntityId id);
+    int NavAgentHasPath3D(EntityId id) const;
+    int BakeNavMesh3D();
     void ReadPointer(HykoPointer* out) const;
     EntityId Instantiate(const char* path, const HykoVec2* position);
     std::filesystem::path ResolveAssetPath(const char* path) const;

@@ -5,6 +5,8 @@
 #include "hyko/ActionMap.h"
 #include "hyko/AudioEngine.h"
 #include "hyko/Log.h"
+#include "hyko/Navigation2D.h"
+#include "hyko/Navigation3D.h"
 #include "hyko/SceneSerializer.h"
 #include "hyko/PhysicsWorld.h"
 #include "hyko/PhysicsWorld3D.h"
@@ -467,6 +469,23 @@ void ScriptRuntime::Impl::BuildHost() {
     host.uiDisabled = [](void* user, EntityId id) { return static_cast<Impl*>(user)->UiDisabled(id); };
     host.saveGameBinary = [](void* user, const char* slot) { return static_cast<Impl*>(user)->SaveGameBinary(slot); };
     host.loadGameBinary = [](void* user, const char* slot) { return static_cast<Impl*>(user)->LoadGameBinary(slot); };
+    host.findPath2D = [](void* user, const HykoVec2* start, const HykoVec2* goal, int allowDiagonal, HykoVec2* out, int capacity) {
+        return static_cast<Impl*>(user)->FindPath2D(start, goal, allowDiagonal, out, capacity);
+    };
+    host.setNavDestination2D = [](void* user, EntityId id, const HykoVec2* goal) {
+        return static_cast<Impl*>(user)->SetNavDestination2D(id, goal);
+    };
+    host.clearNavDestination2D = [](void* user, EntityId id) { static_cast<Impl*>(user)->ClearNavDestination2D(id); };
+    host.navAgentHasPath2D = [](void* user, EntityId id) { return static_cast<Impl*>(user)->NavAgentHasPath2D(id); };
+    host.findPath3D = [](void* user, const HykoVec3* start, const HykoVec3* goal, HykoVec3* out, int capacity) {
+        return static_cast<Impl*>(user)->FindPath3D(start, goal, out, capacity);
+    };
+    host.setNavDestination3D = [](void* user, EntityId id, const HykoVec3* goal) {
+        return static_cast<Impl*>(user)->SetNavDestination3D(id, goal);
+    };
+    host.clearNavDestination3D = [](void* user, EntityId id) { static_cast<Impl*>(user)->ClearNavDestination3D(id); };
+    host.navAgentHasPath3D = [](void* user, EntityId id) { return static_cast<Impl*>(user)->NavAgentHasPath3D(id); };
+    host.bakeNavMesh3D = [](void* user) { return static_cast<Impl*>(user)->BakeNavMesh3D(); };
 }
 
 
@@ -563,6 +582,10 @@ void ScriptRuntime::Tick(float dt) {
     }
     --m_Impl->depth;
     m_Impl->Flush();
+    UpdateNavigation2D(*m_Impl->services.scene, dt);
+    if (m_Impl->navigation3D) {
+        m_Impl->navigation3D->Update(*m_Impl->services.scene, dt);
+    }
     if (m_Impl->services.physics == nullptr) {
         m_Impl->DispatchCollisions();
     }
@@ -596,6 +619,14 @@ void ScriptRuntime::Stop() {
 
 const DebugDraw& ScriptRuntime::DebugOverlay() const {
     return m_Impl->debugOverlay;
+}
+
+Navigation3D& ScriptRuntime::Navigation() {
+    return *m_Impl->navigation3D;
+}
+
+const Navigation3D& ScriptRuntime::Navigation() const {
+    return *m_Impl->navigation3D;
 }
 
 void ScriptRuntime::Impl::FixedStepBridge(void* user, float fixedDt) {

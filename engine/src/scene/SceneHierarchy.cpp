@@ -586,6 +586,7 @@ Scene Scene::ExtractSubScene(std::string_view id) const {
     out.SetLayers(m_Layers);
     out.SetPhysics2D(m_Physics2D);
     out.SetPhysics3D(m_Physics3D);
+    out.SetNavMeshBake(m_NavMeshBake);
     out.SetLighting2D(m_Lighting2D);
     out.SetPostProcess(m_PostProcess);
     return out;

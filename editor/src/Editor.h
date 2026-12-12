@@ -219,6 +219,7 @@ private:
     void SyncEditorCamera(int width, int height);
     void DrawGizmo3D();
     void DrawColliderOverlay(const hyko::Camera& camera);
+    void DrawNavMeshOverlay(const hyko::Camera& camera);
     void DrawAnimatorLabels(const hyko::Camera& camera);
     bool MouseInViewport() const;
     bool TileEraseActive() const;
@@ -431,6 +432,7 @@ private:
     bool m_VSync = true;
     hyko::ViewMode m_ViewMode = hyko::ViewMode::Lit;
     bool m_ShowColliders = false;
+    bool m_ShowNavMesh = false;
     bool m_ShowGizmoIcons = true;
     bool m_ShowAudioVolumes = true;
     bool m_ShowSkeletons = false;

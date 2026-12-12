@@ -124,6 +124,10 @@ public:
     // Shapes submitted by scripts since the previous play tick. Drawing does not clear it.
     const DebugDraw& DebugOverlay() const;
 
+    // Owned NavMesh / crowd. Valid for the lifetime of this runtime.
+    class Navigation3D& Navigation();
+    const class Navigation3D& Navigation() const;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> m_Impl;

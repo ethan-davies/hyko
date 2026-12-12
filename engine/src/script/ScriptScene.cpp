@@ -1253,6 +1253,12 @@ int ScriptRuntime::Impl::HasComponent(EntityId id, int type) const {
         return entity->camera3D.has_value() ? 1 : 0;
     case ComponentType::Text:
         return entity->text.has_value() ? 1 : 0;
+    case ComponentType::NavAgent2D:
+        return entity->navAgent2D.has_value() ? 1 : 0;
+    case ComponentType::NavAgent3D:
+        return entity->navAgent3D.has_value() ? 1 : 0;
+    case ComponentType::OffMeshLink3D:
+        return entity->offMeshLink3D.has_value() ? 1 : 0;
     }
     return 0;
 }

@@ -1,6 +1,7 @@
 #include "Editor.h"
 
 #include "hyko/Mesh.h"
+#include "hyko/Navigation3D.h"
 
 #include <imgui.h>
 #include <ImGuizmo.h>
@@ -2134,6 +2135,15 @@ void Editor::DrawSceneGizmoIconsAndVolumes() {
     }
 
     draw->PopClipRect();
+}
+
+void Editor::DrawNavMeshOverlay(const hyko::Camera& camera) {
+    if (!m_ShowNavMesh || !m_Scripts.Navigation().HasMesh()) {
+        return;
+    }
+    hyko::DebugDraw debug;
+    m_Scripts.Navigation().DrawDebug(debug, glm::vec4(0.2f, 0.85f, 0.95f, 0.9f));
+    m_DebugRenderer.Draw(debug, camera.ViewProjection());
 }
 
 void Editor::DrawSkeletonOverlay(const hyko::Camera& camera) {

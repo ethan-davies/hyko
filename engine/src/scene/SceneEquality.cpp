@@ -177,6 +177,9 @@ bool SameEntity(const Entity& a, const Entity& b) {
         a.character3D != b.character3D) {
         return false;
     }
+    if (a.navAgent2D != b.navAgent2D || a.navAgent3D != b.navAgent3D || a.offMeshLink3D != b.offMeshLink3D) {
+        return false;
+    }
     return a.scripts == b.scripts;
 }
 
@@ -184,8 +187,8 @@ bool SameEntity(const Entity& a, const Entity& b) {
 
 bool Scene::operator==(const Scene& other) const {
     if (m_NextId != other.m_NextId || m_Entities.size() != other.m_Entities.size() || m_Layers != other.m_Layers ||
-        m_Physics2D != other.m_Physics2D || m_Physics3D != other.m_Physics3D || m_Lighting2D != other.m_Lighting2D ||
-        m_PostProcess != other.m_PostProcess) {
+        m_Physics2D != other.m_Physics2D || m_Physics3D != other.m_Physics3D || m_NavMeshBake != other.m_NavMeshBake ||
+        m_Lighting2D != other.m_Lighting2D || m_PostProcess != other.m_PostProcess) {
         return false;
     }
     for (std::size_t index = 0; index < m_Entities.size(); ++index) {

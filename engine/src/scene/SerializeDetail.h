@@ -16,6 +16,8 @@ void WriteRenderEntity(json& node, const Entity& entity, const SceneAssetLookup&
 void ReadRenderEntity(const json& node, const SceneAssetLookup& assets, int version, Entity& entity);
 void WriteAudioEntity(json& node, const Entity& entity, const SceneAssetLookup& assets);
 void ReadAudioEntity(const json& node, const SceneAssetLookup& assets, int version, Entity& entity);
+void WriteNavigationEntity(json& node, const Entity& entity, const SceneAssetLookup& assets);
+void ReadNavigationEntity(const json& node, const SceneAssetLookup& assets, int version, Entity& entity);
 const char* BodyTypeName(BodyType type);
 BodyType ReadBodyType(const json& value);
 RigidbodyComponent ReadRigidbody(const json& node);

@@ -838,6 +838,27 @@ struct HykoHost {
     int (*uiDisabled)(void* user, EntityId id) = nullptr;
     int (*saveGameBinary)(void* user, const char* slot) = nullptr;
     int (*loadGameBinary)(void* user, const char* slot) = nullptr;
+    // Navigation. Appended so older hosts leave these null.
+    int (*findPath2D)(
+        void* user,
+        const HykoVec2* start,
+        const HykoVec2* goal,
+        int allowDiagonal,
+        HykoVec2* out,
+        int capacity) = nullptr;
+    int (*setNavDestination2D)(void* user, EntityId id, const HykoVec2* goal) = nullptr;
+    void (*clearNavDestination2D)(void* user, EntityId id) = nullptr;
+    int (*navAgentHasPath2D)(void* user, EntityId id) = nullptr;
+    int (*findPath3D)(
+        void* user,
+        const HykoVec3* start,
+        const HykoVec3* goal,
+        HykoVec3* out,
+        int capacity) = nullptr;
+    int (*setNavDestination3D)(void* user, EntityId id, const HykoVec3* goal) = nullptr;
+    void (*clearNavDestination3D)(void* user, EntityId id) = nullptr;
+    int (*navAgentHasPath3D)(void* user, EntityId id) = nullptr;
+    int (*bakeNavMesh3D)(void* user) = nullptr;
 };
 
 struct HykoContact2D {
@@ -1143,6 +1164,20 @@ public:
     bool LoadGame(std::string_view slot) const;
     bool SaveGameBinary(std::string_view slot) const;
     bool LoadGameBinary(std::string_view slot) const;
+
+    // 2D tilemap pathfinding. Empty when no walkable path exists.
+    std::vector<Vec2> FindPath2D(Vec2 start, Vec2 goal, bool allowDiagonal = true) const;
+    // Sets a NavAgent2D destination on `id` (defaults to this entity).
+    bool SetNavDestination2D(Vec2 goal, EntityId id = kNullEntity) const;
+    void ClearNavDestination2D(EntityId id = kNullEntity) const;
+    bool NavAgentHasPath2D(EntityId id = kNullEntity) const;
+
+    // 3D NavMesh pathfinding. Empty when no mesh is loaded or no path exists.
+    std::vector<Vec3> FindPath3D(Vec3 start, Vec3 goal) const;
+    bool SetNavDestination3D(Vec3 goal, EntityId id = kNullEntity) const;
+    void ClearNavDestination3D(EntityId id = kNullEntity) const;
+    bool NavAgentHasPath3D(EntityId id = kNullEntity) const;
+    bool BakeNavMesh3D() const;
 
     void PlaySound(std::string_view path, float volume = 1.0f) const;
     // Streams a music asset from disk. `path` is a project asset id such as "music/theme.ogg".
@@ -2897,6 +2932,107 @@ inline bool Context::LoadGameBinary(std::string_view slot) const {
     }
     const std::string text = Arg(slot);
     return m_Host->loadGameBinary(m_Host->user, text.c_str()) != 0;
+}
+
+inline std::vector<Vec2> Context::FindPath2D(Vec2 start, Vec2 goal, bool allowDiagonal) const {
+    std::vector<Vec2> path;
+    if (m_Host == nullptr || m_Host->findPath2D == nullptr) {
+        return path;
+    }
+    HykoVec2 rawStart{start.x, start.y};
+    HykoVec2 rawGoal{goal.x, goal.y};
+    HykoVec2 buffer[256];
+    const int count = m_Host->findPath2D(
+        m_Host->user,
+        &rawStart,
+        &rawGoal,
+        allowDiagonal ? 1 : 0,
+        buffer,
+        256);
+    if (count <= 0) {
+        return path;
+    }
+    path.reserve(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        path.push_back(Vec2{buffer[i].x, buffer[i].y});
+    }
+    return path;
+}
+
+inline bool Context::SetNavDestination2D(Vec2 goal, EntityId id) const {
+    if (m_Host == nullptr || m_Host->setNavDestination2D == nullptr) {
+        return false;
+    }
+    const EntityId target = id == kNullEntity ? m_Entity : id;
+    HykoVec2 raw{goal.x, goal.y};
+    return m_Host->setNavDestination2D(m_Host->user, target, &raw) != 0;
+}
+
+inline void Context::ClearNavDestination2D(EntityId id) const {
+    if (m_Host == nullptr || m_Host->clearNavDestination2D == nullptr) {
+        return;
+    }
+    const EntityId target = id == kNullEntity ? m_Entity : id;
+    m_Host->clearNavDestination2D(m_Host->user, target);
+}
+
+inline bool Context::NavAgentHasPath2D(EntityId id) const {
+    if (m_Host == nullptr || m_Host->navAgentHasPath2D == nullptr) {
+        return false;
+    }
+    const EntityId target = id == kNullEntity ? m_Entity : id;
+    return m_Host->navAgentHasPath2D(m_Host->user, target) != 0;
+}
+
+inline std::vector<Vec3> Context::FindPath3D(Vec3 start, Vec3 goal) const {
+    std::vector<Vec3> path;
+    if (m_Host == nullptr || m_Host->findPath3D == nullptr) {
+        return path;
+    }
+    HykoVec3 rawStart{start.x, start.y, start.z};
+    HykoVec3 rawGoal{goal.x, goal.y, goal.z};
+    HykoVec3 buffer[256];
+    const int count = m_Host->findPath3D(m_Host->user, &rawStart, &rawGoal, buffer, 256);
+    if (count <= 0) {
+        return path;
+    }
+    path.reserve(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        path.push_back(Vec3{buffer[i].x, buffer[i].y, buffer[i].z});
+    }
+    return path;
+}
+
+inline bool Context::SetNavDestination3D(Vec3 goal, EntityId id) const {
+    if (m_Host == nullptr || m_Host->setNavDestination3D == nullptr) {
+        return false;
+    }
+    const EntityId target = id == kNullEntity ? m_Entity : id;
+    HykoVec3 raw{goal.x, goal.y, goal.z};
+    return m_Host->setNavDestination3D(m_Host->user, target, &raw) != 0;
+}
+
+inline void Context::ClearNavDestination3D(EntityId id) const {
+    if (m_Host == nullptr || m_Host->clearNavDestination3D == nullptr) {
+        return;
+    }
+    const EntityId target = id == kNullEntity ? m_Entity : id;
+    m_Host->clearNavDestination3D(m_Host->user, target);
+}
+
+inline bool Context::NavAgentHasPath3D(EntityId id) const {
+    if (m_Host == nullptr || m_Host->navAgentHasPath3D == nullptr) {
+        return false;
+    }
+    const EntityId target = id == kNullEntity ? m_Entity : id;
+    return m_Host->navAgentHasPath3D(m_Host->user, target) != 0;
+}
+
+inline bool Context::BakeNavMesh3D() const {
+    if (m_Host == nullptr || m_Host->bakeNavMesh3D == nullptr) {
+        return false;
+    }
+    return m_Host->bakeNavMesh3D(m_Host->user) != 0;
 }
 
 inline void Context::PlaySound(std::string_view path, float volume) const {

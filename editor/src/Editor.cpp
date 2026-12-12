@@ -465,6 +465,7 @@ void Editor::RenderScene() {
         const hyko::Font* font = DefaultFont();
         m_Scene.Render(m_Renderer, m_Resources, m_HiddenLayers, font);
         DrawColliderOverlay(m_Camera);
+        DrawNavMeshOverlay(m_Camera);
         DrawSkeletonOverlay(m_Camera);
         m_Renderer.End();
         if (m_ViewMode != hyko::ViewMode::Unlit) {
@@ -502,6 +503,7 @@ void Editor::RenderScene() {
             const hyko::Font* font = DefaultFont();
             m_Scene.Render(m_Renderer, m_Resources, m_HiddenLayers, font);
             DrawColliderOverlay(pass.camera);
+            DrawNavMeshOverlay(pass.camera);
             DrawSkeletonOverlay(pass.camera);
             DrawAnimatorLabels(pass.camera);
             m_Renderer.End();

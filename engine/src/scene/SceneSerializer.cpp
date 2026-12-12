@@ -83,6 +83,7 @@ json WriteEntity(const Entity& entity, const SceneAssetLookup& assets) {
     WriteUiEntity(node, entity, assets);
     WriteRenderEntity(node, entity, assets);
     WriteAudioEntity(node, entity, assets);
+    WriteNavigationEntity(node, entity, assets);
     return node;
 }
 
@@ -173,6 +174,7 @@ bool ReadEntity(const json& node, const SceneAssetLookup& assets, int version, E
     ReadUiEntity(node, assets, version, entity);
     ReadRenderEntity(node, assets, version, entity);
     ReadAudioEntity(node, assets, version, entity);
+    ReadNavigationEntity(node, assets, version, entity);
     ReadScripts(node, entity);
     return true;
 }
@@ -266,6 +268,18 @@ bool SaveScene(
     physics3d["gravity"] = WriteVec3(scene.Physics3D().gravity);
     physics3d["fixedDeltaTime"] = scene.Physics3D().fixedDeltaTime;
     doc["physics3d"] = std::move(physics3d);
+    json navMesh;
+    const NavMeshBakeSettings& bake = scene.NavMeshBake();
+    navMesh["agentRadius"] = bake.agentRadius;
+    navMesh["agentHeight"] = bake.agentHeight;
+    navMesh["maxSlopeDegrees"] = bake.maxSlopeDegrees;
+    navMesh["stepHeight"] = bake.stepHeight;
+    navMesh["cellSize"] = bake.cellSize;
+    navMesh["cellHeight"] = bake.cellHeight;
+    if (!bake.assetPath.empty()) {
+        navMesh["asset"] = bake.assetPath;
+    }
+    doc["navMesh"] = std::move(navMesh);
     json lighting2d;
     lighting2d["enabled"] = scene.Lighting2D().enabled;
     lighting2d["ambientColor"] = WriteVec3(scene.Lighting2D().ambientColor);
@@ -446,6 +460,30 @@ bool LoadScene(Scene& scene, const std::filesystem::path& path, const SceneAsset
             }
         }
         scene.SetPhysics3D(physics3d);
+        NavMeshBakeSettings navMesh;
+        if (doc.contains("navMesh") && doc.at("navMesh").is_object()) {
+            const json& n = doc.at("navMesh");
+            if (n.contains("agentRadius") && n.at("agentRadius").is_number()) {
+                navMesh.agentRadius = n.at("agentRadius").get<float>();
+            }
+            if (n.contains("agentHeight") && n.at("agentHeight").is_number()) {
+                navMesh.agentHeight = n.at("agentHeight").get<float>();
+            }
+            if (n.contains("maxSlopeDegrees") && n.at("maxSlopeDegrees").is_number()) {
+                navMesh.maxSlopeDegrees = n.at("maxSlopeDegrees").get<float>();
+            }
+            if (n.contains("stepHeight") && n.at("stepHeight").is_number()) {
+                navMesh.stepHeight = n.at("stepHeight").get<float>();
+            }
+            if (n.contains("cellSize") && n.at("cellSize").is_number()) {
+                navMesh.cellSize = n.at("cellSize").get<float>();
+            }
+            if (n.contains("cellHeight") && n.at("cellHeight").is_number()) {
+                navMesh.cellHeight = n.at("cellHeight").get<float>();
+            }
+            navMesh.assetPath = ReadString(n, "asset");
+        }
+        scene.SetNavMeshBake(navMesh);
         Lighting2DSettings lighting2d;
         if (doc.contains("lighting2d") && doc.at("lighting2d").is_object()) {
             const json& l = doc.at("lighting2d");

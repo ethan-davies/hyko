@@ -10,6 +10,7 @@
 #include "hyko/Localization.h"
 #include "hyko/Log.h"
 #include "hyko/Camera.h"
+#include "hyko/Navigation3D.h"
 #include "hyko/DebugRenderer.h"
 #include "hyko/Lighting2D.h"
 #include "hyko/PostProcessStack.h"
@@ -271,6 +272,8 @@ public:
             if (!hyko::LoadScene(m_Scene, m_Config.startScene, AssetLookup(), clearColor)) {
                 hyko::Error("Failed to load start scene {}", m_Config.startScene.generic_string());
                 m_Scene.Reset({}, 1);
+            } else {
+                hyko::LoadNavMeshForScene(m_Scene, m_Config.startScene, m_Scripts.Navigation());
             }
         } else {
             hyko::Warn("No start scene found in {}", m_Config.projectRoot.generic_string());

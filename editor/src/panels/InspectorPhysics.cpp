@@ -510,4 +510,60 @@ void Editor::DrawInspectorPhysics(hyko::Entity* entity) {
             }
             ImGui::PopID();
         }
+
+        if (entity->navAgent2D) {
+            ImGui::PushID("NavAgent2D");
+            const SectionMenu menu = DrawSectionHeader("Nav Agent 2D", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::NavAgent2D);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->navAgent2D = hyko::NavAgent2DComponent{};
+                }
+                hyko::NavAgent2DComponent& agent = *entity->navAgent2D;
+                DragInputFloat("speed", "Speed", &agent.speed, 0.05f, 0.0f, 50.0f, "%.2f");
+                DragInputFloat("stop", "Stopping distance", &agent.stoppingDistance, 0.01f, 0.0f, 5.0f, "%.2f");
+                ImGui::Checkbox("Allow diagonal", &agent.allowDiagonal);
+                ImGui::Checkbox("Auto repath", &agent.autoRepath);
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->navAgent3D) {
+            ImGui::PushID("NavAgent3D");
+            const SectionMenu menu = DrawSectionHeader("Nav Agent 3D", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::NavAgent3D);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->navAgent3D = hyko::NavAgent3DComponent{};
+                }
+                hyko::NavAgent3DComponent& agent = *entity->navAgent3D;
+                DragInputFloat("speed", "Speed", &agent.speed, 0.05f, 0.0f, 50.0f, "%.2f");
+                DragInputFloat("accel", "Acceleration", &agent.acceleration, 0.05f, 0.1f, 100.0f, "%.2f");
+                DragInputFloat("radius", "Radius", &agent.radius, 0.01f, 0.05f, 5.0f, "%.2f");
+                DragInputFloat("height", "Height", &agent.height, 0.01f, 0.1f, 10.0f, "%.2f");
+                DragInputFloat("stop", "Stopping distance", &agent.stoppingDistance, 0.01f, 0.0f, 5.0f, "%.2f");
+                ImGui::Checkbox("Crowd avoidance", &agent.crowdAvoidance);
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->offMeshLink3D) {
+            ImGui::PushID("OffMeshLink3D");
+            const SectionMenu menu = DrawSectionHeader("Off Mesh Link 3D", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::OffMeshLink3D);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->offMeshLink3D = hyko::OffMeshLink3DComponent{};
+                }
+                hyko::OffMeshLink3DComponent& link = *entity->offMeshLink3D;
+                ImGui::DragFloat3("Start offset", &link.startOffset.x, 0.05f);
+                ImGui::DragFloat3("End offset", &link.endOffset.x, 0.05f);
+                DragInputFloat("radius", "Radius", &link.radius, 0.01f, 0.05f, 5.0f, "%.2f");
+                ImGui::Checkbox("Bidirectional", &link.bidirectional);
+            }
+            ImGui::PopID();
+        }
 }

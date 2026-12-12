@@ -5,6 +5,7 @@
 #include "tools/NativeFileDialog.h"
 
 #include "hyko/AssetPath.h"
+#include "hyko/Navigation3D.h"
 #include "hyko/UserData.h"
 
 #include <imgui.h>
@@ -176,6 +177,7 @@ bool Editor::LoadDocument(const std::filesystem::path& path) {
     m_PaintButton = -1;
     StoreCheckpoint();
     RememberRecent(path);
+    hyko::LoadNavMeshForScene(m_Scene, path, m_Scripts.Navigation());
     hyko::Info("Opened {}", DisplayPath(path));
     return true;
 }

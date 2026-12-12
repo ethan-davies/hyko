@@ -242,6 +242,24 @@ bool Scene::AddComponent(EntityId id, ComponentType type) {
         }
         entity->text = TextComponent{};
         return true;
+    case ComponentType::NavAgent2D:
+        if (entity->navAgent2D) {
+            return false;
+        }
+        entity->navAgent2D = NavAgent2DComponent{};
+        return true;
+    case ComponentType::NavAgent3D:
+        if (entity->navAgent3D) {
+            return false;
+        }
+        entity->navAgent3D = NavAgent3DComponent{};
+        return true;
+    case ComponentType::OffMeshLink3D:
+        if (entity->offMeshLink3D) {
+            return false;
+        }
+        entity->offMeshLink3D = OffMeshLink3DComponent{};
+        return true;
     }
     return false;
 }
@@ -445,6 +463,24 @@ bool Scene::RemoveComponent(EntityId id, ComponentType type) {
             return false;
         }
         entity->text.reset();
+        return true;
+    case ComponentType::NavAgent2D:
+        if (!entity->navAgent2D) {
+            return false;
+        }
+        entity->navAgent2D.reset();
+        return true;
+    case ComponentType::NavAgent3D:
+        if (!entity->navAgent3D) {
+            return false;
+        }
+        entity->navAgent3D.reset();
+        return true;
+    case ComponentType::OffMeshLink3D:
+        if (!entity->offMeshLink3D) {
+            return false;
+        }
+        entity->offMeshLink3D.reset();
         return true;
     }
     return false;
