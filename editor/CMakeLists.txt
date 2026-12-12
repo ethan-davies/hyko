@@ -5,6 +5,7 @@ add_executable(editor
     src/assets/SpritePicker.cpp
     src/assets/UiEditor.cpp
     src/main.cpp
+    src/panels/EditorConsole.cpp
     src/panels/EditorContent.cpp
     src/panels/EditorGizmos.cpp
     src/panels/EditorHierarchy.cpp

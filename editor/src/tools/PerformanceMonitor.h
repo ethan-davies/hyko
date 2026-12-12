@@ -1,11 +1,15 @@
 #pragma once
 
+#include "hyko/GpuProfiler.h"
+#include "hyko/Profiler.h"
 #include "hyko/Renderer2D.h"
 #include "hyko/ResourceManager.h"
 #include "hyko/Scene.h"
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <vector>
 
 struct FrameProfileSample {
     float frameMs = 0.0f;
@@ -31,6 +35,10 @@ struct FrameProfileSample {
     std::uint32_t spotLights3D = 0;
     std::uint32_t shadowLights3D = 0;
     bool skyboxDrawn3D = false;
+    float gpuTotalMs = 0.0f;
+    std::uint64_t estimatedVramBytes = 0;
+    std::vector<hyko::CpuProfileSpan> cpuSpans;
+    std::vector<hyko::GpuPassTiming> gpuPasses;
 };
 
 class PerformanceMonitor {
@@ -56,6 +64,12 @@ private:
     bool m_HideEmptySceneRows = false;
     std::array<float, kHistorySize> m_FrameMs{};
     std::array<float, kHistorySize> m_Fps{};
+    std::array<float, kHistorySize> m_GpuMs{};
+    std::array<float, kHistorySize> m_HistScripts{};
+    std::array<float, kHistorySize> m_HistPhysics{};
+    std::array<float, kHistorySize> m_HistScene{};
+    std::array<float, kHistorySize> m_HistRender{};
+    std::array<float, kHistorySize> m_HistUi{};
     std::array<float, kHistorySize> m_DrawCalls{};
     std::array<float, kHistorySize> m_Quads{};
     std::array<float, kHistorySize> m_DrawCalls3D{};

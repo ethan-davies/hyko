@@ -77,6 +77,7 @@ public:
     };
 
     ResourceCounts Counts() const;
+    std::uint64_t EstimatedVramBytes() const;
 
     // Reloads loaded textures, shaders, sprites, sounds, and meshes whose files or .meta changed.
     // Polls about twice a second. A write newer than about 100ms waits so a

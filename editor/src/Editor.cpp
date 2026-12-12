@@ -46,34 +46,6 @@ void RegisterConsoleSink(const std::shared_ptr<std::vector<hyko::LogMessage>>& l
     });
 }
 
-const char* LevelLabel(hyko::LogLevel level) {
-    switch (level) {
-    case hyko::LogLevel::Trace:
-        return "trace";
-    case hyko::LogLevel::Info:
-        return "info";
-    case hyko::LogLevel::Warn:
-        return "warn";
-    case hyko::LogLevel::Error:
-        return "error";
-    }
-    return "info";
-}
-
-ImVec4 LevelColor(hyko::LogLevel level) {
-    switch (level) {
-    case hyko::LogLevel::Trace:
-        return ImVec4(0.60f, 0.60f, 0.60f, 1.0f);
-    case hyko::LogLevel::Info:
-        return ImVec4(0.90f, 0.90f, 0.90f, 1.0f);
-    case hyko::LogLevel::Warn:
-        return ImVec4(0.95f, 0.80f, 0.30f, 1.0f);
-    case hyko::LogLevel::Error:
-        return ImVec4(0.95f, 0.40f, 0.40f, 1.0f);
-    }
-    return ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
-}
-
 }  // namespace
 
 Editor::Editor(bool smoke)
@@ -111,6 +83,7 @@ Editor::Editor(bool smoke)
     StoreCheckpoint();
     InitImGui();
     BindScriptHost();
+    RegisterConsoleCVars();
     if (!m_Smoke) {
         TryRestoreProject();
     }
@@ -181,8 +154,11 @@ void Editor::Run() {
     while (true) {
         FrameProfileSample profile{};
         const auto tInputStart = Clock::now();
-        m_Window.PollEvents();
-        m_Audio.Update();
+        hyko::CpuProfiler::Global().BeginFrame();
+        {
+            HYKO_PROFILE_SCOPE("Input");
+            m_Window.PollEvents();
+            m_Audio.Update();
         // WantTextInput and the viewport rect still describe the previous frame.
         // NewFrame clears the text flag before this frame's widgets run.
         hyko::InputGate gate;
@@ -196,6 +172,7 @@ void Editor::Run() {
             gate.gamepad = true;
         }
         hyko::PumpInput(m_Window.GetInput(), m_Actions, m_Events, gate);
+        }
         profile.inputMs = elapsedMs(tInputStart, Clock::now());
         if (m_Window.ShouldClose()) {
             if (m_Smoke || m_CloseConfirmed || (!m_History.Dirty() && !m_SpriteEditor.HasUnsavedChanges())) {
@@ -354,16 +331,26 @@ void Editor::Run() {
             }
         }
         const auto tRenderStart = Clock::now();
-        RenderScene();
+        {
+            HYKO_PROFILE_SCOPE("Render Scene");
+            RenderScene();
+        }
         profile.renderMs = elapsedMs(tRenderStart, Clock::now());
 
         const auto tUiStart = Clock::now();
-        RenderUi();
+        {
+            HYKO_PROFILE_SCOPE("Editor UI");
+            RenderUi();
+        }
         profile.uiMs = elapsedMs(tUiStart, Clock::now());
 
         const auto tSwapStart = Clock::now();
-        m_Window.SwapBuffers();
+        {
+            HYKO_PROFILE_SCOPE("Swap Buffers");
+            m_Window.SwapBuffers();
+        }
         profile.swapMs = elapsedMs(tSwapStart, Clock::now());
+        hyko::CpuProfiler::Global().EndFrame();
 
         const hyko::Renderer2D::Statistics renderStats = m_Renderer.Stats();
         profile.drawCalls = renderStats.drawCalls;
@@ -381,6 +368,10 @@ void Editor::Run() {
         profile.spotLights3D = render3DStats.spotLights;
         profile.shadowLights3D = render3DStats.shadowLights;
         profile.skyboxDrawn3D = render3DStats.skyboxDrawn;
+        profile.gpuTotalMs = m_GpuProfiler.TotalGpuMs();
+        profile.gpuPasses = m_GpuProfiler.LastTimings();
+        profile.cpuSpans = hyko::CpuProfiler::Global().LastFrameSpans();
+        profile.estimatedVramBytes = m_Resources.EstimatedVramBytes();
         m_Performance.Record(profile);
 
         if (m_Smoke && ++frames >= 3) {
@@ -407,6 +398,7 @@ void Editor::RenderScene() {
         return;
     }
 
+    m_GpuProfiler.BeginFrame();
     m_Post.SceneTarget().Bind();
     glDisable(GL_SCISSOR_TEST);
     glViewport(0, 0, width, height);
@@ -424,8 +416,11 @@ void Editor::RenderScene() {
             glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
         }
         const float shaderTime = static_cast<float>(hyko::Window::GetTime());
-        m_Renderer3D.Begin(m_Camera, shaderTime);
-        m_Scene.RenderMeshes(m_Renderer3D, m_Resources);
+        {
+            HYKO_PROFILE_SCOPE("Render3D");
+            m_GpuProfiler.BeginPass("Render3D");
+            m_Renderer3D.Begin(m_Camera, shaderTime);
+            m_Scene.RenderMeshes(m_Renderer3D, m_Resources);
         if (m_HoveredEntity != hyko::kNullEntity && !IsSelected(m_HoveredEntity)) {
             m_Scene.RenderMeshOutline(
                 m_HoveredEntity,
@@ -460,6 +455,9 @@ void Editor::RenderScene() {
                 height);
         }
         m_Renderer3D.End();
+        m_GpuProfiler.EndPass();
+        }
+        m_GpuProfiler.BeginPass("Render2D");
         m_Renderer.Begin(m_Camera, true, shaderTime);
         if (m_ViewportMode == ViewportMode::View2D) {
             DrawGrid();
@@ -467,6 +465,7 @@ void Editor::RenderScene() {
         const hyko::Font* font = DefaultFont();
         m_Scene.Render(m_Renderer, m_Resources, m_HiddenLayers, font);
         DrawColliderOverlay(m_Camera);
+        DrawSkeletonOverlay(m_Camera);
         m_Renderer.End();
         if (m_ViewMode != hyko::ViewMode::Unlit) {
             m_Lighting2D.RenderAndComposite(m_Scene, m_Camera, m_Renderer, m_Resources, 0, 0, width, height);
@@ -503,6 +502,7 @@ void Editor::RenderScene() {
             const hyko::Font* font = DefaultFont();
             m_Scene.Render(m_Renderer, m_Resources, m_HiddenLayers, font);
             DrawColliderOverlay(pass.camera);
+            DrawSkeletonOverlay(pass.camera);
             DrawAnimatorLabels(pass.camera);
             m_Renderer.End();
             if (m_ViewMode != hyko::ViewMode::Unlit) {
@@ -529,10 +529,17 @@ void Editor::RenderScene() {
     }
 
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-    m_Framebuffer.Bind();
-    m_Post.Apply(m_Scene.PostProcess());
-    m_Post.DrawTransition(m_Scene.ScreenTransition());
-    m_Framebuffer.Unbind();
+    m_GpuProfiler.EndPass();
+    {
+        HYKO_PROFILE_SCOPE("PostProcess");
+        m_GpuProfiler.BeginPass("PostProcess");
+        m_Framebuffer.Bind();
+        m_Post.Apply(m_Scene.PostProcess());
+        m_Post.DrawTransition(m_Scene.ScreenTransition());
+        m_Framebuffer.Unbind();
+        m_GpuProfiler.EndPass();
+    }
+    m_GpuProfiler.EndFrame();
 }
 
 void Editor::RenderUi() {
@@ -770,32 +777,6 @@ void Editor::DrawDockspace() {
     }
 
     ImGui::DockSpace(dockspaceId, ImVec2(0.0f, 0.0f));
-    ImGui::End();
-}
-
-void Editor::DrawConsole() {
-    ImGui::Begin("Console");
-    if (ImGui::Button("Clear")) {
-        m_Lines->clear();
-    }
-    ImGui::Separator();
-
-    ImGui::BeginChild(
-        "ConsoleScroll",
-        ImVec2(0.0f, 0.0f),
-        ImGuiChildFlags_None,
-        ImGuiWindowFlags_HorizontalScrollbar);
-
-    const bool atBottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY();
-    const std::vector<hyko::LogMessage> lines = *m_Lines;
-    for (const hyko::LogMessage& line : lines) {
-        ImGui::TextColored(LevelColor(line.level), "[%s] %s", LevelLabel(line.level), line.text.c_str());
-    }
-    if (atBottom) {
-        ImGui::SetScrollHereY(1.0f);
-    }
-
-    ImGui::EndChild();
     ImGui::End();
 }
 
@@ -1167,6 +1148,9 @@ void Editor::BeginPlay() {
 void Editor::StartPlay() {
     if (m_Playing) {
         return;
+    }
+    if (m_ConsoleClearOnPlay && m_Lines) {
+        m_Lines->clear();
     }
     EndFlyCamera();
     m_Audio.StopAll();

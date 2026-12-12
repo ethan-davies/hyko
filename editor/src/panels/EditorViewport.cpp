@@ -906,6 +906,7 @@ void Editor::DrawViewport() {
                 DrawHighlight();
                 DrawCameraFrames();
                 DrawLightGizmos();
+                DrawSceneGizmoIconsAndVolumes();
                 if (m_ViewportMode == ViewportMode::View2D) {
                     DrawGizmos();
                     DrawTilePreview();

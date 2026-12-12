@@ -473,6 +473,21 @@ ResourceManager::ResourceCounts ResourceManager::Counts() const {
     return counts;
 }
 
+std::uint64_t ResourceManager::EstimatedVramBytes() const {
+    std::uint64_t total = 0;
+    m_Caches->textures.ForEach([&](TextureHandle, Texture& texture, const std::filesystem::path&, auto&, auto&) {
+        const std::uint64_t w = static_cast<std::uint64_t>(std::max(0, texture.Width()));
+        const std::uint64_t h = static_cast<std::uint64_t>(std::max(0, texture.Height()));
+        // RGBA8 + ~33% mipmap chain estimate
+        total += (w * h * 4ULL * 4ULL) / 3ULL;
+    });
+    m_Caches->meshes.ForEach([&](MeshHandle, Mesh& mesh, const std::filesystem::path&, auto&, auto&) {
+        total += static_cast<std::uint64_t>(mesh.VertexCount()) * sizeof(MeshVertex);
+        total += static_cast<std::uint64_t>(mesh.IndexCount()) * sizeof(std::uint32_t);
+    });
+    return total;
+}
+
 std::vector<SpriteHandle> ResourceManager::ReloadChanged(SpriteHandle skip) {
     using clock = std::chrono::steady_clock;
     const auto now = clock::now();

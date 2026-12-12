@@ -267,7 +267,15 @@ set(HYKO_ENGINE_TESTS
     exporter
     asset_database
     scenes_and_data_assets
+    profiler_and_cvar
 )
+
+add_executable(profiler_and_cvar src/ProfilerAndCVar.cpp)
+target_link_libraries(profiler_and_cvar PRIVATE hyko)
+target_compile_features(profiler_and_cvar PRIVATE cxx_std_20)
+hyko_set_warnings(profiler_and_cvar)
+hyko_set_sanitizers(profiler_and_cvar)
+hyko_copy_runtime_dlls(profiler_and_cvar)
 
 foreach(hyko_test IN LISTS HYKO_ENGINE_TESTS)
     add_test(NAME ${hyko_test} COMMAND ${hyko_test})

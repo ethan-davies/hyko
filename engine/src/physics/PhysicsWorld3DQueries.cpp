@@ -85,9 +85,24 @@ PhysicsWorld3D::RayHit PhysicsWorld3D::Raycast(glm::vec3 origin, glm::vec3 trans
     MaskBodyFilter filter(maskBits, PhysicsLayer3D::All, JPH::BodyID());
     const bool found = m_Impl->system.GetNarrowPhaseQuery().CastRay(ray, hit, {}, {}, filter);
     if (!found) {
+        if (m_Impl->debugRays.size() < 256) {
+            m_Impl->debugRays.push_back(DebugRay{origin, origin + translation, false, origin + translation});
+        }
         return {};
     }
-    return m_Impl->MakeRayHit(hit, ray);
+    const RayHit out = m_Impl->MakeRayHit(hit, ray);
+    if (m_Impl->debugRays.size() < 256) {
+        m_Impl->debugRays.push_back(DebugRay{origin, origin + translation, out.hit, out.point});
+    }
+    return out;
+}
+
+const std::vector<PhysicsWorld3D::DebugRay>& PhysicsWorld3D::DebugRays() const {
+    return m_Impl->debugRays;
+}
+
+void PhysicsWorld3D::ClearDebugRays() {
+    m_Impl->debugRays.clear();
 }
 
 std::vector<PhysicsWorld3D::RayHit> PhysicsWorld3D::RaycastAll(

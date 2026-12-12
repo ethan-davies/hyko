@@ -21,9 +21,11 @@ add_library(hyko STATIC
     src/core/ActionMap.cpp
     src/core/Application.cpp
     src/core/AssetPath.cpp
+    src/core/CVar.cpp
     src/core/EventBus.cpp
     src/core/Input.cpp
     src/core/Log.cpp
+    src/core/Profiler.cpp
     src/core/Progress.cpp
     src/core/UserData.cpp
     src/core/Window.cpp
@@ -48,6 +50,7 @@ add_library(hyko STATIC
     src/render/Font.cpp
     src/render/Framebuffer.cpp
     src/render/Frustum.cpp
+    src/render/GpuProfiler.cpp
     src/render/Lighting2D.cpp
     src/render/PostProcessStack.cpp
     src/render/Renderer2D.cpp

@@ -210,6 +210,12 @@ void DrawResourceBarRow(const char* label, std::size_t count, std::size_t total,
 void PerformanceMonitor::ClearHistory() {
     m_FrameMs.fill(0.0f);
     m_Fps.fill(0.0f);
+    m_GpuMs.fill(0.0f);
+    m_HistScripts.fill(0.0f);
+    m_HistPhysics.fill(0.0f);
+    m_HistScene.fill(0.0f);
+    m_HistRender.fill(0.0f);
+    m_HistUi.fill(0.0f);
     m_DrawCalls.fill(0.0f);
     m_Quads.fill(0.0f);
     m_DrawCalls3D.fill(0.0f);
@@ -226,6 +232,12 @@ void PerformanceMonitor::Record(const FrameProfileSample& sample) {
     m_Last = sample;
     m_FrameMs[m_Cursor] = sample.frameMs;
     m_Fps[m_Cursor] = sample.fps;
+    m_GpuMs[m_Cursor] = sample.gpuTotalMs;
+    m_HistScripts[m_Cursor] = sample.scriptsMs;
+    m_HistPhysics[m_Cursor] = sample.physicsMs;
+    m_HistScene[m_Cursor] = sample.sceneUpdateMs;
+    m_HistRender[m_Cursor] = sample.renderMs;
+    m_HistUi[m_Cursor] = sample.uiMs;
     m_DrawCalls[m_Cursor] = static_cast<float>(sample.drawCalls);
     m_Quads[m_Cursor] = static_cast<float>(sample.quads);
     m_DrawCalls3D[m_Cursor] = static_cast<float>(sample.drawCalls3D);
@@ -341,6 +353,98 @@ void PerformanceMonitor::DrawTimingWindow() {
     DrawPhaseBar("Render Scene", m_Last.renderMs, phaseTotal, ImVec4(0.92f, 0.42f, 0.40f, 1.0f));
     DrawPhaseBar("Editor UI", m_Last.uiMs, phaseTotal, ImVec4(0.35f, 0.82f, 0.82f, 1.0f));
     DrawPhaseBar("Swap Buffers", m_Last.swapMs, phaseTotal, ImVec4(0.62f, 0.66f, 0.72f, 1.0f));
+
+    // Stacked Frame Timeline Graph
+    ImGui::SeparatorText("Frame Timeline (Stacked Subsystems)");
+    {
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        const float graphW = std::max(120.0f, avail.x);
+        const float graphH = 88.0f;
+        const ImVec2 p0 = ImGui::GetCursorScreenPos();
+        const ImVec2 p1(p0.x + graphW, p0.y + graphH);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(p0, p1, IM_COL32(22, 24, 28, 255), 3.0f);
+        dl->AddRect(p0, p1, IM_COL32(55, 60, 70, 255), 3.0f);
+
+        const float scaleMs = std::max(33.3f, plotMaxMs);
+        if (m_Count > 0) {
+            const float barW = graphW / static_cast<float>(kHistorySize);
+            const std::size_t startIdx = m_Count < kHistorySize ? 0 : m_Cursor;
+            const ImU32 colScripts = IM_COL32(242, 184, 71, 235);
+            const ImU32 colPhysics = IM_COL32(115, 217, 115, 235);
+            const ImU32 colScene = IM_COL32(191, 140, 242, 235);
+            const ImU32 colRender = IM_COL32(235, 107, 102, 235);
+            const ImU32 colUi = IM_COL32(89, 209, 209, 235);
+            for (std::size_t i = 0; i < m_Count; ++i) {
+                const std::size_t idx = (startIdx + i) % kHistorySize;
+                const float x0 = p0.x + static_cast<float>(i) * barW;
+                const float x1 = std::max(x0 + 1.0f, x0 + barW - 0.5f);
+                float yBot = p1.y;
+                auto stackSlice = [&](float ms, ImU32 col) {
+                    if (ms <= 0.0f) {
+                        return;
+                    }
+                    const float h = (ms / scaleMs) * graphH;
+                    const float yTop = std::max(p0.y, yBot - h);
+                    dl->AddRectFilled(ImVec2(x0, yTop), ImVec2(x1, yBot), col);
+                    yBot = yTop;
+                };
+                stackSlice(m_HistScripts[idx], colScripts);
+                stackSlice(m_HistPhysics[idx], colPhysics);
+                stackSlice(m_HistScene[idx], colScene);
+                stackSlice(m_HistRender[idx], colRender);
+                stackSlice(m_HistUi[idx], colUi);
+            }
+        }
+        // 60 FPS (16.67ms) and 30 FPS (33.33ms) reference lines
+        const float y60 = p1.y - (16.67f / scaleMs) * graphH;
+        if (y60 > p0.y && y60 < p1.y) {
+            dl->AddLine(ImVec2(p0.x, y60), ImVec2(p1.x, y60), IM_COL32(100, 220, 120, 140), 1.0f);
+            dl->AddText(ImVec2(p0.x + 4.0f, y60 - 13.0f), IM_COL32(120, 230, 140, 200), "16.6ms (60 FPS)");
+        }
+        const float y30 = p1.y - (33.33f / scaleMs) * graphH;
+        if (y30 > p0.y && y30 < p1.y) {
+            dl->AddLine(ImVec2(p0.x, y30), ImVec2(p1.x, y30), IM_COL32(240, 170, 70, 140), 1.0f);
+            dl->AddText(ImVec2(p0.x + 4.0f, y30 - 13.0f), IM_COL32(245, 185, 90, 200), "33.3ms (30 FPS)");
+        }
+        ImGui::Dummy(ImVec2(graphW, graphH));
+    }
+
+    // Hierarchical CPU Scopes
+    if (!m_Last.cpuSpans.empty() && ImGui::CollapsingHeader("Hierarchical CPU Scopes", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::BeginTable("CpuScopeTree", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Scope", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Time (ms)", ImGuiTableColumnFlags_WidthFixed, 82.0f);
+            ImGui::TableSetupColumn("Frame %", ImGuiTableColumnFlags_WidthFixed, 68.0f);
+            ImGui::TableHeadersRow();
+            const float denom = std::max(0.001f, m_Last.frameMs);
+            for (const hyko::CpuProfileSpan& span : m_Last.cpuSpans) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                if (span.depth > 0) {
+                    ImGui::Indent(static_cast<float>(span.depth) * 14.0f);
+                }
+                ImGui::TextUnformatted(span.name.c_str());
+                if (span.depth > 0) {
+                    ImGui::Unindent(static_cast<float>(span.depth) * 14.0f);
+                }
+                ImGui::TableNextColumn();
+                ImGui::Text("%.3f", static_cast<double>(span.durationMs));
+                ImGui::TableNextColumn();
+                ImGui::Text("%.1f%%", static_cast<double>((span.durationMs / denom) * 100.0f));
+            }
+            ImGui::EndTable();
+        }
+    }
+
+    // OpenGL GPU Pass Timings
+    if (!m_Last.gpuPasses.empty() && ImGui::CollapsingHeader("GPU Pass Timings (GL_TIME_ELAPSED)", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::Text("Total GPU: %.2f ms", static_cast<double>(m_Last.gpuTotalMs));
+        const float gpuTotal = std::max(0.001f, m_Last.gpuTotalMs);
+        for (const hyko::GpuPassTiming& pass : m_Last.gpuPasses) {
+            DrawPhaseBar(pass.name.c_str(), pass.gpuMs, gpuTotal, ImVec4(0.38f, 0.76f, 0.96f, 1.0f));
+        }
+    }
 
     ImGui::End();
 }
@@ -856,6 +960,11 @@ void PerformanceMonitor::DrawRendererWindow(const hyko::Scene& scene, const hyko
                 counts.textures + counts.meshes + counts.sprites + counts.shaders + counts.sounds + counts.fonts;
 
             ImGui::Text("Total Loaded Assets: %zu", totalResources);
+            const double vramMb = static_cast<double>(resources.EstimatedVramBytes()) / (1024.0 * 1024.0);
+            ImGui::Text("Estimated GPU VRAM (Textures + Meshes): %.2f MB", vramMb);
+            if (m_Last.gpuTotalMs > 0.0f) {
+                ImGui::Text("GPU Frame Time: %.2f ms", static_cast<double>(m_Last.gpuTotalMs));
+            }
             ImGui::Spacing();
 
             if (ImGui::BeginTable("ResourceBreakdown", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {

@@ -596,13 +596,15 @@ bool Editor::TilemapOwnsViewport() const {
 }
 
 void Editor::ApplyViewportPick(bool clearOnMiss) {
-    hyko::EntityId picked = hyko::kNullEntity;
-    if (m_ViewportMode == ViewportMode::View3D) {
-        picked = PickEntity3D();
-    } else {
-        glm::vec2 world(0.0f);
-        if (MouseWorld(world)) {
-            picked = PickEntityAt(world);
+    hyko::EntityId picked = m_ShowGizmoIcons ? PickGizmoIcon() : hyko::kNullEntity;
+    if (picked == hyko::kNullEntity) {
+        if (m_ViewportMode == ViewportMode::View3D) {
+            picked = PickEntity3D();
+        } else {
+            glm::vec2 world(0.0f);
+            if (MouseWorld(world)) {
+                picked = PickEntityAt(world);
+            }
         }
     }
 
@@ -1794,44 +1796,389 @@ void Editor::DrawColliderOverlay(const hyko::Camera& camera) {
         return;
     }
 
-    float pixelWidth = m_ViewportMax.x - m_ViewportMin.x;
-    float pixelHeight = m_ViewportMax.y - m_ViewportMin.y;
-    if (pixelWidth <= 0.0f || pixelHeight <= 0.0f) {
-        pixelWidth = static_cast<float>(m_Framebuffer.Width());
-        pixelHeight = static_cast<float>(m_Framebuffer.Height());
-    }
-    const glm::vec2 pixel = camera.PixelsToWorld(pixelWidth, pixelHeight);
-    const float thickness = pixel.y * 2.0f;
-    if (thickness <= 0.0f) {
-        return;
-    }
-
     std::unordered_set<hyko::EntityId> overlapping;
     for (const hyko::Contact& contact : m_Scene.OverlapContacts()) {
         overlapping.insert(contact.a);
         overlapping.insert(contact.b);
     }
+    if (m_Physics) {
+        for (const hyko::PhysicsWorld::Touch& t : m_Physics->Contacts()) {
+            if (t.enter) {
+                overlapping.insert(t.a);
+                overlapping.insert(t.b);
+            }
+        }
+    }
+    if (m_Physics3D) {
+        for (const hyko::PhysicsWorld3D::Touch& t : m_Physics3D->Contacts()) {
+            if (t.enter) {
+                overlapping.insert(t.a);
+                overlapping.insert(t.b);
+            }
+        }
+    }
+
+    hyko::DebugDraw debug;
+    const glm::vec4 kSolidColor(0.25f, 0.88f, 0.42f, 0.95f);
+    const glm::vec4 kSensorColor(0.25f, 0.82f, 0.95f, 0.95f);
+    const glm::vec4 kHitColor(0.96f, 0.32f, 0.28f, 0.95f);
+    const glm::vec4 kContactColor(1.0f, 0.85f, 0.20f, 1.0f);
+    const glm::vec4 kRayHitColor(1.0f, 0.45f, 0.15f, 1.0f);
+    const glm::vec4 kRayMissColor(0.65f, 0.75f, 0.95f, 0.85f);
+
+    auto pickColor = [&](hyko::EntityId id, bool sensor) {
+        if (overlapping.contains(id)) {
+            return kHitColor;
+        }
+        return sensor ? kSensorColor : kSolidColor;
+    };
 
     for (const hyko::Entity& entity : m_Scene.Entities()) {
-        const std::optional<hyko::Aabb> bounds = m_Scene.ColliderBounds(entity.id);
-        if (!bounds) {
+        if (!entity.transform || !m_Scene.IsActiveInHierarchy(entity.id)) {
             continue;
         }
-        const bool hit = overlapping.contains(entity.id);
-        const glm::vec4 color = hit ? glm::vec4(0.95f, 0.32f, 0.28f, 0.95f) : glm::vec4(0.25f, 0.85f, 0.40f, 0.95f);
-        const float left = bounds->min.x;
-        const float right = bounds->max.x;
-        const float bottom = bounds->min.y;
-        const float top = bounds->max.y;
-        const float width = std::max(right - left, thickness);
-        const float height = std::max(top - bottom, thickness);
-        const float midX = (left + right) * 0.5f;
-        const float midY = (bottom + top) * 0.5f;
-        m_Renderer.DrawQuad(glm::vec2(left, midY), 0.0f, glm::vec2(thickness, height), color);
-        m_Renderer.DrawQuad(glm::vec2(right, midY), 0.0f, glm::vec2(thickness, height), color);
-        m_Renderer.DrawQuad(glm::vec2(midX, bottom), 0.0f, glm::vec2(width, thickness), color);
-        m_Renderer.DrawQuad(glm::vec2(midX, top), 0.0f, glm::vec2(width, thickness), color);
+        const auto wt = m_Scene.GetWorldTransform(entity.id);
+        const glm::vec3 pos = wt.position;
+        const glm::quat rot = wt.rotation;
+        const glm::vec3 scale = glm::abs(wt.scale);
+        const float rotZ = glm::eulerAngles(rot).z;
+
+        // 2D Box Collider
+        if (entity.collider) {
+            const auto& c = *entity.collider;
+            const glm::vec2 localOffset = c.offset * glm::vec2(scale.x, scale.y);
+            const float cs = std::cos(rotZ);
+            const float sn = std::sin(rotZ);
+            const glm::vec2 center(
+                pos.x + localOffset.x * cs - localOffset.y * sn,
+                pos.y + localOffset.x * sn + localOffset.y * cs);
+            const glm::vec2 half = c.halfExtents * glm::vec2(scale.x, scale.y);
+            debug.Rect(center, half, rotZ, pickColor(entity.id, c.sensor), 0.0f);
+        }
+
+        // 2D Circle Collider
+        if (entity.circleCollider) {
+            const auto& c = *entity.circleCollider;
+            const float r = c.radius * std::max(scale.x, scale.y);
+            const glm::vec3 center(pos.x + c.offset.x * scale.x, pos.y + c.offset.y * scale.y, pos.z);
+            debug.Circle(center, r, pickColor(entity.id, c.sensor), 0.0f);
+        }
+
+        // 2D Capsule Collider
+        if (entity.capsuleCollider) {
+            const auto& c = *entity.capsuleCollider;
+            const glm::vec4 color = pickColor(entity.id, c.sensor);
+            const float r = c.radius * std::max(scale.x, scale.y);
+            const float halfCyl = std::max(0.0f, (c.height * scale.y) * 0.5f - r);
+            const float cs = std::cos(rotZ);
+            const float sn = std::sin(rotZ);
+            const glm::vec2 up(-sn, cs);
+            const glm::vec2 right(cs, sn);
+            const glm::vec2 base(
+                pos.x + (c.offset.x * scale.x) * cs - (c.offset.y * scale.y) * sn,
+                pos.y + (c.offset.x * scale.x) * sn + (c.offset.y * scale.y) * cs);
+            const glm::vec2 topC = base + up * halfCyl;
+            const glm::vec2 botC = base - up * halfCyl;
+            debug.Circle(glm::vec3(topC, pos.z), r, color, 0.0f);
+            debug.Circle(glm::vec3(botC, pos.z), r, color, 0.0f);
+            debug.Line(glm::vec3(botC - right * r, pos.z), glm::vec3(topC - right * r, pos.z), color, 0.0f);
+            debug.Line(glm::vec3(botC + right * r, pos.z), glm::vec3(topC + right * r, pos.z), color, 0.0f);
+        }
+
+        // 2D Polygon Collider
+        if (entity.polygonCollider && entity.polygonCollider->points.size() >= 2) {
+            const auto& c = *entity.polygonCollider;
+            const glm::vec4 color = pickColor(entity.id, c.sensor);
+            const float cs = std::cos(rotZ);
+            const float sn = std::sin(rotZ);
+            auto toWorld = [&](const glm::vec2& p) {
+                const glm::vec2 lp = (p + c.offset) * glm::vec2(scale.x, scale.y);
+                return glm::vec3(pos.x + lp.x * cs - lp.y * sn, pos.y + lp.x * sn + lp.y * cs, pos.z);
+            };
+            for (std::size_t i = 0; i < c.points.size(); ++i) {
+                const glm::vec3 a = toWorld(c.points[i]);
+                const glm::vec3 b = toWorld(c.points[(i + 1) % c.points.size()]);
+                debug.Line(a, b, color, 0.0f);
+            }
+        }
+
+        // 3D Box Collider
+        if (entity.boxCollider3D) {
+            const auto& c = *entity.boxCollider3D;
+            const glm::vec3 center = pos + rot * (c.offset * scale);
+            debug.Box(center, c.halfExtents * scale, rot, pickColor(entity.id, c.sensor), 0.0f);
+        }
+
+        // 3D Sphere Collider
+        if (entity.sphereCollider3D) {
+            const auto& c = *entity.sphereCollider3D;
+            const glm::vec3 center = pos + rot * (c.offset * scale);
+            const float r = c.radius * std::max({scale.x, scale.y, scale.z});
+            debug.Sphere(center, r, pickColor(entity.id, c.sensor), 0.0f);
+        }
+
+        // 3D Capsule Collider
+        if (entity.capsuleCollider3D) {
+            const auto& c = *entity.capsuleCollider3D;
+            const glm::vec4 color = pickColor(entity.id, c.sensor);
+            const float r = c.radius * std::max(scale.x, scale.z);
+            const float halfCyl = std::max(0.0f, (c.height * scale.y) * 0.5f - r);
+            const glm::vec3 center = pos + rot * (c.offset * scale);
+            const glm::vec3 up = rot * glm::vec3(0.0f, 1.0f, 0.0f);
+            const glm::vec3 right = rot * glm::vec3(1.0f, 0.0f, 0.0f);
+            const glm::vec3 fwd = rot * glm::vec3(0.0f, 0.0f, 1.0f);
+            const glm::vec3 topC = center + up * halfCyl;
+            const glm::vec3 botC = center - up * halfCyl;
+            debug.Sphere(topC, r, color, 0.0f);
+            debug.Sphere(botC, r, color, 0.0f);
+            debug.Line(botC + right * r, topC + right * r, color, 0.0f);
+            debug.Line(botC - right * r, topC - right * r, color, 0.0f);
+            debug.Line(botC + fwd * r, topC + fwd * r, color, 0.0f);
+            debug.Line(botC - fwd * r, topC - fwd * r, color, 0.0f);
+        }
+
+        // 3D Convex Hull / Mesh Collider bounds
+        if (entity.convexHullCollider3D) {
+            const auto& c = *entity.convexHullCollider3D;
+            glm::vec3 minB(-0.5f), maxB(0.5f);
+            if (!c.points.empty()) {
+                minB = maxB = c.points[0];
+                for (const glm::vec3& p : c.points) {
+                    minB = glm::min(minB, p);
+                    maxB = glm::max(maxB, p);
+                }
+            }
+            const glm::vec3 localCenter = (minB + maxB) * 0.5f + c.offset;
+            const glm::vec3 half = (maxB - minB) * 0.5f * scale;
+            debug.Box(pos + rot * (localCenter * scale), half, rot, pickColor(entity.id, c.sensor), 0.0f);
+        }
+        if (entity.meshCollider3D) {
+            const auto& c = *entity.meshCollider3D;
+            hyko::MeshBounds b;
+            if (entity.mesh) {
+                if (const hyko::Mesh* m = m_Resources.Get(entity.mesh->mesh)) {
+                    b = m->Bounds();
+                } else {
+                    b = hyko::MeshData::PrimitiveBounds(entity.mesh->primitive);
+                }
+            }
+            const glm::vec3 localCenter = (b.min + b.max) * 0.5f + c.offset;
+            const glm::vec3 half = (b.max - b.min) * 0.5f * scale;
+            debug.Box(pos + rot * (localCenter * scale), half, rot, pickColor(entity.id, c.sensor), 0.0f);
+        }
     }
+
+    // 2D Contact points & normals + raycasts
+    if (m_Physics) {
+        for (const hyko::PhysicsWorld::Touch& t : m_Physics->Contacts()) {
+            const glm::vec3 p(t.point.x, t.point.y, 0.0f);
+            debug.Circle(p, 0.08f, kContactColor, 0.0f);
+            debug.Line(p, p + glm::vec3(t.normal.x, t.normal.y, 0.0f) * 0.35f, kContactColor, 0.0f);
+        }
+        for (const hyko::PhysicsWorld::DebugRay& r : m_Physics->DebugRays()) {
+            const glm::vec3 a(r.origin.x, r.origin.y, 0.0f);
+            const glm::vec3 b(r.hit ? r.hitPoint.x : r.end.x, r.hit ? r.hitPoint.y : r.end.y, 0.0f);
+            debug.Line(a, b, r.hit ? kRayHitColor : kRayMissColor, 0.0f);
+            if (r.hit) {
+                debug.Circle(b, 0.09f, kRayHitColor, 0.0f);
+            }
+        }
+    }
+
+    // 3D Contact points & normals + raycasts
+    if (m_Physics3D) {
+        for (const hyko::PhysicsWorld3D::Touch& t : m_Physics3D->Contacts()) {
+            debug.Sphere(t.point, 0.08f, kContactColor, 0.0f);
+            debug.Line(t.point, t.point + t.normal * 0.4f, kContactColor, 0.0f);
+        }
+        for (const hyko::PhysicsWorld3D::DebugRay& r : m_Physics3D->DebugRays()) {
+            const glm::vec3 b = r.hit ? r.hitPoint : r.end;
+            debug.Line(r.origin, b, r.hit ? kRayHitColor : kRayMissColor, 0.0f);
+            if (r.hit) {
+                debug.Sphere(b, 0.09f, kRayHitColor, 0.0f);
+            }
+        }
+    }
+
+    m_DebugRenderer.Draw(debug, camera.ViewProjection());
+}
+
+hyko::EntityId Editor::PickGizmoIcon() const {
+    if (!m_ShowGizmoIcons) {
+        return hyko::kNullEntity;
+    }
+    const ImVec2 mouse = ImGui::GetMousePos();
+    const glm::vec2 cursor(mouse.x, mouse.y);
+    constexpr float kPickRadius = 14.0f;
+    hyko::EntityId best = hyko::kNullEntity;
+    float bestDist2 = kPickRadius * kPickRadius;
+
+    for (const hyko::Entity& entity : m_Scene.Entities()) {
+        if (!entity.transform || !m_Scene.IsActiveInHierarchy(entity.id)) {
+            continue;
+        }
+        const bool hasIcon = entity.light2D.has_value() || entity.light3D.has_value() ||
+            entity.audioSource.has_value() || entity.camera.has_value();
+        if (!hasIcon) {
+            continue;
+        }
+        const glm::vec3 pos = m_Scene.GetWorldTransform(entity.id).position;
+        glm::vec2 screen(0.0f);
+        if (!ProjectToViewport(pos, screen)) {
+            continue;
+        }
+        const glm::vec2 d = screen - cursor;
+        const float dist2 = d.x * d.x + d.y * d.y;
+        if (dist2 <= bestDist2) {
+            bestDist2 = dist2;
+            best = entity.id;
+        }
+    }
+    return best;
+}
+
+void Editor::DrawSceneGizmoIconsAndVolumes() {
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect(
+        ImVec2(m_ViewportMin.x, m_ViewportMin.y),
+        ImVec2(m_ViewportMax.x, m_ViewportMax.y),
+        true);
+
+    auto drawProjectedCircle3D = [&](const glm::vec3& center, const glm::vec3& axisA, const glm::vec3& axisB, float radius, ImU32 color, float thickness) {
+        constexpr int kSegs = 32;
+        constexpr float kTwoPi = 6.283185307f;
+        for (int i = 0; i < kSegs; ++i) {
+            const float t0 = (static_cast<float>(i) / static_cast<float>(kSegs)) * kTwoPi;
+            const float t1 = (static_cast<float>(i + 1) / static_cast<float>(kSegs)) * kTwoPi;
+            const glm::vec3 p0 = center + (axisA * std::cos(t0) + axisB * std::sin(t0)) * radius;
+            const glm::vec3 p1 = center + (axisA * std::cos(t1) + axisB * std::sin(t1)) * radius;
+            glm::vec2 s0(0.0f), s1(0.0f);
+            if (ClipSegmentToViewport(p0, p1, s0, s1)) {
+                draw->AddLine(ImVec2(s0.x, s0.y), ImVec2(s1.x, s1.y), color, thickness);
+            }
+        }
+    };
+
+    const ImVec2 mouse = ImGui::GetMousePos();
+    const glm::vec2 cursor(mouse.x, mouse.y);
+
+    for (const hyko::Entity& entity : m_Scene.Entities()) {
+        if (!entity.transform || !m_Scene.IsActiveInHierarchy(entity.id)) {
+            continue;
+        }
+        const auto wt = m_Scene.GetWorldTransform(entity.id);
+        const glm::vec3 pos = wt.position;
+        const bool selected = IsSelected(entity.id);
+
+        // AudioSource min/max rolloff volume wireframes
+        if (m_ShowAudioVolumes && entity.audioSource && entity.audioSource->spatial && selected) {
+            const auto& audio = *entity.audioSource;
+            const ImU32 minCol = IM_COL32(90, 215, 255, 220);
+            const ImU32 maxCol = IM_COL32(90, 160, 255, 110);
+            if (m_ViewportMode == ViewportMode::View2D) {
+                drawProjectedCircle3D(pos, glm::vec3(1, 0, 0), glm::vec3(0, 1, 0), std::max(0.05f, audio.minDistance), minCol, 1.5f);
+                drawProjectedCircle3D(pos, glm::vec3(1, 0, 0), glm::vec3(0, 1, 0), std::max(audio.minDistance, audio.maxDistance), maxCol, 1.0f);
+            } else {
+                const float rMin = std::max(0.05f, audio.minDistance);
+                const float rMax = std::max(rMin, audio.maxDistance);
+                drawProjectedCircle3D(pos, glm::vec3(1, 0, 0), glm::vec3(0, 1, 0), rMin, minCol, 1.4f);
+                drawProjectedCircle3D(pos, glm::vec3(1, 0, 0), glm::vec3(0, 0, 1), rMin, minCol, 1.4f);
+                drawProjectedCircle3D(pos, glm::vec3(0, 1, 0), glm::vec3(0, 0, 1), rMin, minCol, 1.4f);
+                drawProjectedCircle3D(pos, glm::vec3(1, 0, 0), glm::vec3(0, 0, 1), rMax, maxCol, 1.0f);
+                drawProjectedCircle3D(pos, glm::vec3(1, 0, 0), glm::vec3(0, 1, 0), rMax, maxCol, 1.0f);
+            }
+        }
+
+        // Selectable billboard gizmo icons
+        if (!m_ShowGizmoIcons) {
+            continue;
+        }
+        const char* glyph = nullptr;
+        ImU32 badgeBg = IM_COL32(50, 54, 62, 215);
+        ImU32 badgeFg = IM_COL32(235, 240, 245, 255);
+        if (entity.light3D || entity.light2D) {
+            glyph = "L";
+            badgeBg = IM_COL32(220, 175, 45, 220);
+            badgeFg = IM_COL32(20, 20, 22, 255);
+        } else if (entity.audioSource) {
+            glyph = "A";
+            badgeBg = IM_COL32(65, 165, 235, 220);
+            badgeFg = IM_COL32(15, 20, 25, 255);
+        } else if (entity.camera) {
+            glyph = "C";
+            badgeBg = IM_COL32(110, 200, 130, 220);
+            badgeFg = IM_COL32(15, 25, 18, 255);
+        }
+        if (glyph == nullptr) {
+            continue;
+        }
+        glm::vec2 screen(0.0f);
+        if (!ProjectToViewport(pos, screen)) {
+            continue;
+        }
+        const glm::vec2 d = screen - cursor;
+        const bool hovered = (d.x * d.x + d.y * d.y) <= (14.0f * 14.0f);
+        const float radius = (selected || hovered) ? 12.0f : 10.0f;
+        draw->AddCircleFilled(ImVec2(screen.x, screen.y), radius, badgeBg, 18);
+        draw->AddCircle(
+            ImVec2(screen.x, screen.y),
+            radius,
+            selected ? IM_COL32(255, 255, 255, 255) : IM_COL32(20, 22, 26, 200),
+            18,
+            selected ? 2.0f : 1.2f);
+        const ImVec2 textSize = ImGui::CalcTextSize(glyph);
+        draw->AddText(
+            ImVec2(screen.x - textSize.x * 0.5f, screen.y - textSize.y * 0.5f),
+            badgeFg,
+            glyph);
+    }
+
+    draw->PopClipRect();
+}
+
+void Editor::DrawSkeletonOverlay(const hyko::Camera& camera) {
+    if (!m_ShowSkeletons) {
+        return;
+    }
+    hyko::DebugDraw debug;
+    const glm::vec4 kBoneColor(0.95f, 0.78f, 0.25f, 0.95f);
+    const glm::vec4 kJointColor(0.30f, 0.92f, 0.98f, 1.0f);
+
+    for (const hyko::Entity& entity : m_Scene.Entities()) {
+        if (!entity.mesh || !entity.transform || !m_Scene.IsActiveInHierarchy(entity.id)) {
+            continue;
+        }
+        const hyko::Mesh* mesh = m_Resources.Get(entity.mesh->mesh);
+        if (mesh == nullptr || mesh->GetSkeleton().empty()) {
+            continue;
+        }
+        const hyko::Skeleton& skel = mesh->GetSkeleton();
+        const glm::mat4 entityWorld = m_Scene.GetWorldTransform(entity.id).matrix;
+        const std::size_t n = skel.joints.size();
+        std::vector<glm::mat4> jointWorld(n, glm::mat4(1.0f));
+        for (std::size_t i = 0; i < n; ++i) {
+            const hyko::SkeletonJoint& j = skel.joints[i];
+            const glm::mat4 local =
+                glm::translate(glm::mat4(1.0f), j.translation) *
+                glm::mat4_cast(j.rotation) *
+                glm::scale(glm::mat4(1.0f), j.scale);
+            if (j.parent >= 0 && static_cast<std::size_t>(j.parent) < i) {
+                jointWorld[i] = jointWorld[static_cast<std::size_t>(j.parent)] * local;
+            } else {
+                jointWorld[i] = j.ancestorWorld * local;
+            }
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            const glm::vec3 p = glm::vec3(entityWorld * jointWorld[i][3]);
+            debug.Sphere(p, 0.04f, kJointColor, 0.0f);
+            const int parent = skel.joints[i].parent;
+            if (parent >= 0 && static_cast<std::size_t>(parent) < n) {
+                const glm::vec3 pp = glm::vec3(entityWorld * jointWorld[static_cast<std::size_t>(parent)][3]);
+                debug.Line(pp, p, kBoneColor, 0.0f);
+            }
+        }
+    }
+    m_DebugRenderer.Draw(debug, camera.ViewProjection());
 }
 
 hyko::EntityId Editor::PickEntity3D() const {

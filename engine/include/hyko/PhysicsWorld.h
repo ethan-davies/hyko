@@ -35,6 +35,13 @@ public:
         float fraction = 1.0f;
     };
 
+    struct DebugRay {
+        glm::vec2 origin{0.0f, 0.0f};
+        glm::vec2 end{0.0f, 0.0f};
+        bool hit = false;
+        glm::vec2 hitPoint{0.0f, 0.0f};
+    };
+
     PhysicsWorld();
     ~PhysicsWorld();
 
@@ -60,6 +67,8 @@ public:
         FixedStepCallback beforeStep = nullptr,
         void* user = nullptr);
     const std::vector<Touch>& Contacts() const;
+    const std::vector<DebugRay>& DebugRays() const;
+    void ClearDebugRays();
 
     void SetGravity(glm::vec2 gravity);
     glm::vec2 Gravity() const;

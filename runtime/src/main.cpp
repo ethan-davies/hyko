@@ -5,6 +5,7 @@
 #include "hyko/AssetPack.h"
 #include "hyko/AssetPath.h"
 #include "hyko/AudioEngine.h"
+#include "hyko/CVar.h"
 #include "hyko/Font.h"
 #include "hyko/Log.h"
 #include "hyko/Camera.h"
@@ -53,6 +54,11 @@ struct RuntimeConfig {
     hyko::DisplayMode displayMode = hyko::DisplayMode::Windowed;
     std::string icon;
     bool smoke = false;
+#if !defined(NDEBUG)
+    bool devConsole = true;
+#else
+    bool devConsole = false;
+#endif
 };
 
 std::filesystem::path ResolveRelative(const std::filesystem::path& root, const std::string& stored) {
@@ -253,6 +259,16 @@ public:
             hyko::Warn("Scene has no primary camera; falling back to default camera at origin");
         }
 
+        RegisterRuntimeCVars();
+        if (m_Config.devConsole) {
+            hyko::AddLogSink([this](const hyko::LogMessage& msg) {
+                m_DevLog.push_back(msg.text);
+                if (m_DevLog.size() > 12) {
+                    m_DevLog.erase(m_DevLog.begin());
+                }
+            });
+        }
+
         m_Scripts.Start();
     }
 
@@ -263,6 +279,9 @@ public:
 
 protected:
     void OnUpdate(float dt) override {
+        if (m_Config.devConsole) {
+            UpdateDevConsole();
+        }
         m_Scene.SetPoseInterpolation(-1.0f, -1.0f);
         m_Scene.AdvanceScreenTransition(dt);
         m_Audio.Update();
@@ -332,13 +351,21 @@ protected:
         glEnable(GL_SCISSOR_TEST);
         bool resetStats = true;
         const float shaderTime = static_cast<float>(hyko::Window::GetTime());
+        const bool wireframe = m_Wireframe;
+        m_Renderer3D.SetViewMode(wireframe ? hyko::ViewMode::Wireframe : hyko::ViewMode::Lit);
         for (const hyko::CameraPass& pass : passes) {
             glViewport(pass.x, pass.y, pass.width, pass.height);
             glScissor(pass.x, pass.y, pass.width, pass.height);
             glClear(GL_DEPTH_BUFFER_BIT);
+            if (wireframe) {
+                glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+            }
             m_Renderer3D.Begin(pass.camera, shaderTime);
             m_Scene.RenderMeshes(m_Renderer3D, m_Resources);
             m_Renderer3D.End();
+            if (wireframe) {
+                glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+            }
             m_Renderer.Begin(pass.camera, resetStats, shaderTime);
             resetStats = false;
             const hyko::Font* font = m_Resources.Get(m_Font);
@@ -367,6 +394,9 @@ protected:
         glViewport(0, 0, fbW, fbH);
         m_Post.Apply(m_Scene.PostProcess());
         m_Post.DrawTransition(m_Scene.ScreenTransition());
+        if (m_Config.devConsole && m_DevConsoleOpen) {
+            DrawDevConsole(fbW, fbH, shaderTime);
+        }
 
         if (m_Config.smoke) {
             ++m_Frames;
@@ -568,6 +598,143 @@ private:
         return pointer;
     }
 
+    void RegisterRuntimeCVars() {
+        auto& cvars = hyko::CVarRegistry::Global();
+        cvars.RegisterBool("r.wireframe", false, "Toggle wireframe rendering", [this](const hyko::CVarValue& val) {
+            if (const auto* b = std::get_if<bool>(&val)) {
+                m_Wireframe = *b;
+            }
+        });
+        cvars.RegisterBool("phys.debug", false, "Toggle physics debug overlay", [this](const hyko::CVarValue& val) {
+            if (const auto* b = std::get_if<bool>(&val)) {
+                m_PhysDebug = *b;
+            }
+        });
+        cvars.RegisterFloat("time.scale", 1.0f, "Global time scale", [this](const hyko::CVarValue& val) {
+            if (const auto* f = std::get_if<float>(&val)) {
+                m_Scripts.SetTimeScale(std::max(0.0f, *f));
+            }
+        });
+        cvars.RegisterCommand(
+            "scene.load",
+            "Load a scene file: scene.load <path>",
+            [this](std::span<const std::string_view> args) -> std::string {
+                if (args.empty()) {
+                    return "Usage: scene.load <path>";
+                }
+                const std::filesystem::path target = ResolveAsset(args[0]);
+                glm::vec4 clearColor = m_ClearColor;
+                if (hyko::LoadScene(m_Scene, target, AssetLookup(), clearColor)) {
+                    m_ClearColor = clearColor;
+                    SetClearColor(clearColor.r, clearColor.g, clearColor.b, clearColor.a);
+                    return "Loaded scene: " + target.generic_string();
+                }
+                return "Failed to load scene: " + target.generic_string();
+            });
+        cvars.RegisterCommand(
+            "help",
+            "List commands and CVars",
+            [](std::span<const std::string_view>) -> std::string {
+                auto& reg = hyko::CVarRegistry::Global();
+                std::string out = "Commands: ";
+                for (const auto& [name, _] : reg.ListCommands()) {
+                    out += name + " ";
+                }
+                out += "| CVars: ";
+                for (const auto& v : reg.ListVars()) {
+                    out += v.name + " ";
+                }
+                return out;
+            });
+    }
+
+    void UpdateDevConsole() {
+        hyko::Input& input = GetWindow().GetInput();
+        const bool graveDown = input.IsKeyPressed(hyko::Key::GraveAccent);
+        if (graveDown && !m_DevGraveWasDown) {
+            m_DevConsoleOpen = !m_DevConsoleOpen;
+            (void)input.ConsumeText();
+        }
+        m_DevGraveWasDown = graveDown;
+        if (!m_DevConsoleOpen) {
+            return;
+        }
+        const std::string typed = input.ConsumeText();
+        for (char c : typed) {
+            if (c != '`' && c != '~' && c >= 32 && c < 127) {
+                m_DevInput.push_back(c);
+            }
+        }
+        const bool backspaceDown = input.IsKeyPressed(hyko::Key::Backspace);
+        if (backspaceDown && !m_DevBackspaceWasDown && !m_DevInput.empty()) {
+            m_DevInput.pop_back();
+        }
+        m_DevBackspaceWasDown = backspaceDown;
+
+        const bool tabDown = input.IsKeyPressed(hyko::Key::Tab);
+        if (tabDown && !m_DevTabWasDown && !m_DevInput.empty()) {
+            const auto matches = hyko::CVarRegistry::Global().Complete(m_DevInput);
+            if (!matches.empty()) {
+                m_DevInput = matches[0] + " ";
+            }
+        }
+        m_DevTabWasDown = tabDown;
+
+        const bool enterDown = input.IsKeyPressed(hyko::Key::Enter);
+        if (enterDown && !m_DevEnterWasDown && !m_DevInput.empty()) {
+            const std::string cmd = m_DevInput;
+            m_DevInput.clear();
+            hyko::Info("> {}", cmd);
+            const auto res = hyko::CVarRegistry::Global().Execute(cmd);
+            if (!res.output.empty()) {
+                if (res.ok) {
+                    hyko::Info("{}", res.output);
+                } else {
+                    hyko::Error("{}", res.output);
+                }
+            }
+        }
+        m_DevEnterWasDown = enterDown;
+    }
+
+    void DrawDevConsole(int fbW, int fbH, float shaderTime) {
+        const hyko::Font* font = m_Resources.Get(m_Font);
+        if (font == nullptr || fbW <= 0 || fbH <= 0) {
+            return;
+        }
+        hyko::Camera overlayCam;
+        overlayCam.SetOrthographicSize(static_cast<float>(fbH) * 0.5f);
+        overlayCam.SetViewport(fbW, fbH);
+        overlayCam.SetPosition(glm::vec2(static_cast<float>(fbW) * 0.5f, static_cast<float>(fbH) * 0.5f));
+
+        const float panelH = std::min(static_cast<float>(fbH) * 0.45f, 260.0f);
+        const float topY = static_cast<float>(fbH);
+        const float bottomY = topY - panelH;
+        m_Renderer.Begin(overlayCam, false, shaderTime);
+        m_Renderer.DrawQuad(
+            glm::vec2(static_cast<float>(fbW) * 0.5f, topY - panelH * 0.5f),
+            0.0f,
+            glm::vec2(static_cast<float>(fbW), panelH),
+            glm::vec4(0.06f, 0.07f, 0.09f, 0.88f));
+        m_Renderer.DrawQuad(
+            glm::vec2(static_cast<float>(fbW) * 0.5f, bottomY + 14.0f),
+            0.0f,
+            glm::vec2(static_cast<float>(fbW) - 16.0f, 24.0f),
+            glm::vec4(0.12f, 0.14f, 0.18f, 0.95f));
+
+        float y = topY - 20.0f;
+        for (const std::string& line : m_DevLog) {
+            if (y < bottomY + 34.0f) {
+                break;
+            }
+            font->Draw(m_Renderer, line, glm::vec2(12.0f, y), 14.0f, glm::vec4(0.85f, 0.90f, 0.95f, 1.0f));
+            y -= 17.0f;
+        }
+        const std::string prompt = "> " + m_DevInput + "_";
+        font->Draw(m_Renderer, prompt, glm::vec2(14.0f, bottomY + 8.0f), 15.0f, glm::vec4(0.45f, 0.90f, 0.60f, 1.0f));
+        m_Renderer.End();
+    }
+
     RuntimeConfig m_Config;
     hyko::ResourceManager m_Resources;
     hyko::AssetDatabase m_AssetDb;
@@ -588,6 +755,15 @@ private:
     int m_Frames = 0;
     bool m_HasPointer = false;
     glm::vec2 m_LastPointer{0.0f, 0.0f};
+    bool m_Wireframe = false;
+    bool m_PhysDebug = false;
+    bool m_DevConsoleOpen = false;
+    bool m_DevGraveWasDown = false;
+    bool m_DevBackspaceWasDown = false;
+    bool m_DevTabWasDown = false;
+    bool m_DevEnterWasDown = false;
+    std::string m_DevInput;
+    std::vector<std::string> m_DevLog;
 };
 
 }  // namespace
@@ -598,6 +774,8 @@ int main(int argc, char** argv) {
         const std::string_view arg(argv[i]);
         if (arg == "--smoke") {
             config.smoke = true;
+        } else if (arg == "--dev-console") {
+            config.devConsole = true;
         } else if (arg == "--project" && i + 1 < argc) {
             config.projectRoot = std::filesystem::path(argv[++i]);
         }

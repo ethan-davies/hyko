@@ -129,6 +129,9 @@ PhysicsWorld::RayHit PhysicsWorld::Raycast(
         b2Vec2{translation.x, translation.y},
         filter);
     if (!result.hit) {
+        if (m_Impl->debugRays.size() < 256) {
+            m_Impl->debugRays.push_back(DebugRay{origin, origin + translation, false, origin + translation});
+        }
         return hit;
     }
     hit.hit = true;
@@ -136,7 +139,18 @@ PhysicsWorld::RayHit PhysicsWorld::Raycast(
     hit.point = glm::vec2(result.point.x, result.point.y);
     hit.normal = glm::vec2(result.normal.x, result.normal.y);
     hit.fraction = result.fraction;
+    if (m_Impl->debugRays.size() < 256) {
+        m_Impl->debugRays.push_back(DebugRay{origin, origin + translation, true, hit.point});
+    }
     return hit;
+}
+
+const std::vector<PhysicsWorld::DebugRay>& PhysicsWorld::DebugRays() const {
+    return m_Impl->debugRays;
+}
+
+void PhysicsWorld::ClearDebugRays() {
+    m_Impl->debugRays.clear();
 }
 
 std::vector<PhysicsWorld::RayHit> PhysicsWorld::RaycastAll(

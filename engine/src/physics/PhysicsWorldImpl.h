@@ -159,6 +159,7 @@ struct PhysicsWorld::Impl {
     std::vector<Record> records;
     std::vector<JointRecord> joints;
     std::vector<Touch> contacts;
+    mutable std::vector<DebugRay> debugRays;
     std::unordered_map<EntityId, glm::vec2> velocities;
     std::unordered_map<EntityId, glm::vec2> forces;
     std::unordered_map<EntityId, glm::vec2> impulses;

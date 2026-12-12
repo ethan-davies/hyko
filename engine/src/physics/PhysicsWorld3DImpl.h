@@ -98,6 +98,7 @@ struct PhysicsWorld3D::Impl {
     std::vector<JointRecord> joints;
     std::vector<CharacterRecord> characters;
     std::vector<Touch> contacts;
+    mutable std::vector<DebugRay> debugRays;
     std::unordered_map<JPH::uint32, EntityId> bodyEntities;
     std::unordered_set<BodyPairKey, BodyPairHash> ignored;
     std::unordered_map<EntityId, glm::vec3> velocities;

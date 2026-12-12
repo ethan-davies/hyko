@@ -1015,7 +1015,19 @@ void Editor::DrawDebugWindow() {
     ImGui::SeparatorText("Overlays");
     ImGui::Checkbox("Colliders", &m_ShowColliders);
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Draw a green box around each collider. Overlapping boxes turn red.");
+        ImGui::SetTooltip("Draw 2D/3D collider & trigger wireframes, contact points, and raycasts.");
+    }
+    ImGui::Checkbox("Gizmo Icons", &m_ShowGizmoIcons);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Draw selectable billboard icons for Lights, AudioSources, and Cameras.");
+    }
+    ImGui::Checkbox("Audio Volumes", &m_ShowAudioVolumes);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Draw min/max rolloff spheres/circles for spatial AudioSource components.");
+    }
+    ImGui::Checkbox("3D Bone Skeletons", &m_ShowSkeletons);
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Draw bone hierarchy and joint markers for skinned 3D meshes.");
     }
     if (m_ViewportMode == ViewportMode::View2D) {
         ImGui::Checkbox("Animator states", &m_ShowAnimatorStates);

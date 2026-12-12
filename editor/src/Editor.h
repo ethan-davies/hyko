@@ -21,6 +21,7 @@
 #include "hyko/EventBus.h"
 #include "hyko/Font.h"
 #include "hyko/Framebuffer.h"
+#include "hyko/GpuProfiler.h"
 #include "hyko/Log.h"
 #include "hyko/PhysicsWorld.h"
 #include "hyko/PhysicsWorld3D.h"
@@ -182,6 +183,9 @@ private:
     void DrawHighlight();
     void DrawCameraFrames();
     void DrawLightGizmos();
+    void DrawSceneGizmoIconsAndVolumes();
+    void DrawSkeletonOverlay(const hyko::Camera& camera);
+    hyko::EntityId PickGizmoIcon() const;
     void DrawGizmos();
     void DrawHierarchy();
     void DrawHierarchyNode(hyko::EntityId id);
@@ -208,6 +212,7 @@ private:
     void DrawFramePalette(hyko::SpriteHandle asset, int& selected);
     void DrawContentBrowser();
     void DrawConsole();
+    void RegisterConsoleCVars();
     void DrawGrid();
     void DrawGroundGrid();
     void SyncEditorCamera(int width, int height);
@@ -305,6 +310,7 @@ private:
     hyko::Renderer3D m_Renderer3D;
     hyko::Lighting2D m_Lighting2D;
     hyko::DebugRenderer m_DebugRenderer;
+    hyko::GpuProfiler m_GpuProfiler;
     hyko::PostProcessStack m_Post;
     hyko::Scene m_Scene;
     hyko::ScriptRuntime m_Scripts;
@@ -423,6 +429,9 @@ private:
     bool m_VSync = true;
     hyko::ViewMode m_ViewMode = hyko::ViewMode::Lit;
     bool m_ShowColliders = false;
+    bool m_ShowGizmoIcons = true;
+    bool m_ShowAudioVolumes = true;
+    bool m_ShowSkeletons = false;
     bool m_ShowAnimatorStates = true;
     bool m_ShowUiInViewport = true;
     bool m_LiveParticles = false;
@@ -497,4 +506,16 @@ private:
     float m_ScriptPoll = 0.0f;
     hyko::Subscription m_WindowFocusSub;
     bool m_SavePrefab = false;
+    bool m_ConsoleShowTrace = true;
+    bool m_ConsoleShowInfo = true;
+    bool m_ConsoleShowWarn = true;
+    bool m_ConsoleShowError = true;
+    bool m_ConsoleCollapse = false;
+    bool m_ConsoleTimestamps = true;
+    bool m_ConsoleClearOnPlay = true;
+    bool m_ConsoleAutoScroll = true;
+    char m_ConsoleFilter[128] = {};
+    char m_ConsoleCommand[256] = {};
+    std::vector<std::string> m_ConsoleHistory;
+    int m_ConsoleHistoryIndex = -1;
 };
