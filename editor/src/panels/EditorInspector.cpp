@@ -829,6 +829,18 @@ void Editor::DrawProperties() {
                     m_Scene.AddComponent(entity->id, hyko::ComponentType::OffMeshLink3D);
                 }
             }
+            if (is3D && !entity->twoBoneIk && matches("Two Bone IK")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Two Bone IK")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::TwoBoneIk);
+                }
+            }
+            if (is3D && !entity->lookAtIk && matches("Look At IK")) {
+                builtinListed = true;
+                if (ImGui::MenuItem("Look At IK")) {
+                    m_Scene.AddComponent(entity->id, hyko::ComponentType::LookAtIk);
+                }
+            }
             if (!entity->animator && matches("Animator")) {
                 builtinListed = true;
                 if (ImGui::MenuItem("Animator")) {

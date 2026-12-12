@@ -541,6 +541,22 @@ struct HykoHost {
     int (*getBool)(void* user, EntityId id, const char* name) = nullptr;
     float (*getFloat)(void* user, EntityId id, const char* name) = nullptr;
     const char* (*animatorState)(void* user, EntityId id) = nullptr;
+    void (*setApplyRootMotion)(void* user, EntityId id, int enabled) = nullptr;
+    int (*getApplyRootMotion)(void* user, EntityId id) = nullptr;
+    int (*rootMotionDelta)(void* user, EntityId id, HykoVec3* out) = nullptr;
+    int (*rootMotionRotation)(void* user, EntityId id, HykoQuat* out) = nullptr;
+    void (*setTwoBoneIkTarget)(
+        void* user,
+        EntityId id,
+        EntityId targetEntity,
+        const HykoVec3* targetPosition,
+        float weight) = nullptr;
+    void (*setLookAtIkTarget)(
+        void* user,
+        EntityId id,
+        EntityId targetEntity,
+        const HykoVec3* targetPosition,
+        float weight) = nullptr;
     void (*setVelocity)(void* user, EntityId id, const HykoVec2* value) = nullptr;
     int (*getVelocity)(void* user, EntityId id, HykoVec2* out) = nullptr;
     void (*raycast)(void* user, const HykoVec2* origin, const HykoVec2* translation, HykoRayHit* out) = nullptr;
@@ -1208,6 +1224,12 @@ public:
     bool GetBool(EntityId id, std::string_view name) const;
     float GetFloat(EntityId id, std::string_view name) const;
     std::string AnimatorState(EntityId id) const;
+    void SetApplyRootMotion(EntityId id, bool enabled) const;
+    bool GetApplyRootMotion(EntityId id) const;
+    Vec3 RootMotionDelta(EntityId id) const;
+    Quat RootMotionRotation(EntityId id) const;
+    void SetTwoBoneIkTarget(EntityId id, EntityId targetEntity, Vec3 targetPosition, float weight = 1.0f) const;
+    void SetLookAtIkTarget(EntityId id, EntityId targetEntity, Vec3 targetPosition, float weight = 1.0f) const;
 
     // Explicit 2D and 3D physics namespaces.
     Physics2DContext Physics2D() const { return Physics2DContext(m_Host); }
@@ -3193,6 +3215,52 @@ inline std::string Context::AnimatorState(EntityId id) const {
     }
     const char* value = m_Host->animatorState(m_Host->user, id);
     return value != nullptr ? std::string(value) : std::string();
+}
+
+inline void Context::SetApplyRootMotion(EntityId id, bool enabled) const {
+    if (m_Host == nullptr || m_Host->setApplyRootMotion == nullptr) {
+        return;
+    }
+    m_Host->setApplyRootMotion(m_Host->user, id, enabled ? 1 : 0);
+}
+
+inline bool Context::GetApplyRootMotion(EntityId id) const {
+    if (m_Host == nullptr || m_Host->getApplyRootMotion == nullptr) {
+        return false;
+    }
+    return m_Host->getApplyRootMotion(m_Host->user, id) != 0;
+}
+
+inline Vec3 Context::RootMotionDelta(EntityId id) const {
+    HykoVec3 out{0.0f, 0.0f, 0.0f};
+    if (m_Host != nullptr && m_Host->rootMotionDelta != nullptr) {
+        m_Host->rootMotionDelta(m_Host->user, id, &out);
+    }
+    return Vec3{out.x, out.y, out.z};
+}
+
+inline Quat Context::RootMotionRotation(EntityId id) const {
+    HykoQuat out{1.0f, 0.0f, 0.0f, 0.0f};
+    if (m_Host != nullptr && m_Host->rootMotionRotation != nullptr) {
+        m_Host->rootMotionRotation(m_Host->user, id, &out);
+    }
+    return Quat{out.w, out.x, out.y, out.z};
+}
+
+inline void Context::SetTwoBoneIkTarget(EntityId id, EntityId targetEntity, Vec3 targetPosition, float weight) const {
+    if (m_Host == nullptr || m_Host->setTwoBoneIkTarget == nullptr) {
+        return;
+    }
+    const HykoVec3 position{targetPosition.x, targetPosition.y, targetPosition.z};
+    m_Host->setTwoBoneIkTarget(m_Host->user, id, targetEntity, &position, weight);
+}
+
+inline void Context::SetLookAtIkTarget(EntityId id, EntityId targetEntity, Vec3 targetPosition, float weight) const {
+    if (m_Host == nullptr || m_Host->setLookAtIkTarget == nullptr) {
+        return;
+    }
+    const HykoVec3 position{targetPosition.x, targetPosition.y, targetPosition.z};
+    m_Host->setLookAtIkTarget(m_Host->user, id, targetEntity, &position, weight);
 }
 
 inline void Context::SetVelocity(EntityId id, Vec2 velocity) const {

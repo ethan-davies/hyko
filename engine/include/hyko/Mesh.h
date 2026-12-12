@@ -108,7 +108,73 @@ void BlendJointPoses(
     std::span<const JointPose> to,
     float toWeight,
     std::vector<JointPose>& out);
+// Weighted N-way blend. Weights are renormalized when their sum is positive.
+void BlendJointPosesWeighted(
+    std::span<const std::vector<JointPose>> poses,
+    std::span<const float> weights,
+    std::vector<JointPose>& out);
+// Adds bind-relative deltas from `layer` into `base` for masked joints: base += (layer - bind) * weight * mask.
+void AddJointPoseDeltas(
+    std::span<const JointPose> bind,
+    std::span<const JointPose> layer,
+    std::span<const float> maskWeights,
+    float weight,
+    std::vector<JointPose>& base);
+// Override-blend masked joints of `base` toward `layer` by weight * mask.
+void OverrideJointPosesMasked(
+    std::span<const JointPose> layer,
+    std::span<const float> maskWeights,
+    float weight,
+    std::vector<JointPose>& base);
 void BuildBonePalette(const Skeleton& skeleton, std::span<const JointPose> local, std::vector<glm::mat4>& palette);
+void BuildJointWorlds(const Skeleton& skeleton, std::span<const JointPose> local, std::vector<glm::mat4>& worlds);
+int FindJointIndex(const Skeleton& skeleton, std::string_view name);
+void BindPoseLocals(const Skeleton& skeleton, std::vector<JointPose>& local);
+void BuildBoneMaskWeights(const Skeleton& skeleton, const BoneMask& mask, std::vector<float>& weights);
+// Samples a Clip or blend-tree state into local joint poses.
+void SampleAnimatorState(
+    const Skeleton& skeleton,
+    const AnimatorState& state,
+    const AnimatorComponent& animator,
+    float time,
+    std::vector<JointPose>& local);
+// Highest-weight child clip for sprite ApplyClip / duration fallbacks.
+std::string DominantClipName(const AnimatorState& state, const AnimatorComponent& animator);
+void ComputeBlendTreeWeights1D(
+    const AnimatorState& state,
+    float parameter,
+    std::vector<float>& weights);
+void ComputeBlendTreeWeights2D(
+    const AnimatorState& state,
+    float parameterX,
+    float parameterY,
+    std::vector<float>& weights);
+// Analytical two-bone IK. Mutates mid/tip local rotations.
+void SolveTwoBoneIk(
+    const Skeleton& skeleton,
+    int root,
+    int mid,
+    int tip,
+    const glm::vec3& targetModel,
+    const glm::vec3& hintModel,
+    float weight,
+    std::vector<JointPose>& local);
+void SolveLookAtIk(
+    const Skeleton& skeleton,
+    int bone,
+    const glm::vec3& targetModel,
+    float weight,
+    float maxYawDegrees,
+    float maxPitchDegrees,
+    std::vector<JointPose>& local);
+// Root joint index: first joint with parent < 0, else 0.
+int RootJointIndex(const Skeleton& skeleton);
+void ExtractRootMotionDelta(
+    const JointPose& from,
+    const JointPose& to,
+    glm::vec3& translation,
+    glm::quat& rotation);
+void ZeroRootMotionInPose(const Skeleton& skeleton, std::vector<JointPose>& local);
 glm::vec3 SkinPosition(
     const glm::vec3& position,
     const glm::uvec4& joints,

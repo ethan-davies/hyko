@@ -301,6 +301,10 @@ For convenience in 2D scripts, `Velocity`, `SetVelocity`, `ApplyForce`, `ApplyIm
 - `void SetFloat(EntityId id, std::string_view name, float value)` / `float GetFloat(EntityId id, std::string_view name)`
 - `void SetTrigger(EntityId id, std::string_view name)`
 - `std::string AnimatorState(EntityId id)` — current state name.
+- `void SetApplyRootMotion(EntityId id, bool enabled)` / `bool GetApplyRootMotion(EntityId id)`
+- `Vec3 RootMotionDelta(EntityId id)` / `Quat RootMotionRotation(EntityId id)` — last-frame root motion when apply-root-motion is enabled.
+- `void SetTwoBoneIkTarget(EntityId id, EntityId targetEntity, Vec3 targetPosition, float weight = 1.0f)` — creates `TwoBoneIk` if missing.
+- `void SetLookAtIkTarget(EntityId id, EntityId targetEntity, Vec3 targetPosition, float weight = 1.0f)` — creates `LookAtIk` if missing.
 
 ### Camera
 - `EntityId PrimaryCamera()` — returns the current primary camera entity, or `kNullEntity`.

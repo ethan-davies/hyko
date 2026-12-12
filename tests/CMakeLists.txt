@@ -66,6 +66,13 @@ hyko_set_warnings(animator)
 hyko_set_sanitizers(animator)
 hyko_copy_runtime_dlls(animator)
 
+add_executable(animation_advanced src/AnimationAdvanced.cpp)
+target_link_libraries(animation_advanced PRIVATE hyko)
+target_compile_features(animation_advanced PRIVATE cxx_std_20)
+hyko_set_warnings(animation_advanced)
+hyko_set_sanitizers(animation_advanced)
+hyko_copy_runtime_dlls(animation_advanced)
+
 add_executable(physics src/Physics.cpp)
 target_link_libraries(physics PRIVATE hyko)
 target_compile_features(physics PRIVATE cxx_std_20)
@@ -247,6 +254,7 @@ set(HYKO_ENGINE_TESTS
     prefabs
     scripts
     animator
+    animation_advanced
     physics
     physics3d
     stage_g

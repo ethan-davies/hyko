@@ -126,6 +126,24 @@ void ScriptRuntime::Impl::BuildHost() {
     host.getBool = [](void* user, EntityId id, const char* name) { return static_cast<Impl*>(user)->GetBool(id, name); };
     host.getFloat = [](void* user, EntityId id, const char* name) { return static_cast<Impl*>(user)->GetFloat(id, name); };
     host.animatorState = [](void* user, EntityId id) { return static_cast<Impl*>(user)->AnimatorState(id); };
+    host.setApplyRootMotion = [](void* user, EntityId id, int enabled) {
+        static_cast<Impl*>(user)->SetApplyRootMotion(id, enabled);
+    };
+    host.getApplyRootMotion = [](void* user, EntityId id) {
+        return static_cast<Impl*>(user)->GetApplyRootMotion(id);
+    };
+    host.rootMotionDelta = [](void* user, EntityId id, HykoVec3* out) {
+        return static_cast<Impl*>(user)->RootMotionDelta(id, out);
+    };
+    host.rootMotionRotation = [](void* user, EntityId id, HykoQuat* out) {
+        return static_cast<Impl*>(user)->RootMotionRotation(id, out);
+    };
+    host.setTwoBoneIkTarget = [](void* user, EntityId id, EntityId targetEntity, const HykoVec3* targetPosition, float weight) {
+        static_cast<Impl*>(user)->SetTwoBoneIkTarget(id, targetEntity, targetPosition, weight);
+    };
+    host.setLookAtIkTarget = [](void* user, EntityId id, EntityId targetEntity, const HykoVec3* targetPosition, float weight) {
+        static_cast<Impl*>(user)->SetLookAtIkTarget(id, targetEntity, targetPosition, weight);
+    };
     host.setVelocity = [](void* user, EntityId id, const HykoVec2* value) { static_cast<Impl*>(user)->SetVelocity(id, value); };
     host.getVelocity = [](void* user, EntityId id, HykoVec2* out) { return static_cast<Impl*>(user)->GetVelocity(id, out); };
     host.raycast = [](void* user, const HykoVec2* origin, const HykoVec2* translation, HykoRayHit* out) {

@@ -574,8 +574,16 @@ void AnimatorGraph::Draw(const Context& context) {
         draw->AddRect(box.min, box.max, border, 6.0f, 0, live ? 2.5f : 1.25f);
         const std::string title = FitText(state.name, (box.max.x - box.min.x) - 16.0f);
         draw->AddText(ImVec2(box.min.x + 8.0f, box.min.y + 4.0f), kText, title.c_str());
-        const std::string clip = state.clip.empty() ? "No clip" : state.clip;
-        draw->AddText(ImVec2(box.min.x + 8.0f, box.min.y + header + 6.0f), kMuted, FitText(clip, (box.max.x - box.min.x) - 16.0f).c_str());
+        std::string clipLabel = state.clip.empty() ? "No clip" : state.clip;
+        if (state.kind == hyko::AnimatorStateKind::BlendTree1D) {
+            clipLabel = "1D Blend";
+        } else if (state.kind == hyko::AnimatorStateKind::BlendTree2D) {
+            clipLabel = "2D Blend";
+        }
+        draw->AddText(
+            ImVec2(box.min.x + 8.0f, box.min.y + header + 6.0f),
+            kMuted,
+            FitText(clipLabel, (box.max.x - box.min.x) - 16.0f).c_str());
         if (state.name == animator.entry) {
             draw->AddText(ImVec2(box.min.x + 8.0f, box.max.y - 18.0f), kAccent, "Entry");
         }
@@ -704,8 +712,69 @@ void AnimatorGraph::Draw(const Context& context) {
                 state.name = edited;
                 Retarget(animator, previous, edited);
             }
-            ImGui::TextUnformatted("Clip");
-            DrawClipField("##clip", state.clip, sprite, skeleton);
+            const char* kinds[] = {"Clip", "Blend Tree 1D", "Blend Tree 2D"};
+            int kind = static_cast<int>(state.kind);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::Combo("##kind", &kind, kinds, 3)) {
+                state.kind = static_cast<hyko::AnimatorStateKind>(kind);
+            }
+            if (state.kind == hyko::AnimatorStateKind::Clip) {
+                ImGui::TextUnformatted("Clip");
+                DrawClipField("##clip", state.clip, sprite, skeleton);
+            } else {
+                ImGui::TextUnformatted("Blend X");
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (ImGui::BeginCombo(
+                        "##blendX",
+                        state.blendParameter.empty() ? "Parameter" : state.blendParameter.c_str())) {
+                    for (const hyko::AnimatorParameter& parameter : animator.parameters) {
+                        if (parameter.type != hyko::AnimatorParamType::Float) {
+                            continue;
+                        }
+                        if (ImGui::Selectable(parameter.name.c_str(), state.blendParameter == parameter.name)) {
+                            state.blendParameter = parameter.name;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                if (state.kind == hyko::AnimatorStateKind::BlendTree2D) {
+                    ImGui::TextUnformatted("Blend Y");
+                    ImGui::SetNextItemWidth(-FLT_MIN);
+                    if (ImGui::BeginCombo(
+                            "##blendY",
+                            state.blendParameterY.empty() ? "Parameter" : state.blendParameterY.c_str())) {
+                        for (const hyko::AnimatorParameter& parameter : animator.parameters) {
+                            if (parameter.type != hyko::AnimatorParamType::Float) {
+                                continue;
+                            }
+                            if (ImGui::Selectable(parameter.name.c_str(), state.blendParameterY == parameter.name)) {
+                                state.blendParameterY = parameter.name;
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                }
+                for (int motion = 0; motion < static_cast<int>(state.motions.size()); ++motion) {
+                    hyko::BlendTreeMotion& entry = state.motions[static_cast<std::size_t>(motion)];
+                    ImGui::PushID(motion);
+                    DrawClipField("##motion", entry.clip, sprite, skeleton);
+                    if (state.kind == hyko::AnimatorStateKind::BlendTree1D) {
+                        DragInputFloat("threshold", "Threshold", &entry.threshold, 0.02f, 0.0f, 0.0f, "%.3f");
+                    } else {
+                        DragInputFloat("posX", "X", &entry.positionX, 0.02f, 0.0f, 0.0f, "%.3f");
+                        DragInputFloat("posY", "Y", &entry.positionY, 0.02f, 0.0f, 0.0f, "%.3f");
+                    }
+                    if (ImGui::SmallButton("Remove motion")) {
+                        state.motions.erase(state.motions.begin() + motion);
+                        ImGui::PopID();
+                        break;
+                    }
+                    ImGui::PopID();
+                }
+                if (ImGui::SmallButton("Add motion")) {
+                    state.motions.push_back(hyko::BlendTreeMotion{});
+                }
+            }
             ImGui::Checkbox("Loop", &state.loop);
             DragInputFloat("speed", "Speed", &state.speed, 0.01f, 0.0f, 8.0f, "%.2f");
             if (ImGui::SmallButton("Set as entry")) {

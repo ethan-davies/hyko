@@ -7,6 +7,7 @@
 #include "hyko/Font.h"
 #include "hyko/Camera.h"
 #include "hyko/Frustum.h"
+#include "hyko/AnimatorPose.h"
 #include "hyko/Mesh.h"
 #include "hyko/PhysicsWorld3D.h"
 #include "hyko/Renderer2D.h"
@@ -117,45 +118,8 @@ void Scene::RenderMeshes(Renderer3D& renderer, ResourceManager& resources) const
 
         const Skeleton& skeleton = mesh->GetSkeleton();
         if (!skeleton.empty()) {
-            const auto wrap = [](float time, float duration, bool loop) {
-                if (!(duration > 0.0f)) {
-                    return std::max(0.0f, time);
-                }
-                if (!loop) {
-                    return std::clamp(time, 0.0f, duration);
-                }
-                time = std::fmod(time, duration);
-                if (time < 0.0f) {
-                    time += duration;
-                }
-                return time;
-            };
-            const AnimatorState* state = nullptr;
-            if (entity.animator) {
-                for (const AnimatorState& candidate : entity.animator->states) {
-                    if (candidate.name == entity.animator->current) {
-                        state = &candidate;
-                        break;
-                    }
-                }
-            }
-            const SkeletalClip* clip = state != nullptr ? skeleton.FindClip(state->clip) : nullptr;
             std::vector<JointPose> pose;
-            if (clip == nullptr) {
-                SampleClip(skeleton, SkeletalClip{}, 0.0f, pose);
-            } else {
-                const bool loop = state->loop;
-                const float time = wrap(entity.animator->time, clip->duration, loop);
-                SampleClip(skeleton, *clip, time, pose);
-                if (entity.animator->blend < 1.0f && !entity.animator->previous.empty()) {
-                    if (const SkeletalClip* previous = skeleton.FindClip(entity.animator->previous)) {
-                        std::vector<JointPose> from;
-                        const float previousTime = wrap(entity.animator->previousTime, previous->duration, entity.animator->previousLoop);
-                        SampleClip(skeleton, *previous, previousTime, from);
-                        BlendJointPoses(from, pose, entity.animator->blend, pose);
-                    }
-                }
-            }
+            EvaluateAnimatorPose(entity, skeleton, this, pose);
             BuildBonePalette(skeleton, pose, item.bones);
         }
         draws.push_back(std::move(item));
@@ -356,45 +320,8 @@ void Scene::RenderMeshOutline(
     std::vector<glm::mat4> bones;
     const Skeleton& skeleton = mesh->GetSkeleton();
     if (!skeleton.empty()) {
-        const auto wrap = [](float time, float duration, bool loop) {
-            if (!(duration > 0.0f)) {
-                return std::max(0.0f, time);
-            }
-            if (!loop) {
-                return std::clamp(time, 0.0f, duration);
-            }
-            time = std::fmod(time, duration);
-            if (time < 0.0f) {
-                time += duration;
-            }
-            return time;
-        };
-        const AnimatorState* state = nullptr;
-        if (entity->animator) {
-            for (const AnimatorState& candidate : entity->animator->states) {
-                if (candidate.name == entity->animator->current) {
-                    state = &candidate;
-                    break;
-                }
-            }
-        }
-        const SkeletalClip* clip = state != nullptr ? skeleton.FindClip(state->clip) : nullptr;
         std::vector<JointPose> pose;
-        if (clip == nullptr) {
-            SampleClip(skeleton, SkeletalClip{}, 0.0f, pose);
-        } else {
-            const float time = wrap(entity->animator->time, clip->duration, state->loop);
-            SampleClip(skeleton, *clip, time, pose);
-            if (entity->animator->blend < 1.0f && !entity->animator->previous.empty()) {
-                if (const SkeletalClip* previous = skeleton.FindClip(entity->animator->previous)) {
-                    std::vector<JointPose> from;
-                    const float previousTime =
-                        wrap(entity->animator->previousTime, previous->duration, entity->animator->previousLoop);
-                    SampleClip(skeleton, *previous, previousTime, from);
-                    BlendJointPoses(from, pose, entity->animator->blend, pose);
-                }
-            }
-        }
+        EvaluateAnimatorPose(*entity, skeleton, this, pose);
         BuildBonePalette(skeleton, pose, bones);
     }
 

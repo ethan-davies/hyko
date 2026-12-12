@@ -7,6 +7,7 @@
 #include "hyko/Font.h"
 #include "hyko/Camera.h"
 #include "hyko/Frustum.h"
+#include "hyko/AnimatorPose.h"
 #include "hyko/Mesh.h"
 #include "hyko/PhysicsWorld3D.h"
 #include "hyko/Renderer2D.h"
@@ -59,13 +60,21 @@ AnimatorParameter* FindParameter(AnimatorComponent& animator, const std::string&
     return nullptr;
 }
 
-const AnimatorState* FindState(const AnimatorComponent& animator, const std::string& name) {
-    for (const AnimatorState& state : animator.states) {
+const AnimatorState* FindState(const std::vector<AnimatorState>& states, const std::string& name) {
+    for (const AnimatorState& state : states) {
         if (state.name == name) {
             return &state;
         }
     }
     return nullptr;
+}
+
+const AnimatorState* FindState(const AnimatorComponent& animator, const std::string& name) {
+    return FindState(animator.states, name);
+}
+
+std::string StateClipName(const AnimatorState& state, const AnimatorComponent& animator) {
+    return DominantClipName(state, animator);
 }
 
 bool ConditionMatches(const AnimatorCondition& condition, const AnimatorComponent& animator) {
@@ -110,38 +119,6 @@ bool ConditionsMatch(const AnimatorTransition& transition, const AnimatorCompone
         }
     }
     return true;
-}
-
-float ClipDuration(const Entity& entity, const std::string& clipName, const ResourceManager& resources) {
-    if (clipName.empty()) {
-        return 0.0f;
-    }
-    if (entity.mesh) {
-        if (const Mesh* mesh = resources.Get(entity.mesh->mesh)) {
-            const Skeleton& skeleton = mesh->GetSkeleton();
-            if (!skeleton.empty()) {
-                if (const SkeletalClip* clip = skeleton.FindClip(clipName)) {
-                    return clip->duration > 0.0f ? clip->duration : 0.0f;
-                }
-            }
-        }
-    }
-    if (!entity.sprite || entity.sprite->asset.IsNull()) {
-        return 0.0f;
-    }
-    const SpriteAsset* asset = resources.Get(entity.sprite->asset);
-    if (asset == nullptr) {
-        return 0.0f;
-    }
-    const SpriteClip* clip = asset->FindClip(clipName);
-    if (clip == nullptr || clip->frames.empty()) {
-        return 0.0f;
-    }
-    const float fps = entity.sprite->framesPerSecond > 0.0f ? entity.sprite->framesPerSecond : clip->framesPerSecond;
-    if (!(fps > 0.0f)) {
-        return 0.0f;
-    }
-    return static_cast<float>(clip->frames.size()) / fps;
 }
 
 bool EventAtStart(float time) {
@@ -490,140 +467,29 @@ void Scene::AdvanceAnimators(float dt, const ResourceManager& resources) {
         return time;
     };
 
+    struct Playback {
+        std::string* current = nullptr;
+        float* time = nullptr;
+        float* previousTime = nullptr;
+        std::string* previous = nullptr;
+        float* blend = nullptr;
+        float* blendDuration = nullptr;
+        float* blendElapsed = nullptr;
+        bool* previousLoop = nullptr;
+        float* previousSpeed = nullptr;
+        std::string* previousState = nullptr;
+        std::string* entry = nullptr;
+        std::vector<AnimatorState>* states = nullptr;
+        bool applySprite = false;
+    };
+
     for (Entity& entity : m_Entities) {
         if (!entity.animator || !IsActiveInHierarchy(entity.id)) {
             continue;
         }
         AnimatorComponent& animator = *entity.animator;
-        auto emit = [&](const std::string& name) {
-            if (!name.empty()) {
-                m_AnimationEvents.push_back(AnimationNotification{entity.id, name});
-            }
-        };
-        const bool starting = animator.current.empty();
-        if (animator.current.empty()) {
-            animator.current = animator.entry;
-            if (animator.current.empty() && !animator.states.empty()) {
-                animator.current = animator.states.front().name;
-            }
-        }
-        const AnimatorState* state = FindState(animator, animator.current);
-        if (state == nullptr) {
-            continue;
-        }
-
-        const auto take = [&](const AnimatorTransition& transition, const AnimatorState& from, float outgoingTime) {
-            const bool changed = transition.to != animator.current;
-            if (changed) {
-                animator.previous = from.clip;
-                animator.previousState = from.name;
-                animator.previousTime = outgoingTime;
-                animator.previousLoop = from.loop;
-                animator.previousSpeed = from.speed;
-                animator.time = 0.0f;
-                animator.blendElapsed = 0.0f;
-                animator.blendDuration = std::max(0.0f, transition.blendDuration);
-                animator.blend = animator.blendDuration > 0.0f ? 0.0f : 1.0f;
-                if (entity.sprite && animator.blend < 1.0f) {
-                    entity.sprite->blendAnimation = entity.sprite->animation;
-                    entity.sprite->blendFrame = entity.sprite->frame;
-                    entity.sprite->blendAccumulator = entity.sprite->accumulator;
-                    entity.sprite->blendWeight = 0.0f;
-                }
-            }
-            animator.current = transition.to;
-            for (const AnimatorCondition& condition : transition.conditions) {
-                if (condition.op != AnimatorCompare::True) {
-                    continue;
-                }
-                AnimatorParameter* parameter = FindParameter(animator, condition.parameter);
-                if (parameter != nullptr && parameter->type == AnimatorParamType::Trigger) {
-                    parameter->trigger = false;
-                }
-            }
-            return changed;
-        };
-
-        const AnimatorTransition* immediate = nullptr;
-        for (const AnimatorTransition& transition : state->transitions) {
-            if (transition.to.empty() || transition.hasExitTime || transition.conditions.empty()) {
-                continue;
-            }
-            if (ConditionsMatch(transition, animator)) {
-                immediate = &transition;
-                break;
-            }
-        }
-
-        bool switched = false;
-        bool entered = starting;
-        if (immediate != nullptr) {
-            const float outgoing = animator.time;
-            switched = take(*immediate, *state, outgoing);
-            if (switched) {
-                entered = true;
-            }
-        }
-
-        const AnimatorState* landed = FindState(animator, animator.current);
-        if (landed != nullptr) {
-            ApplyClip(entity, landed->clip, switched || starting);
-        }
-
-        const float playedFrom = switched ? 0.0f : animator.time;
-        const float speed = landed != nullptr ? std::max(landed->speed, 0.0f) : 1.0f;
-        const float delta = dt * speed;
-        animator.time += delta;
-        float duration = 0.0f;
-        if (landed != nullptr) {
-            duration = ClipDuration(entity, landed->clip, resources);
-            if (duration > 0.0f) {
-                animator.time = wrap(animator.time, duration, landed->loop);
-            }
-            EmitCrossed(*landed, entered, playedFrom, delta, duration, landed->loop, emit);
-        }
-
-        if (!switched && landed != nullptr) {
-            const AnimatorTransition* exitTaken = nullptr;
-            for (const AnimatorTransition& transition : landed->transitions) {
-                if (transition.to.empty() || !transition.hasExitTime) {
-                    continue;
-                }
-                if (!ExitReached(landed->loop, transition.exitTime, duration, playedFrom, delta, animator.time)) {
-                    continue;
-                }
-                if (!ConditionsMatch(transition, animator)) {
-                    continue;
-                }
-                exitTaken = &transition;
-                break;
-            }
-            if (exitTaken != nullptr) {
-                const bool changed = take(*exitTaken, *landed, playedFrom);
-                if (changed) {
-                    const AnimatorState* next = FindState(animator, animator.current);
-                    if (next != nullptr) {
-                        const float nextSpeed = std::max(next->speed, 0.0f);
-                        const float nextDelta = dt * nextSpeed;
-                        animator.time = nextDelta;
-                        const float nextDuration = ClipDuration(entity, next->clip, resources);
-                        if (nextDuration > 0.0f) {
-                            animator.time = wrap(animator.time, nextDuration, next->loop);
-                        }
-                        ApplyClip(entity, next->clip, true);
-                        EmitCrossed(*next, true, 0.0f, nextDelta, nextDuration, next->loop, emit);
-                    }
-                }
-            }
-        }
-
-        if (animator.blendDuration > 0.0f && animator.blend < 1.0f) {
-            animator.blendElapsed += dt;
-            animator.blend = std::min(1.0f, animator.blendElapsed / animator.blendDuration);
-            animator.previousTime += dt * std::max(animator.previousSpeed, 0.0f);
-        } else {
-            animator.blend = 1.0f;
-        }
+        animator.rootMotionDelta = glm::vec3(0.0f);
+        animator.rootMotionRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 
         const Skeleton* skeleton = nullptr;
         if (entity.mesh) {
@@ -633,17 +499,226 @@ void Scene::AdvanceAnimators(float dt, const ResourceManager& resources) {
                 }
             }
         }
-        if (skeleton != nullptr && !animator.previous.empty()) {
-            if (const SkeletalClip* clip = skeleton->FindClip(animator.previous)) {
-                animator.previousTime = wrap(animator.previousTime, clip->duration, animator.previousLoop);
+
+        auto emit = [&](const std::string& name) {
+            if (!name.empty()) {
+                m_AnimationEvents.push_back(AnimationNotification{entity.id, name});
             }
+        };
+
+        const auto advance = [&](Playback& playback) {
+            const bool starting = playback.current->empty();
+            if (playback.current->empty()) {
+                *playback.current = *playback.entry;
+                if (playback.current->empty() && !playback.states->empty()) {
+                    *playback.current = playback.states->front().name;
+                }
+            }
+            const AnimatorState* state = FindState(*playback.states, *playback.current);
+            if (state == nullptr) {
+                return;
+            }
+
+            const auto take = [&](const AnimatorTransition& transition, const AnimatorState& from, float outgoingTime) {
+                const bool changed = transition.to != *playback.current;
+                if (changed) {
+                    *playback.previous = StateClipName(from, animator);
+                    *playback.previousState = from.name;
+                    *playback.previousTime = outgoingTime;
+                    *playback.previousLoop = from.loop;
+                    *playback.previousSpeed = from.speed;
+                    *playback.time = 0.0f;
+                    *playback.blendElapsed = 0.0f;
+                    *playback.blendDuration = std::max(0.0f, transition.blendDuration);
+                    *playback.blend = *playback.blendDuration > 0.0f ? 0.0f : 1.0f;
+                    if (playback.applySprite && entity.sprite && *playback.blend < 1.0f) {
+                        entity.sprite->blendAnimation = entity.sprite->animation;
+                        entity.sprite->blendFrame = entity.sprite->frame;
+                        entity.sprite->blendAccumulator = entity.sprite->accumulator;
+                        entity.sprite->blendWeight = 0.0f;
+                    }
+                }
+                *playback.current = transition.to;
+                for (const AnimatorCondition& condition : transition.conditions) {
+                    if (condition.op != AnimatorCompare::True) {
+                        continue;
+                    }
+                    AnimatorParameter* parameter = FindParameter(animator, condition.parameter);
+                    if (parameter != nullptr && parameter->type == AnimatorParamType::Trigger) {
+                        parameter->trigger = false;
+                    }
+                }
+                return changed;
+            };
+
+            const AnimatorTransition* immediate = nullptr;
+            for (const AnimatorTransition& transition : state->transitions) {
+                if (transition.to.empty() || transition.hasExitTime || transition.conditions.empty()) {
+                    continue;
+                }
+                if (ConditionsMatch(transition, animator)) {
+                    immediate = &transition;
+                    break;
+                }
+            }
+
+            bool switched = false;
+            bool entered = starting;
+            if (immediate != nullptr) {
+                const float outgoing = *playback.time;
+                switched = take(*immediate, *state, outgoing);
+                if (switched) {
+                    entered = true;
+                }
+            }
+
+            const AnimatorState* landed = FindState(*playback.states, *playback.current);
+            if (landed != nullptr && playback.applySprite) {
+                ApplyClip(entity, StateClipName(*landed, animator), switched || starting);
+            }
+
+            const float playedFrom = switched ? 0.0f : *playback.time;
+            const float speed = landed != nullptr ? std::max(landed->speed, 0.0f) : 1.0f;
+            const float delta = dt * speed;
+            *playback.time += delta;
+            float duration = 0.0f;
+            if (landed != nullptr) {
+                duration = AnimatorStateDuration(skeleton, *landed, entity, resources);
+                if (duration > 0.0f) {
+                    *playback.time = wrap(*playback.time, duration, landed->loop);
+                }
+                if (playback.applySprite) {
+                    EmitCrossed(*landed, entered, playedFrom, delta, duration, landed->loop, emit);
+                }
+            }
+
+            if (!switched && landed != nullptr) {
+                const AnimatorTransition* exitTaken = nullptr;
+                for (const AnimatorTransition& transition : landed->transitions) {
+                    if (transition.to.empty() || !transition.hasExitTime) {
+                        continue;
+                    }
+                    if (!ExitReached(landed->loop, transition.exitTime, duration, playedFrom, delta, *playback.time)) {
+                        continue;
+                    }
+                    if (!ConditionsMatch(transition, animator)) {
+                        continue;
+                    }
+                    exitTaken = &transition;
+                    break;
+                }
+                if (exitTaken != nullptr) {
+                    const bool changed = take(*exitTaken, *landed, playedFrom);
+                    if (changed) {
+                        const AnimatorState* next = FindState(*playback.states, *playback.current);
+                        if (next != nullptr) {
+                            const float nextSpeed = std::max(next->speed, 0.0f);
+                            const float nextDelta = dt * nextSpeed;
+                            *playback.time = nextDelta;
+                            const float nextDuration = AnimatorStateDuration(skeleton, *next, entity, resources);
+                            if (nextDuration > 0.0f) {
+                                *playback.time = wrap(*playback.time, nextDuration, next->loop);
+                            }
+                            if (playback.applySprite) {
+                                ApplyClip(entity, StateClipName(*next, animator), true);
+                                EmitCrossed(*next, true, 0.0f, nextDelta, nextDuration, next->loop, emit);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (*playback.blendDuration > 0.0f && *playback.blend < 1.0f) {
+                *playback.blendElapsed += dt;
+                *playback.blend = std::min(1.0f, *playback.blendElapsed / *playback.blendDuration);
+                *playback.previousTime += dt * std::max(*playback.previousSpeed, 0.0f);
+            } else {
+                *playback.blend = 1.0f;
+            }
+
+            if (skeleton != nullptr && !playback.previous->empty()) {
+                if (const SkeletalClip* clip = skeleton->FindClip(*playback.previous)) {
+                    *playback.previousTime = wrap(*playback.previousTime, clip->duration, *playback.previousLoop);
+                } else if (const AnimatorState* outgoing = FindState(*playback.states, *playback.previousState)) {
+                    const float previousDuration = AnimatorStateDuration(skeleton, *outgoing, entity, resources);
+                    if (previousDuration > 0.0f) {
+                        *playback.previousTime = wrap(*playback.previousTime, previousDuration, *playback.previousLoop);
+                    }
+                }
+            }
+        };
+
+        Playback base;
+        base.current = &animator.current;
+        base.time = &animator.time;
+        base.previousTime = &animator.previousTime;
+        base.previous = &animator.previous;
+        base.blend = &animator.blend;
+        base.blendDuration = &animator.blendDuration;
+        base.blendElapsed = &animator.blendElapsed;
+        base.previousLoop = &animator.previousLoop;
+        base.previousSpeed = &animator.previousSpeed;
+        base.previousState = &animator.previousState;
+        base.entry = &animator.entry;
+        base.states = &animator.states;
+        base.applySprite = true;
+
+        const float rootTimeBefore = animator.time;
+        advance(base);
+
+        for (AnimatorLayer& layer : animator.layers) {
+            Playback playback;
+            playback.current = &layer.current;
+            playback.time = &layer.time;
+            playback.previousTime = &layer.previousTime;
+            playback.previous = &layer.previous;
+            playback.blend = &layer.blendAmount;
+            playback.blendDuration = &layer.blendDuration;
+            playback.blendElapsed = &layer.blendElapsed;
+            playback.previousLoop = &layer.previousLoop;
+            playback.previousSpeed = &layer.previousSpeed;
+            playback.previousState = &layer.previousState;
+            playback.entry = &layer.entry;
+            playback.states = &layer.states;
+            playback.applySprite = false;
+            advance(playback);
         }
+
         if (entity.sprite) {
             entity.sprite->blendWeight = animator.blend;
             if (animator.blend >= 1.0f) {
                 entity.sprite->blendAnimation.clear();
                 entity.sprite->blendFrame = 0;
                 entity.sprite->blendAccumulator = 0.0f;
+            }
+        }
+
+        if (animator.applyRootMotion && skeleton != nullptr && entity.transform) {
+            const AnimatorState* state = FindState(animator, animator.current);
+            if (state != nullptr) {
+                const int root = RootJointIndex(*skeleton);
+                if (root >= 0) {
+                    std::vector<JointPose> before;
+                    std::vector<JointPose> after;
+                    SampleAnimatorState(*skeleton, *state, animator, rootTimeBefore, before);
+                    SampleAnimatorState(*skeleton, *state, animator, animator.time, after);
+                    if (static_cast<std::size_t>(root) < before.size() &&
+                        static_cast<std::size_t>(root) < after.size()) {
+                        glm::vec3 deltaTranslation{0.0f};
+                        glm::quat deltaRotation{1.0f, 0.0f, 0.0f, 0.0f};
+                        ExtractRootMotionDelta(
+                            before[static_cast<std::size_t>(root)],
+                            after[static_cast<std::size_t>(root)],
+                            deltaTranslation,
+                            deltaRotation);
+                        // Convert root delta from model space into entity local using current rotation.
+                        const glm::vec3 worldDelta = entity.transform->rotation * deltaTranslation;
+                        animator.rootMotionDelta = worldDelta;
+                        animator.rootMotionRotation = deltaRotation;
+                        entity.transform->position += worldDelta;
+                        entity.transform->rotation = glm::normalize(deltaRotation * entity.transform->rotation);
+                    }
+                }
             }
         }
     }

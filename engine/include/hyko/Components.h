@@ -327,10 +327,33 @@ struct AnimatorTransition {
     friend bool operator==(const AnimatorTransition&, const AnimatorTransition&) = default;
 };
 
+enum class AnimatorStateKind {
+    Clip,
+    BlendTree1D,
+    BlendTree2D,
+};
+
+struct BlendTreeMotion {
+    std::string clip;
+    // 1D threshold along blendParameter.
+    float threshold = 0.0f;
+    // 2D position in (blendParameter, blendParameterY) space.
+    float positionX = 0.0f;
+    float positionY = 0.0f;
+
+    friend bool operator==(const BlendTreeMotion&, const BlendTreeMotion&) = default;
+};
+
 struct AnimatorState {
     std::string name;
-    // Sprite clip name, or a skeletal clip name on the entity's mesh.
+    AnimatorStateKind kind = AnimatorStateKind::Clip;
+    // Sprite clip name, or a skeletal clip name on the entity's mesh (Clip kind).
     std::string clip;
+    // Float parameter driving 1D blend or the X axis of a 2D blend.
+    std::string blendParameter;
+    // Float parameter driving the Y axis of a 2D blend.
+    std::string blendParameterY;
+    std::vector<BlendTreeMotion> motions;
     bool loop = true;
     float speed = 1.0f;
     std::vector<AnimatorTransition> transitions;
@@ -343,6 +366,44 @@ struct AnimatorState {
     friend bool operator==(const AnimatorState&, const AnimatorState&) = default;
 };
 
+enum class AnimatorLayerBlend {
+    Override,
+    Additive,
+};
+
+// Empty `joints` means every bone. Otherwise only listed joints are affected (weight 1).
+struct BoneMask {
+    std::vector<std::string> joints;
+
+    friend bool operator==(const BoneMask&, const BoneMask&) = default;
+};
+
+// Additional animator layer. Base layer 0 uses AnimatorComponent::states / entry / playback fields.
+struct AnimatorLayer {
+    std::string name;
+    float weight = 1.0f;
+    AnimatorLayerBlend blend = AnimatorLayerBlend::Override;
+    BoneMask mask;
+    std::string entry;
+    std::vector<AnimatorState> states;
+    // Runtime playback. Not saved.
+    std::string current;
+    float time = 0.0f;
+    float previousTime = 0.0f;
+    std::string previous;
+    float blendAmount = 1.0f;
+    float blendDuration = 0.0f;
+    float blendElapsed = 0.0f;
+    bool previousLoop = true;
+    float previousSpeed = 1.0f;
+    std::string previousState;
+
+    bool operator==(const AnimatorLayer& other) const {
+        return name == other.name && weight == other.weight && blend == other.blend && mask == other.mask &&
+            entry == other.entry && states == other.states;
+    }
+};
+
 // Drives a sprite clip or a skeletal clip from the same parameters.
 // `current`, `previousState`, and the playback fields are runtime and are not saved.
 struct AnimatorComponent {
@@ -350,6 +411,8 @@ struct AnimatorComponent {
     std::string current;
     std::vector<AnimatorParameter> parameters;
     std::vector<AnimatorState> states;
+    std::vector<AnimatorLayer> layers;
+    bool applyRootMotion = false;
     float time = 0.0f;
     float previousTime = 0.0f;
     std::string previous;
@@ -360,10 +423,42 @@ struct AnimatorComponent {
     float previousSpeed = 1.0f;
     // State name blended away from. Runtime only, for the animator graph.
     std::string previousState;
+    // Last-frame root motion. Runtime only.
+    glm::vec3 rootMotionDelta{0.0f};
+    glm::quat rootMotionRotation{1.0f, 0.0f, 0.0f, 0.0f};
 
     bool operator==(const AnimatorComponent& other) const {
-        return entry == other.entry && current == other.current && parameters == other.parameters && states == other.states;
+        return entry == other.entry && current == other.current && parameters == other.parameters &&
+            states == other.states && layers == other.layers && applyRootMotion == other.applyRootMotion;
     }
+};
+
+// Analytical two-bone IK applied after animator pose evaluation.
+struct TwoBoneIkComponent {
+    std::string rootBone;
+    std::string midBone;
+    std::string tipBone;
+    EntityId targetEntity = kNullEntity;
+    glm::vec3 targetPosition{0.0f};
+    EntityId hintEntity = kNullEntity;
+    glm::vec3 hintPosition{0.0f, 1.0f, 0.0f};
+    float weight = 1.0f;
+    bool enabled = true;
+
+    friend bool operator==(const TwoBoneIkComponent&, const TwoBoneIkComponent&) = default;
+};
+
+// Rotates a bone toward a target with optional yaw/pitch clamps (degrees).
+struct LookAtIkComponent {
+    std::string bone;
+    EntityId targetEntity = kNullEntity;
+    glm::vec3 targetPosition{0.0f};
+    float weight = 1.0f;
+    float maxYawDegrees = 90.0f;
+    float maxPitchDegrees = 60.0f;
+    bool enabled = true;
+
+    friend bool operator==(const LookAtIkComponent&, const LookAtIkComponent&) = default;
 };
 
 inline AnimatorComponent DefaultAnimator() {

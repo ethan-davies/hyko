@@ -44,6 +44,38 @@ void WriteNavigationEntity(json& node, const Entity& entity, const SceneAssetLoo
         link["bidirectional"] = c.bidirectional;
         node["offMeshLink3D"] = std::move(link);
     }
+    if (entity.twoBoneIk) {
+        json ik;
+        const TwoBoneIkComponent& c = *entity.twoBoneIk;
+        ik["rootBone"] = c.rootBone;
+        ik["midBone"] = c.midBone;
+        ik["tipBone"] = c.tipBone;
+        if (c.targetEntity != kNullEntity) {
+            ik["targetEntity"] = c.targetEntity;
+        }
+        ik["targetPosition"] = WriteVec3(c.targetPosition);
+        if (c.hintEntity != kNullEntity) {
+            ik["hintEntity"] = c.hintEntity;
+        }
+        ik["hintPosition"] = WriteVec3(c.hintPosition);
+        ik["weight"] = c.weight;
+        ik["enabled"] = c.enabled;
+        node["twoBoneIk"] = std::move(ik);
+    }
+    if (entity.lookAtIk) {
+        json ik;
+        const LookAtIkComponent& c = *entity.lookAtIk;
+        ik["bone"] = c.bone;
+        if (c.targetEntity != kNullEntity) {
+            ik["targetEntity"] = c.targetEntity;
+        }
+        ik["targetPosition"] = WriteVec3(c.targetPosition);
+        ik["weight"] = c.weight;
+        ik["maxYawDegrees"] = c.maxYawDegrees;
+        ik["maxPitchDegrees"] = c.maxPitchDegrees;
+        ik["enabled"] = c.enabled;
+        node["lookAtIk"] = std::move(ik);
+    }
 }
 
 void ReadNavigationEntity(const json& node, const SceneAssetLookup& assets, int version, Entity& entity) {
@@ -117,6 +149,65 @@ void ReadNavigationEntity(const json& node, const SceneAssetLookup& assets, int 
             link.bidirectional = value.at("bidirectional").get<bool>();
         }
         entity.offMeshLink3D = link;
+    }
+    if (node.contains("twoBoneIk") && node.at("twoBoneIk").is_object()) {
+        TwoBoneIkComponent ik;
+        const json& value = node.at("twoBoneIk");
+        ik.rootBone = ReadString(value, "rootBone");
+        ik.midBone = ReadString(value, "midBone");
+        ik.tipBone = ReadString(value, "tipBone");
+        if (value.contains("targetEntity")) {
+            EntityId id = kNullEntity;
+            if (ReadId(value.at("targetEntity"), id)) {
+                ik.targetEntity = id;
+            }
+        }
+        if (value.contains("targetPosition")) {
+            ReadVec3(value.at("targetPosition"), ik.targetPosition, 0.0f);
+        }
+        if (value.contains("hintEntity")) {
+            EntityId id = kNullEntity;
+            if (ReadId(value.at("hintEntity"), id)) {
+                ik.hintEntity = id;
+            }
+        }
+        if (value.contains("hintPosition")) {
+            ReadVec3(value.at("hintPosition"), ik.hintPosition, 0.0f);
+        }
+        if (value.contains("weight") && value.at("weight").is_number()) {
+            ik.weight = value.at("weight").get<float>();
+        }
+        if (value.contains("enabled") && value.at("enabled").is_boolean()) {
+            ik.enabled = value.at("enabled").get<bool>();
+        }
+        entity.twoBoneIk = ik;
+    }
+    if (node.contains("lookAtIk") && node.at("lookAtIk").is_object()) {
+        LookAtIkComponent ik;
+        const json& value = node.at("lookAtIk");
+        ik.bone = ReadString(value, "bone");
+        if (value.contains("targetEntity")) {
+            EntityId id = kNullEntity;
+            if (ReadId(value.at("targetEntity"), id)) {
+                ik.targetEntity = id;
+            }
+        }
+        if (value.contains("targetPosition")) {
+            ReadVec3(value.at("targetPosition"), ik.targetPosition, 0.0f);
+        }
+        if (value.contains("weight") && value.at("weight").is_number()) {
+            ik.weight = value.at("weight").get<float>();
+        }
+        if (value.contains("maxYawDegrees") && value.at("maxYawDegrees").is_number()) {
+            ik.maxYawDegrees = value.at("maxYawDegrees").get<float>();
+        }
+        if (value.contains("maxPitchDegrees") && value.at("maxPitchDegrees").is_number()) {
+            ik.maxPitchDegrees = value.at("maxPitchDegrees").get<float>();
+        }
+        if (value.contains("enabled") && value.at("enabled").is_boolean()) {
+            ik.enabled = value.at("enabled").get<bool>();
+        }
+        entity.lookAtIk = ik;
     }
 }
 

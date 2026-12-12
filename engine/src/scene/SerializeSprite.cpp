@@ -74,9 +74,205 @@ AnimatorCompare ReadCompare(const json& value) {
     return AnimatorCompare::True;
 }
 
+namespace {
+const char* StateKindName(AnimatorStateKind kind) {
+    switch (kind) {
+    case AnimatorStateKind::BlendTree1D:
+        return "blendTree1D";
+    case AnimatorStateKind::BlendTree2D:
+        return "blendTree2D";
+    case AnimatorStateKind::Clip:
+    default:
+        return "clip";
+    }
+}
+
+AnimatorStateKind ReadStateKind(const json& value) {
+    const std::string name = value.is_string() ? value.get<std::string>() : std::string();
+    if (name == "blendTree1D") {
+        return AnimatorStateKind::BlendTree1D;
+    }
+    if (name == "blendTree2D") {
+        return AnimatorStateKind::BlendTree2D;
+    }
+    return AnimatorStateKind::Clip;
+}
+
+const char* LayerBlendName(AnimatorLayerBlend blend) {
+    return blend == AnimatorLayerBlend::Additive ? "additive" : "override";
+}
+
+AnimatorLayerBlend ReadLayerBlend(const json& value) {
+    const std::string name = value.is_string() ? value.get<std::string>() : std::string();
+    return name == "additive" ? AnimatorLayerBlend::Additive : AnimatorLayerBlend::Override;
+}
+
+json WriteAnimatorState(const AnimatorState& state) {
+    json item;
+    item["name"] = state.name;
+    if (state.kind != AnimatorStateKind::Clip) {
+        item["kind"] = StateKindName(state.kind);
+    }
+    item["clip"] = state.clip;
+    if (!state.blendParameter.empty()) {
+        item["blendParameter"] = state.blendParameter;
+    }
+    if (!state.blendParameterY.empty()) {
+        item["blendParameterY"] = state.blendParameterY;
+    }
+    if (!state.motions.empty()) {
+        json motions = json::array();
+        for (const BlendTreeMotion& motion : state.motions) {
+            json entry;
+            entry["clip"] = motion.clip;
+            entry["threshold"] = motion.threshold;
+            entry["x"] = motion.positionX;
+            entry["y"] = motion.positionY;
+            motions.push_back(std::move(entry));
+        }
+        item["motions"] = std::move(motions);
+    }
+    item["loop"] = state.loop;
+    item["speed"] = state.speed;
+    json transitions = json::array();
+    for (const AnimatorTransition& transition : state.transitions) {
+        json edge;
+        edge["to"] = transition.to;
+        edge["blendDuration"] = transition.blendDuration;
+        if (transition.hasExitTime) {
+            edge["hasExitTime"] = true;
+            if (std::abs(transition.exitTime - 1.0f) > 1.0e-5f) {
+                edge["exitTime"] = transition.exitTime;
+            }
+        }
+        json conditions = json::array();
+        for (const AnimatorCondition& condition : transition.conditions) {
+            json test;
+            test["parameter"] = condition.parameter;
+            test["op"] = CompareName(condition.op);
+            test["threshold"] = condition.threshold;
+            conditions.push_back(std::move(test));
+        }
+        edge["conditions"] = std::move(conditions);
+        transitions.push_back(std::move(edge));
+    }
+    item["transitions"] = std::move(transitions);
+    if (!state.events.empty()) {
+        json events = json::array();
+        for (const AnimationEvent& event : state.events) {
+            json marker;
+            marker["name"] = event.name;
+            marker["time"] = event.time;
+            events.push_back(std::move(marker));
+        }
+        item["events"] = std::move(events);
+    }
+    if (state.graphPlaced) {
+        item["x"] = state.graphX;
+        item["y"] = state.graphY;
+    }
+    return item;
+}
+
+AnimatorState ReadAnimatorState(const json& item) {
+    AnimatorState state;
+    state.name = ReadString(item, "name");
+    state.clip = ReadString(item, "clip");
+    if (item.contains("kind")) {
+        state.kind = ReadStateKind(item.at("kind"));
+    }
+    state.blendParameter = ReadString(item, "blendParameter");
+    state.blendParameterY = ReadString(item, "blendParameterY");
+    if (item.contains("loop") && item.at("loop").is_boolean()) {
+        state.loop = item.at("loop").get<bool>();
+    }
+    if (item.contains("speed") && item.at("speed").is_number()) {
+        state.speed = item.at("speed").get<float>();
+    }
+    if (item.contains("motions") && item.at("motions").is_array()) {
+        for (const json& entry : item.at("motions")) {
+            if (!entry.is_object()) {
+                continue;
+            }
+            BlendTreeMotion motion;
+            motion.clip = ReadString(entry, "clip");
+            if (entry.contains("threshold") && entry.at("threshold").is_number()) {
+                motion.threshold = entry.at("threshold").get<float>();
+            }
+            if (entry.contains("x") && entry.at("x").is_number()) {
+                motion.positionX = entry.at("x").get<float>();
+            }
+            if (entry.contains("y") && entry.at("y").is_number()) {
+                motion.positionY = entry.at("y").get<float>();
+            }
+            state.motions.push_back(std::move(motion));
+        }
+    }
+    if (item.contains("transitions") && item.at("transitions").is_array()) {
+        for (const json& edge : item.at("transitions")) {
+            if (!edge.is_object()) {
+                continue;
+            }
+            AnimatorTransition transition;
+            transition.to = ReadString(edge, "to");
+            if (edge.contains("blendDuration") && edge.at("blendDuration").is_number()) {
+                transition.blendDuration = edge.at("blendDuration").get<float>();
+            }
+            if (edge.contains("hasExitTime") && edge.at("hasExitTime").is_boolean()) {
+                transition.hasExitTime = edge.at("hasExitTime").get<bool>();
+            }
+            if (edge.contains("exitTime") && edge.at("exitTime").is_number()) {
+                transition.exitTime = edge.at("exitTime").get<float>();
+            }
+            if (edge.contains("conditions") && edge.at("conditions").is_array()) {
+                for (const json& test : edge.at("conditions")) {
+                    if (!test.is_object()) {
+                        continue;
+                    }
+                    AnimatorCondition condition;
+                    condition.parameter = ReadString(test, "parameter");
+                    condition.op = test.contains("op") ? ReadCompare(test.at("op")) : AnimatorCompare::True;
+                    if (test.contains("threshold") && test.at("threshold").is_number()) {
+                        condition.threshold = test.at("threshold").get<float>();
+                    }
+                    transition.conditions.push_back(std::move(condition));
+                }
+            }
+            state.transitions.push_back(std::move(transition));
+        }
+    }
+    if (item.contains("events") && item.at("events").is_array()) {
+        for (const json& marker : item.at("events")) {
+            if (!marker.is_object()) {
+                continue;
+            }
+            AnimationEvent event;
+            event.name = ReadString(marker, "name");
+            if (marker.contains("time") && marker.at("time").is_number()) {
+                event.time = marker.at("time").get<float>();
+            }
+            state.events.push_back(std::move(event));
+        }
+    }
+    if (item.contains("x") || item.contains("y")) {
+        state.graphPlaced = true;
+        if (item.contains("x") && item.at("x").is_number()) {
+            state.graphX = item.at("x").get<float>();
+        }
+        if (item.contains("y") && item.at("y").is_number()) {
+            state.graphY = item.at("y").get<float>();
+        }
+    }
+    return state;
+}
+}  // namespace
+
 json WriteAnimator(const AnimatorComponent& animator) {
     json node;
     node["entry"] = animator.entry;
+    if (animator.applyRootMotion) {
+        node["applyRootMotion"] = true;
+    }
     json parameters = json::array();
     for (const AnimatorParameter& parameter : animator.parameters) {
         json item;
@@ -89,57 +285,38 @@ json WriteAnimator(const AnimatorComponent& animator) {
     node["parameters"] = std::move(parameters);
     json states = json::array();
     for (const AnimatorState& state : animator.states) {
-        json item;
-        item["name"] = state.name;
-        item["clip"] = state.clip;
-        item["loop"] = state.loop;
-        item["speed"] = state.speed;
-        json transitions = json::array();
-        for (const AnimatorTransition& transition : state.transitions) {
-            json edge;
-            edge["to"] = transition.to;
-            edge["blendDuration"] = transition.blendDuration;
-            if (transition.hasExitTime) {
-                edge["hasExitTime"] = true;
-                if (std::abs(transition.exitTime - 1.0f) > 1.0e-5f) {
-                    edge["exitTime"] = transition.exitTime;
-                }
-            }
-            json conditions = json::array();
-            for (const AnimatorCondition& condition : transition.conditions) {
-                json test;
-                test["parameter"] = condition.parameter;
-                test["op"] = CompareName(condition.op);
-                test["threshold"] = condition.threshold;
-                conditions.push_back(std::move(test));
-            }
-            edge["conditions"] = std::move(conditions);
-            transitions.push_back(std::move(edge));
-        }
-        item["transitions"] = std::move(transitions);
-        if (!state.events.empty()) {
-            json events = json::array();
-            for (const AnimationEvent& event : state.events) {
-                json marker;
-                marker["name"] = event.name;
-                marker["time"] = event.time;
-                events.push_back(std::move(marker));
-            }
-            item["events"] = std::move(events);
-        }
-        if (state.graphPlaced) {
-            item["x"] = state.graphX;
-            item["y"] = state.graphY;
-        }
-        states.push_back(std::move(item));
+        states.push_back(WriteAnimatorState(state));
     }
     node["states"] = std::move(states);
+    if (!animator.layers.empty()) {
+        json layers = json::array();
+        for (const AnimatorLayer& layer : animator.layers) {
+            json item;
+            item["name"] = layer.name;
+            item["weight"] = layer.weight;
+            item["blend"] = LayerBlendName(layer.blend);
+            item["entry"] = layer.entry;
+            if (!layer.mask.joints.empty()) {
+                item["mask"] = layer.mask.joints;
+            }
+            json layerStates = json::array();
+            for (const AnimatorState& state : layer.states) {
+                layerStates.push_back(WriteAnimatorState(state));
+            }
+            item["states"] = std::move(layerStates);
+            layers.push_back(std::move(item));
+        }
+        node["layers"] = std::move(layers);
+    }
     return node;
 }
 
 AnimatorComponent ReadAnimator(const json& node) {
     AnimatorComponent animator;
     animator.entry = ReadString(node, "entry");
+    if (node.contains("applyRootMotion") && node.at("applyRootMotion").is_boolean()) {
+        animator.applyRootMotion = node.at("applyRootMotion").get<bool>();
+    }
     if (node.contains("parameters") && node.at("parameters").is_array()) {
         for (const json& item : node.at("parameters")) {
             if (!item.is_object()) {
@@ -165,74 +342,47 @@ AnimatorComponent ReadAnimator(const json& node) {
             if (!item.is_object()) {
                 continue;
             }
-            AnimatorState state;
-            state.name = ReadString(item, "name");
-            state.clip = ReadString(item, "clip");
-            if (item.contains("loop") && item.at("loop").is_boolean()) {
-                state.loop = item.at("loop").get<bool>();
-            }
-            if (item.contains("speed") && item.at("speed").is_number()) {
-                state.speed = item.at("speed").get<float>();
-            }
+            AnimatorState state = ReadAnimatorState(item);
             if (state.name.empty()) {
                 continue;
             }
-            if (item.contains("transitions") && item.at("transitions").is_array()) {
-                for (const json& edge : item.at("transitions")) {
-                    if (!edge.is_object()) {
-                        continue;
-                    }
-                    AnimatorTransition transition;
-                    transition.to = ReadString(edge, "to");
-                    if (edge.contains("blendDuration") && edge.at("blendDuration").is_number()) {
-                        transition.blendDuration = edge.at("blendDuration").get<float>();
-                    }
-                    if (edge.contains("hasExitTime") && edge.at("hasExitTime").is_boolean()) {
-                        transition.hasExitTime = edge.at("hasExitTime").get<bool>();
-                    }
-                    if (edge.contains("exitTime") && edge.at("exitTime").is_number()) {
-                        transition.exitTime = edge.at("exitTime").get<float>();
-                    }
-                    if (edge.contains("conditions") && edge.at("conditions").is_array()) {
-                        for (const json& test : edge.at("conditions")) {
-                            if (!test.is_object()) {
-                                continue;
-                            }
-                            AnimatorCondition condition;
-                            condition.parameter = ReadString(test, "parameter");
-                            condition.op = test.contains("op") ? ReadCompare(test.at("op")) : AnimatorCompare::True;
-                            if (test.contains("threshold") && test.at("threshold").is_number()) {
-                                condition.threshold = test.at("threshold").get<float>();
-                            }
-                            transition.conditions.push_back(std::move(condition));
-                        }
-                    }
-                    state.transitions.push_back(std::move(transition));
-                }
-            }
-            if (item.contains("events") && item.at("events").is_array()) {
-                for (const json& marker : item.at("events")) {
-                    if (!marker.is_object()) {
-                        continue;
-                    }
-                    AnimationEvent event;
-                    event.name = ReadString(marker, "name");
-                    if (marker.contains("time") && marker.at("time").is_number()) {
-                        event.time = marker.at("time").get<float>();
-                    }
-                    state.events.push_back(std::move(event));
-                }
-            }
-            if (item.contains("x") || item.contains("y")) {
-                state.graphPlaced = true;
-                if (item.contains("x") && item.at("x").is_number()) {
-                    state.graphX = item.at("x").get<float>();
-                }
-                if (item.contains("y") && item.at("y").is_number()) {
-                    state.graphY = item.at("y").get<float>();
-                }
-            }
             animator.states.push_back(std::move(state));
+        }
+    }
+    if (node.contains("layers") && node.at("layers").is_array()) {
+        for (const json& item : node.at("layers")) {
+            if (!item.is_object()) {
+                continue;
+            }
+            AnimatorLayer layer;
+            layer.name = ReadString(item, "name");
+            layer.entry = ReadString(item, "entry");
+            if (item.contains("weight") && item.at("weight").is_number()) {
+                layer.weight = item.at("weight").get<float>();
+            }
+            if (item.contains("blend")) {
+                layer.blend = ReadLayerBlend(item.at("blend"));
+            }
+            if (item.contains("mask") && item.at("mask").is_array()) {
+                for (const json& joint : item.at("mask")) {
+                    if (joint.is_string()) {
+                        layer.mask.joints.push_back(joint.get<std::string>());
+                    }
+                }
+            }
+            if (item.contains("states") && item.at("states").is_array()) {
+                for (const json& stateNode : item.at("states")) {
+                    if (!stateNode.is_object()) {
+                        continue;
+                    }
+                    AnimatorState state = ReadAnimatorState(stateNode);
+                    if (state.name.empty()) {
+                        continue;
+                    }
+                    layer.states.push_back(std::move(state));
+                }
+            }
+            animator.layers.push_back(std::move(layer));
         }
     }
     return animator;

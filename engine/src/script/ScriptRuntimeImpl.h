@@ -47,7 +47,7 @@ namespace hyko {
 
 inline bool ValidComponentType(int type) {
     return type >= static_cast<int>(ComponentType::Transform) &&
-        type <= static_cast<int>(ComponentType::OffMeshLink3D);
+        type <= static_cast<int>(ComponentType::LookAtIk);
 }
 
 struct FieldRecord {
@@ -755,6 +755,12 @@ struct ScriptRuntime::Impl {
     int GetBool(EntityId id, const char* name);
     float GetFloat(EntityId id, const char* name);
     const char* AnimatorState(EntityId id);
+    void SetApplyRootMotion(EntityId id, int enabled);
+    int GetApplyRootMotion(EntityId id) const;
+    int RootMotionDelta(EntityId id, HykoVec3* out) const;
+    int RootMotionRotation(EntityId id, HykoQuat* out) const;
+    void SetTwoBoneIkTarget(EntityId id, EntityId targetEntity, const HykoVec3* targetPosition, float weight);
+    void SetLookAtIkTarget(EntityId id, EntityId targetEntity, const HykoVec3* targetPosition, float weight);
     void SetVelocity(EntityId id, const HykoVec2* value);
     int GetVelocity(EntityId id, HykoVec2* out);
     void Raycast(const HykoVec2* origin, const HykoVec2* translation, HykoRayHit* out) const;

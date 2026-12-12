@@ -903,6 +903,105 @@ const char* ScriptRuntime::Impl::AnimatorState(EntityId id) {
     return scratch.c_str();
 }
 
+void ScriptRuntime::Impl::SetApplyRootMotion(EntityId id, int enabled) {
+    if (services.scene == nullptr) {
+        return;
+    }
+    Entity* entity = services.scene->Find(id);
+    if (entity != nullptr && entity->animator) {
+        entity->animator->applyRootMotion = enabled != 0;
+    }
+}
+
+int ScriptRuntime::Impl::GetApplyRootMotion(EntityId id) const {
+    if (services.scene == nullptr) {
+        return 0;
+    }
+    const Entity* entity = services.scene->Find(id);
+    return entity != nullptr && entity->animator && entity->animator->applyRootMotion ? 1 : 0;
+}
+
+int ScriptRuntime::Impl::RootMotionDelta(EntityId id, HykoVec3* out) const {
+    if (out == nullptr || services.scene == nullptr) {
+        return 0;
+    }
+    const Entity* entity = services.scene->Find(id);
+    if (entity == nullptr || !entity->animator) {
+        return 0;
+    }
+    out->x = entity->animator->rootMotionDelta.x;
+    out->y = entity->animator->rootMotionDelta.y;
+    out->z = entity->animator->rootMotionDelta.z;
+    return 1;
+}
+
+int ScriptRuntime::Impl::RootMotionRotation(EntityId id, HykoQuat* out) const {
+    if (out == nullptr || services.scene == nullptr) {
+        return 0;
+    }
+    const Entity* entity = services.scene->Find(id);
+    if (entity == nullptr || !entity->animator) {
+        return 0;
+    }
+    out->w = entity->animator->rootMotionRotation.w;
+    out->x = entity->animator->rootMotionRotation.x;
+    out->y = entity->animator->rootMotionRotation.y;
+    out->z = entity->animator->rootMotionRotation.z;
+    return 1;
+}
+
+void ScriptRuntime::Impl::SetTwoBoneIkTarget(
+    EntityId id,
+    EntityId targetEntity,
+    const HykoVec3* targetPosition,
+    float weight) {
+    if (services.scene == nullptr) {
+        return;
+    }
+    Entity* entity = services.scene->Find(id);
+    if (entity == nullptr) {
+        return;
+    }
+    if (!entity->twoBoneIk) {
+        services.scene->AddComponent(id, ComponentType::TwoBoneIk);
+    }
+    if (!entity->twoBoneIk) {
+        return;
+    }
+    entity->twoBoneIk->targetEntity = targetEntity;
+    if (targetPosition != nullptr) {
+        entity->twoBoneIk->targetPosition = glm::vec3(targetPosition->x, targetPosition->y, targetPosition->z);
+    }
+    entity->twoBoneIk->weight = weight;
+    entity->twoBoneIk->enabled = true;
+}
+
+void ScriptRuntime::Impl::SetLookAtIkTarget(
+    EntityId id,
+    EntityId targetEntity,
+    const HykoVec3* targetPosition,
+    float weight) {
+    if (services.scene == nullptr) {
+        return;
+    }
+    Entity* entity = services.scene->Find(id);
+    if (entity == nullptr) {
+        return;
+    }
+    if (!entity->lookAtIk) {
+        services.scene->AddComponent(id, ComponentType::LookAtIk);
+    }
+    if (!entity->lookAtIk) {
+        return;
+    }
+    entity->lookAtIk->targetEntity = targetEntity;
+    if (targetPosition != nullptr) {
+        entity->lookAtIk->targetPosition = glm::vec3(targetPosition->x, targetPosition->y, targetPosition->z);
+    }
+    entity->lookAtIk->weight = weight;
+    entity->lookAtIk->enabled = true;
+}
+
 
 void ScriptRuntime::Impl::AddCameraShake(EntityId camera, float trauma) {
     if (services.scene == nullptr) {
@@ -1259,6 +1358,10 @@ int ScriptRuntime::Impl::HasComponent(EntityId id, int type) const {
         return entity->navAgent3D.has_value() ? 1 : 0;
     case ComponentType::OffMeshLink3D:
         return entity->offMeshLink3D.has_value() ? 1 : 0;
+    case ComponentType::TwoBoneIk:
+        return entity->twoBoneIk.has_value() ? 1 : 0;
+    case ComponentType::LookAtIk:
+        return entity->lookAtIk.has_value() ? 1 : 0;
     }
     return 0;
 }

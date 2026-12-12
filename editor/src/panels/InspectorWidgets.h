@@ -398,11 +398,149 @@ inline void DrawStateEvents(
     }
 }
 
+inline void DrawAnimatorStateBody(
+    hyko::AnimatorState& state,
+    hyko::AnimatorComponent& animator,
+    const std::vector<hyko::AnimatorState>& siblings,
+    const hyko::SpriteAsset* asset,
+    const hyko::Skeleton* skeleton,
+    float spriteFps) {
+    ImGui::TextUnformatted("Name");
+    EditText("##state-name", state.name);
+    const char* kinds[] = {"Clip", "Blend Tree 1D", "Blend Tree 2D"};
+    int kind = static_cast<int>(state.kind);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::Combo("##kind", &kind, kinds, 3)) {
+        state.kind = static_cast<hyko::AnimatorStateKind>(kind);
+    }
+    if (state.kind == hyko::AnimatorStateKind::Clip) {
+        ImGui::TextUnformatted("Clip");
+        DrawClipField("##clip", state.clip, asset, skeleton);
+    } else {
+        ImGui::TextUnformatted("Blend X");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::BeginCombo("##blendX", state.blendParameter.empty() ? "Parameter" : state.blendParameter.c_str())) {
+            for (const hyko::AnimatorParameter& parameter : animator.parameters) {
+                if (parameter.type != hyko::AnimatorParamType::Float) {
+                    continue;
+                }
+                if (ImGui::Selectable(parameter.name.c_str(), state.blendParameter == parameter.name)) {
+                    state.blendParameter = parameter.name;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (state.kind == hyko::AnimatorStateKind::BlendTree2D) {
+            ImGui::TextUnformatted("Blend Y");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo(
+                    "##blendY",
+                    state.blendParameterY.empty() ? "Parameter" : state.blendParameterY.c_str())) {
+                for (const hyko::AnimatorParameter& parameter : animator.parameters) {
+                    if (parameter.type != hyko::AnimatorParamType::Float) {
+                        continue;
+                    }
+                    if (ImGui::Selectable(parameter.name.c_str(), state.blendParameterY == parameter.name)) {
+                        state.blendParameterY = parameter.name;
+                    }
+                }
+                ImGui::EndCombo();
+            }
+        }
+        ImGui::SeparatorText("Motions");
+        for (int motion = 0; motion < static_cast<int>(state.motions.size()); ++motion) {
+            hyko::BlendTreeMotion& entry = state.motions[static_cast<std::size_t>(motion)];
+            ImGui::PushID(motion + 5000);
+            DrawClipField("##motion-clip", entry.clip, asset, skeleton);
+            if (state.kind == hyko::AnimatorStateKind::BlendTree1D) {
+                DragInputFloat("threshold", "Threshold", &entry.threshold, 0.02f, 0.0f, 0.0f, "%.3f");
+            } else {
+                DragInputFloat("posX", "X", &entry.positionX, 0.02f, 0.0f, 0.0f, "%.3f");
+                DragInputFloat("posY", "Y", &entry.positionY, 0.02f, 0.0f, 0.0f, "%.3f");
+            }
+            if (ImGui::SmallButton("Remove motion")) {
+                state.motions.erase(state.motions.begin() + motion);
+                ImGui::PopID();
+                break;
+            }
+            ImGui::PopID();
+        }
+        if (ImGui::SmallButton("Add motion")) {
+            state.motions.push_back(hyko::BlendTreeMotion{});
+        }
+    }
+    ImGui::Checkbox("Loop", &state.loop);
+    DragInputFloat("speed", "Speed", &state.speed, 0.01f, 0.0f, 8.0f, "%.2f");
+    DrawStateEvents(state, asset, skeleton, spriteFps);
+    for (int edge = 0; edge < static_cast<int>(state.transitions.size()); ++edge) {
+        hyko::AnimatorTransition& transition = state.transitions[static_cast<std::size_t>(edge)];
+        ImGui::PushID(edge);
+        ImGui::TextUnformatted("To");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::BeginCombo("##to", transition.to.empty() ? "State" : transition.to.c_str())) {
+            for (const hyko::AnimatorState& other : siblings) {
+                if (other.name == state.name) {
+                    continue;
+                }
+                if (ImGui::Selectable(other.name.c_str(), transition.to == other.name)) {
+                    transition.to = other.name;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        DragInputFloat("blend", "Blend", &transition.blendDuration, 0.01f, 0.0f, 5.0f, "%.2f s");
+        DrawExitTime(transition);
+        for (int test = 0; test < static_cast<int>(transition.conditions.size()); ++test) {
+            hyko::AnimatorCondition& condition = transition.conditions[static_cast<std::size_t>(test)];
+            ImGui::PushID(test);
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
+            if (ImGui::BeginCombo("##param", condition.parameter.empty() ? "Parameter" : condition.parameter.c_str())) {
+                for (const hyko::AnimatorParameter& parameter : animator.parameters) {
+                    if (ImGui::Selectable(parameter.name.c_str(), condition.parameter == parameter.name)) {
+                        condition.parameter = parameter.name;
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::SameLine();
+            const char* ops[] = {"Greater", "Less", "True", "False"};
+            int op = static_cast<int>(condition.op);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::Combo("##op", &op, ops, 4)) {
+                condition.op = static_cast<hyko::AnimatorCompare>(op);
+            }
+            if (condition.op == hyko::AnimatorCompare::Greater || condition.op == hyko::AnimatorCompare::Less) {
+                DragInputFloat("threshold", "Threshold", &condition.threshold, 0.02f, 0.0f, 0.0f, "%.3f");
+            }
+            if (ImGui::SmallButton("Remove condition")) {
+                transition.conditions.erase(transition.conditions.begin() + test);
+                ImGui::PopID();
+                break;
+            }
+            ImGui::PopID();
+        }
+        if (ImGui::SmallButton("Add condition")) {
+            transition.conditions.push_back(hyko::AnimatorCondition{});
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Remove transition")) {
+            state.transitions.erase(state.transitions.begin() + edge);
+            ImGui::PopID();
+            break;
+        }
+        ImGui::PopID();
+    }
+    if (ImGui::SmallButton("Add transition")) {
+        state.transitions.push_back(hyko::AnimatorTransition{});
+    }
+}
+
 inline void DrawAnimatorEditor(
     hyko::AnimatorComponent& animator,
     const hyko::SpriteAsset* asset,
     const hyko::Skeleton* skeleton,
     float spriteFps = 0.0f) {
+    ImGui::Checkbox("Apply Root Motion", &animator.applyRootMotion);
     ImGui::TextUnformatted("Entry");
     if (animator.states.empty()) {
         EditText("##entry", animator.entry);
@@ -454,74 +592,7 @@ inline void DrawAnimatorEditor(
         ImGui::PushID(index + 1000);
         const std::string title = state.name.empty() ? std::string("State") : state.name;
         if (ImGui::TreeNodeEx("state", ImGuiTreeNodeFlags_DefaultOpen, "%s", title.c_str())) {
-            ImGui::TextUnformatted("Name");
-            EditText("##state-name", state.name);
-            ImGui::TextUnformatted("Clip");
-            DrawClipField("##clip", state.clip, asset, skeleton);
-            ImGui::Checkbox("Loop", &state.loop);
-            DragInputFloat("speed", "Speed", &state.speed, 0.01f, 0.0f, 8.0f, "%.2f");
-            DrawStateEvents(state, asset, skeleton, spriteFps);
-            for (int edge = 0; edge < static_cast<int>(state.transitions.size()); ++edge) {
-                hyko::AnimatorTransition& transition = state.transitions[static_cast<std::size_t>(edge)];
-                ImGui::PushID(edge);
-                ImGui::TextUnformatted("To");
-                ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::BeginCombo("##to", transition.to.empty() ? "State" : transition.to.c_str())) {
-                    for (const hyko::AnimatorState& other : animator.states) {
-                        if (other.name == state.name) {
-                            continue;
-                        }
-                        if (ImGui::Selectable(other.name.c_str(), transition.to == other.name)) {
-                            transition.to = other.name;
-                        }
-                    }
-                    ImGui::EndCombo();
-                }
-                DragInputFloat("blend", "Blend", &transition.blendDuration, 0.01f, 0.0f, 5.0f, "%.2f s");
-                DrawExitTime(transition);
-                for (int test = 0; test < static_cast<int>(transition.conditions.size()); ++test) {
-                    hyko::AnimatorCondition& condition = transition.conditions[static_cast<std::size_t>(test)];
-                    ImGui::PushID(test);
-                    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
-                    if (ImGui::BeginCombo("##param", condition.parameter.empty() ? "Parameter" : condition.parameter.c_str())) {
-                        for (const hyko::AnimatorParameter& parameter : animator.parameters) {
-                            if (ImGui::Selectable(parameter.name.c_str(), condition.parameter == parameter.name)) {
-                                condition.parameter = parameter.name;
-                            }
-                        }
-                        ImGui::EndCombo();
-                    }
-                    ImGui::SameLine();
-                    const char* ops[] = {"Greater", "Less", "True", "False"};
-                    int op = static_cast<int>(condition.op);
-                    ImGui::SetNextItemWidth(-FLT_MIN);
-                    if (ImGui::Combo("##op", &op, ops, 4)) {
-                        condition.op = static_cast<hyko::AnimatorCompare>(op);
-                    }
-                    if (condition.op == hyko::AnimatorCompare::Greater || condition.op == hyko::AnimatorCompare::Less) {
-                        DragInputFloat("threshold", "Threshold", &condition.threshold, 0.02f, 0.0f, 0.0f, "%.3f");
-                    }
-                    if (ImGui::SmallButton("Remove condition")) {
-                        transition.conditions.erase(transition.conditions.begin() + test);
-                        ImGui::PopID();
-                        break;
-                    }
-                    ImGui::PopID();
-                }
-                if (ImGui::SmallButton("Add condition")) {
-                    transition.conditions.push_back(hyko::AnimatorCondition{});
-                }
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Remove transition")) {
-                    state.transitions.erase(state.transitions.begin() + edge);
-                    ImGui::PopID();
-                    break;
-                }
-                ImGui::PopID();
-            }
-            if (ImGui::SmallButton("Add transition")) {
-                state.transitions.push_back(hyko::AnimatorTransition{});
-            }
+            DrawAnimatorStateBody(state, animator, animator.states, asset, skeleton, spriteFps);
             if (ImGui::SmallButton("Remove state")) {
                 if (animator.entry == state.name) {
                     animator.entry.clear();
@@ -539,6 +610,85 @@ inline void DrawAnimatorEditor(
         hyko::AnimatorState state;
         state.name = "State";
         animator.states.push_back(std::move(state));
+    }
+
+    ImGui::SeparatorText("Layers");
+    for (int index = 0; index < static_cast<int>(animator.layers.size()); ++index) {
+        hyko::AnimatorLayer& layer = animator.layers[static_cast<std::size_t>(index)];
+        ImGui::PushID(index + 8000);
+        const std::string title = layer.name.empty() ? std::string("Layer") : layer.name;
+        if (ImGui::TreeNodeEx("layer", ImGuiTreeNodeFlags_DefaultOpen, "%s", title.c_str())) {
+            EditText("##layer-name", layer.name);
+            DragInputFloat("layerWeight", "Weight", &layer.weight, 0.01f, 0.0f, 1.0f, "%.2f");
+            const char* blends[] = {"Override", "Additive"};
+            int blend = static_cast<int>(layer.blend);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::Combo("##layerBlend", &blend, blends, 2)) {
+                layer.blend = static_cast<hyko::AnimatorLayerBlend>(blend);
+            }
+            ImGui::TextUnformatted("Entry");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo("##layerEntry", layer.entry.empty() ? "None" : layer.entry.c_str())) {
+                for (const hyko::AnimatorState& state : layer.states) {
+                    if (ImGui::Selectable(state.name.c_str(), layer.entry == state.name)) {
+                        layer.entry = state.name;
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::TextUnformatted("Bone mask");
+            if (skeleton != nullptr) {
+                for (const hyko::SkeletonJoint& joint : skeleton->joints) {
+                    const bool selected = std::find(layer.mask.joints.begin(), layer.mask.joints.end(), joint.name) !=
+                        layer.mask.joints.end();
+                    bool checked = selected;
+                    if (ImGui::Checkbox(joint.name.c_str(), &checked)) {
+                        if (checked && !selected) {
+                            layer.mask.joints.push_back(joint.name);
+                        } else if (!checked && selected) {
+                            layer.mask.joints.erase(
+                                std::remove(layer.mask.joints.begin(), layer.mask.joints.end(), joint.name),
+                                layer.mask.joints.end());
+                        }
+                    }
+                }
+            } else {
+                ImGui::TextDisabled("Assign a skinned mesh to edit bone masks.");
+            }
+            for (int stateIndex = 0; stateIndex < static_cast<int>(layer.states.size()); ++stateIndex) {
+                hyko::AnimatorState& state = layer.states[static_cast<std::size_t>(stateIndex)];
+                ImGui::PushID(stateIndex + 9000);
+                if (ImGui::TreeNodeEx("layer-state", 0, "%s", state.name.empty() ? "State" : state.name.c_str())) {
+                    DrawAnimatorStateBody(state, animator, layer.states, asset, skeleton, spriteFps);
+                    if (ImGui::SmallButton("Remove layer state")) {
+                        layer.states.erase(layer.states.begin() + stateIndex);
+                        ImGui::TreePop();
+                        ImGui::PopID();
+                        break;
+                    }
+                    ImGui::TreePop();
+                }
+                ImGui::PopID();
+            }
+            if (ImGui::SmallButton("Add layer state")) {
+                hyko::AnimatorState state;
+                state.name = "State";
+                layer.states.push_back(std::move(state));
+            }
+            if (ImGui::SmallButton("Remove layer")) {
+                animator.layers.erase(animator.layers.begin() + index);
+                ImGui::TreePop();
+                ImGui::PopID();
+                break;
+            }
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
+    if (ImGui::Button("Add layer")) {
+        hyko::AnimatorLayer layer;
+        layer.name = "Layer";
+        animator.layers.push_back(std::move(layer));
     }
 }
 

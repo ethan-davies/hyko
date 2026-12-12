@@ -180,6 +180,9 @@ bool SameEntity(const Entity& a, const Entity& b) {
     if (a.navAgent2D != b.navAgent2D || a.navAgent3D != b.navAgent3D || a.offMeshLink3D != b.offMeshLink3D) {
         return false;
     }
+    if (a.twoBoneIk != b.twoBoneIk || a.lookAtIk != b.lookAtIk) {
+        return false;
+    }
     return a.scripts == b.scripts;
 }
 

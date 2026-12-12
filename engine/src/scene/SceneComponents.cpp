@@ -260,6 +260,18 @@ bool Scene::AddComponent(EntityId id, ComponentType type) {
         }
         entity->offMeshLink3D = OffMeshLink3DComponent{};
         return true;
+    case ComponentType::TwoBoneIk:
+        if (entity->twoBoneIk) {
+            return false;
+        }
+        entity->twoBoneIk = TwoBoneIkComponent{};
+        return true;
+    case ComponentType::LookAtIk:
+        if (entity->lookAtIk) {
+            return false;
+        }
+        entity->lookAtIk = LookAtIkComponent{};
+        return true;
     }
     return false;
 }
@@ -481,6 +493,18 @@ bool Scene::RemoveComponent(EntityId id, ComponentType type) {
             return false;
         }
         entity->offMeshLink3D.reset();
+        return true;
+    case ComponentType::TwoBoneIk:
+        if (!entity->twoBoneIk) {
+            return false;
+        }
+        entity->twoBoneIk.reset();
+        return true;
+    case ComponentType::LookAtIk:
+        if (!entity->lookAtIk) {
+            return false;
+        }
+        entity->lookAtIk.reset();
         return true;
     }
     return false;

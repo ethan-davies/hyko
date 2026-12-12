@@ -566,4 +566,49 @@ void Editor::DrawInspectorPhysics(hyko::Entity* entity) {
             }
             ImGui::PopID();
         }
+
+        if (entity->twoBoneIk) {
+            ImGui::PushID("TwoBoneIk");
+            const SectionMenu menu = DrawSectionHeader("Two Bone IK", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::TwoBoneIk);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->twoBoneIk = hyko::TwoBoneIkComponent{};
+                }
+                hyko::TwoBoneIkComponent& ik = *entity->twoBoneIk;
+                ImGui::Checkbox("Enabled", &ik.enabled);
+                EditText("##rootBone", ik.rootBone);
+                ImGui::TextUnformatted("Root bone");
+                EditText("##midBone", ik.midBone);
+                ImGui::TextUnformatted("Mid bone");
+                EditText("##tipBone", ik.tipBone);
+                ImGui::TextUnformatted("Tip bone");
+                ImGui::DragFloat3("Target", &ik.targetPosition.x, 0.05f);
+                ImGui::DragFloat3("Hint", &ik.hintPosition.x, 0.05f);
+                DragInputFloat("ikWeight", "Weight", &ik.weight, 0.01f, 0.0f, 1.0f, "%.2f");
+            }
+            ImGui::PopID();
+        }
+
+        if (entity->lookAtIk) {
+            ImGui::PushID("LookAtIk");
+            const SectionMenu menu = DrawSectionHeader("Look At IK", true);
+            if (menu.remove) {
+                m_Scene.RemoveComponent(entity->id, hyko::ComponentType::LookAtIk);
+            } else if (menu.open) {
+                if (menu.reset) {
+                    *entity->lookAtIk = hyko::LookAtIkComponent{};
+                }
+                hyko::LookAtIkComponent& ik = *entity->lookAtIk;
+                ImGui::Checkbox("Enabled", &ik.enabled);
+                EditText("##lookBone", ik.bone);
+                ImGui::TextUnformatted("Bone");
+                ImGui::DragFloat3("Target", &ik.targetPosition.x, 0.05f);
+                DragInputFloat("lookWeight", "Weight", &ik.weight, 0.01f, 0.0f, 1.0f, "%.2f");
+                DragInputFloat("maxYaw", "Max yaw", &ik.maxYawDegrees, 0.5f, 0.0f, 180.0f, "%.1f");
+                DragInputFloat("maxPitch", "Max pitch", &ik.maxPitchDegrees, 0.5f, 0.0f, 180.0f, "%.1f");
+            }
+            ImGui::PopID();
+        }
 }

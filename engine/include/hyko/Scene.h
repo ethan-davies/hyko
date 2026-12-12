@@ -113,6 +113,8 @@ enum class ComponentType {
     NavAgent2D,
     NavAgent3D,
     OffMeshLink3D,
+    TwoBoneIk,
+    LookAtIk,
 };
 
 // Pointer state for the frame, filled by the editor while playing.
@@ -193,6 +195,8 @@ struct Entity {
     std::optional<NavAgent2DComponent> navAgent2D;
     std::optional<NavAgent3DComponent> navAgent3D;
     std::optional<OffMeshLink3DComponent> offMeshLink3D;
+    std::optional<TwoBoneIkComponent> twoBoneIk;
+    std::optional<LookAtIkComponent> lookAtIk;
     std::vector<ScriptComponent> scripts;
 };
 
